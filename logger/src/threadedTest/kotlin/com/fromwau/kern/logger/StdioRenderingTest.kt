@@ -15,15 +15,13 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
-// Named zones, ANSI colour and threads: JS and Wasm need a zone database for the first, never print the second and
-// have one thread.
+// ANSI colour and threads: JS and Wasm never print the first and have one thread.
 class StdioRenderingTest {
 
     private val entry = LogEntry(
@@ -32,15 +30,6 @@ class StdioRenderingTest {
         level = LogLevel.INFO,
         message = "scan complete",
     )
-
-    @Test
-    fun `a text line stamps ISO 8601 local time to the millisecond with its offset`() {
-        val utc = entry.toTextLine(TimeZone.UTC.asLocalClock())
-        val vienna = entry.toTextLine(TimeZone.of("Europe/Vienna").asLocalClock())
-
-        assertEquals("2026-08-11T12:34:56.789Z", utc.substringBefore(' '))
-        assertEquals("2026-08-11T14:34:56.789+02:00", vienna.substringBefore(' '))
-    }
 
     @Test
     fun `a console line takes colour from its own stream under AUTO`() {
@@ -66,6 +55,16 @@ class StdioRenderingTest {
 
         assertTrue(noColour.out.startsWith("$esc[37m"))
         assertFalse(esc in colour.out)
+    }
+
+    @Test
+    fun `a console line can neither colour itself nor start a line that looks like an entry`() {
+        val terminal = RecordingTerminal(ansi = true)
+        val hostile = entry.copy(message = "${Char(27)}[2Jone\ntwo", fields = mapOf("name" to "x\ny"))
+
+        val _ = ConsoleWriter(Stream.Out, LogFormat.TEXT, ColorMode.NEVER) { terminal }.write(hostile, SinkConfig())
+
+        assertTrue(terminal.out.endsWith("INFO    Scanner - \\033[2Jone\n    two name=x\\ny\n"), terminal.out)
     }
 
     @Test

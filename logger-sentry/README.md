@@ -86,7 +86,7 @@ destination whose level it reaches.
 Nothing is required. The defaults:
 
 - `name` is `sentry`, `tags` is empty and `user` is null.
-- `capacity` is 10,000 and `drop` is `DropPolicy.OLDEST`.
+- `capacity` is 10,000 and `drop` is `DropPolicy.LeastSevere`.
 - `onFailure` is `SinkFailure.Drop(backoff = Duration.ZERO)`, so the first entry after `Sentry.init` goes out.
 
 | destination   | default | an entry becomes                                                       |
@@ -99,8 +99,23 @@ Nothing is required. The defaults:
 - So by default an `ERROR` entry is an event, a breadcrumb and a log. An `INFO` entry is a breadcrumb and a log.
 - Logs reach Sentry only when your app sets `options.logs.enabled = true`. Without it, the log is skipped without an
   error.
-- The level in the sink's `SinkConfig` comes first. An entry below it reaches none of the three.
+- The sink's `SinkConfig` comes first. An entry that its `level` and `tags` do not let in reaches none of the three.
 - An entry below all three levels is written without sending anything, whether Sentry runs or not.
+
+A [level per tag](../logger/README.md#a-level-per-tag) in the `SinkConfig` lets entries in to the sink, and the three
+levels then apply to every tag alike. So for `DEBUG` breadcrumbs from one tag alone, lower both:
+
+```kotlin
+val sentry = SentrySink(breadcrumbs = LogLevel.DEBUG)
+val config = SinkConfig(level = LogLevel.INFO, tags = mapOf("Checkout" to LogLevel.DEBUG))
+Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(sentry, config)) }
+    .onError { error -> Log.tag("App").w(error) { "not logging to Sentry" } }
+```
+
+The `tags` of `SentrySink` are something else: the [fields an event carries as Sentry tags](#on-a-server).
+
+To keep personal data out of Sentry, give the sink [a function](../logger/README.md#changing-or-skipping-entries) that
+changes or skips its entries.
 
 [What an entry becomes](docs/what-an-entry-becomes.md) says where each part of an entry lands on each destination.
 
@@ -178,7 +193,18 @@ Sentry.captureException(e)
 ```
 
 Sentry's own uncaught-exception handler does not flush the logger, so the event it sends may miss the last lines
-still queued.
+still queued. Set a handler of your own after `Sentry.init`. It flushes, then lets Sentry's report the crash:
+
+```kotlin
+val sentrys = Thread.getDefaultUncaughtExceptionHandler()
+Thread.setDefaultUncaughtExceptionHandler { thread, thrown ->
+    Log.flush(2.seconds).onError { error -> System.err.println("log entries lost: $error") }
+    sentrys?.uncaughtException(thread, thrown)
+}
+```
+
+Do not log the exception there while a `SentrySink` is configured. The sink would send it as a handled error, and Sentry
+then discards its own crash event as a duplicate.
 
 Removing or closing the sink leaves the trail as it is, so a reload that replaces the sink with a new instance
 keeps it. `SentrySink.clearBreadcrumbs()` clears it:

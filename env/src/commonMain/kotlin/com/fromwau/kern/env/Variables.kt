@@ -52,7 +52,7 @@ public interface Variables {
      */
     public fun all(): Result<Map<String, String>, VariablesError> {
         val text = LinkedHashMap<String, String>()
-        for ((name, value) in allOs()) {
+        for ((val name = key, val value) in allOs()) {
             val textName = name.toStringOrNull()
             val textValue = value.toStringOrNull()
             if (textName == null || textValue == null) return Err(VariablesError.NotText(name, value))
@@ -88,7 +88,8 @@ public sealed interface VariablesError : ResultError {
  * in any case, in a native build, on the JVM and on Node alike, as Windows, `System.getenv(name)` and Node's
  * `process.env` match it: each UTF-16 unit by its one-to-one uppercase, so `ß` is not `SS`. Of two stored names that
  * match, the first [allOs] lists counts, and [allOs] keeps each name as stored. On every other host a name matches
- * exactly, as POSIX has it.
+ * exactly, as POSIX has it, and so under WASI whatever the host, which WASI does not tell: there `PATH` misses a
+ * Windows host's `Path`.
  *
  * Names and values are kept as the system holds them, so one that is not valid text survives: the bytes on Linux,
  * Android, Apple and WASI, the UTF-16 units on Windows, lone surrogates included. Where the platform

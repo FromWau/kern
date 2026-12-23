@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
 package com.fromwau.kern.path
 
 import com.fromwau.kern.text.InternalKernApi

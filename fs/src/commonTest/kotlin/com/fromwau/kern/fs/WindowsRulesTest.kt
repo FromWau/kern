@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
@@ -7,7 +8,9 @@ import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.result.Err
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 class WindowsRulesTest {
@@ -30,6 +33,12 @@ class WindowsRulesTest {
         val path = named(Flavour.Windows, 0xED, 0xA0, 0x80, 0xED, 0xB0, 0x80)
 
         assertEquals(Err(FileError.InvalidName(path, NameProblem.NotWtf8)), path.refusedName())
+    }
+
+    @Test
+    fun `ERROR_INVALID_NAME on a name with a trailing separator is NotFound and on any other name Other`() {
+        assertEquals(SystemCause.NotFound, windowsCause(123u, Path("C:\\a\\file.txt\\", Flavour.Windows)))
+        assertEquals(SystemCause.Other, windowsCause(123u, Path("C:\\a\\file.txt", Flavour.Windows)))
     }
 
     @Test
@@ -104,6 +113,61 @@ class WindowsRulesTest {
     }
 
     @Test
+    fun `an absolute link target of 260 units or more is stored behind the verbatim prefix`() {
+        val long = "d".repeat(257)
+        assertEquals("\\\\?\\C:\\$long", storedLinkTarget(Path("C:/$long", Flavour.Windows), onDriveC))
+        assertEquals(
+            "\\\\?\\UNC\\server\\share\\$long",
+            storedLinkTarget(Path("\\\\server\\share\\$long", Flavour.Windows), onDriveC),
+        )
+    }
+
+    @Test
+    fun `a long absolute link target loses its dots before it goes behind the verbatim prefix`() {
+        val long = "d".repeat(257)
+        assertEquals("\\\\?\\C:\\$long", storedLinkTarget(Path("C:\\x\\..\\.\\$long", Flavour.Windows), onDriveC))
+    }
+
+    @Test
+    fun `a long link target rooted on no drive is stored behind the verbatim prefix on the drive of the link`() {
+        val long = "d".repeat(300)
+        assertEquals("\\\\?\\C:\\$long", storedLinkTarget(Path("/$long", Flavour.Windows), onDriveC))
+        assertEquals(
+            "\\\\?\\UNC\\server\\share\\$long",
+            storedLinkTarget(Path("\\x\\..\\$long", Flavour.Windows)) { "\\\\server\\share\\links\\link" },
+        )
+    }
+
+    @Test
+    fun `a rooted link target of 260 units only with its drive goes behind the verbatim prefix`() {
+        for (units in 257..258) {
+            val long = "d".repeat(units)
+            assertEquals("\\\\?\\C:\\$long", storedLinkTarget(Path("/$long", Flavour.Windows), onDriveC))
+        }
+    }
+
+    @Test
+    fun `a rooted link target under 260 units with its drive is stored as written`() {
+        val short = "d".repeat(256)
+        assertEquals("\\$short", storedLinkTarget(Path("/$short", Flavour.Windows), onDriveC))
+    }
+
+    @Test
+    fun `a long rooted link target whose link cannot be made absolute is stored as written`() {
+        val long = "d".repeat(300)
+        assertEquals("\\$long", storedLinkTarget(Path("/$long", Flavour.Windows)) { null })
+    }
+
+    @Test
+    fun `a short or relative or verbatim link target is stored with a backslash for each slash only`() {
+        val short = "d".repeat(256)
+        assertEquals("C:\\$short", storedLinkTarget(Path("C:/$short", Flavour.Windows), onDriveC))
+        val long = "d".repeat(300)
+        assertEquals("..\\$long", storedLinkTarget(Path("../$long", Flavour.Windows), onDriveC))
+        assertEquals("\\\\?\\C:\\a/$long", storedLinkTarget(Path("\\\\?\\C:\\a/$long", Flavour.Windows), onDriveC))
+    }
+
+    @Test
     fun `attributes read as the C runtime reads them as a mode`() {
         val readOnly = WindowsAttribute.READONLY.bit
         val folder = WindowsAttribute.DIRECTORY.bit
@@ -154,4 +218,64 @@ class WindowsRulesTest {
         assertNull(verbatimDrivePathOf("\\Device\\HarddiskVolume30\\x", drives))
         assertNull(verbatimDrivePathOf("\\Device\\Ramdisk0\\x", drives))
     }
+
+    @Test
+    fun `a file owned by the default owner of the token is owned by this process as an elevated admin makes it`() {
+        assertTrue(ownedByToken("Administrators", user = "runner", defaultOwner = "Administrators") { a, b -> a == b })
+    }
+
+    @Test
+    fun `a file owned by the user of the token is owned by this process`() {
+        assertTrue(ownedByToken("runner", user = "runner", defaultOwner = "Administrators") { a, b -> a == b })
+    }
+
+    @Test
+    fun `a file owned by neither the user nor the default owner of the token is not owned by this process`() {
+        assertFalse(ownedByToken("other", user = "runner", defaultOwner = "Administrators") { a, b -> a == b })
+    }
+
+    @Test
+    fun `a real path is below another whichever of them is verbatim`() {
+        val forms = listOf(
+            listOf("C:\\x", "\\\\?\\C:\\x"),
+            listOf("\\\\server\\share", "\\\\?\\UNC\\server\\share"),
+        )
+        for (folders in forms) for (folder in folders) for (other in folders) {
+            val above = Path(folder, Flavour.Windows)
+
+            assertTrue(Path("$other\\a.\\b", Flavour.Windows).isAtOrBelow(above), "$other below $folder")
+            assertTrue(Path(other, Flavour.Windows).isAtOrBelow(above), "$other at $folder")
+            assertEquals(above.inOneForm(), Path(other, Flavour.Windows).inOneForm())
+        }
+        val drive = Path("\\\\?\\C:\\x", Flavour.Windows)
+        assertFalse(Path("C:\\xy", Flavour.Windows).isAtOrBelow(drive))
+        assertFalse(Path("\\\\C:\\x", Flavour.Windows).isAtOrBelow(drive))
+    }
+
+    @Test
+    fun `a place in a walk of a verbatim root is named behind the prefix and any other as it is`() {
+        val verbatim = Path("\\\\?\\C:\\x", Flavour.Windows)
+        val plain = Path("C:\\x\\a.", Flavour.Windows)
+        val named = Path("\\\\?\\C:\\x\\a.", Flavour.Windows)
+        assertEquals(named, plain.namedAs(verbatim))
+        assertEquals(named, named.namedAs(verbatim))
+        assertEquals(plain, plain.namedAs(Path("C:\\x", Flavour.Windows)))
+
+        val share = Path("\\\\server\\share\\a.", Flavour.Windows)
+        val root = Path("\\\\?\\UNC\\server\\share", Flavour.Windows)
+        assertEquals(Path("\\\\?\\UNC\\server\\share\\a.", Flavour.Windows), share.namedAs(root))
+        assertEquals(Path("/x/a."), Path("/x/a.").namedAs(Path("/x")))
+    }
+
+    @Test
+    fun `a path of a volume without a letter and a path of another system keep their form`() {
+        for (volume in listOf("\\\\?\\Volume{01234567}\\x", "\\\\.\\COM3", "C:\\x")) {
+            assertEquals(Path(volume, Flavour.Windows), Path(volume, Flavour.Windows).inOneForm())
+        }
+        val posix = Path("\\\\?\\C:\\x", Flavour.Posix)
+        assertEquals(posix, posix.inOneForm())
+    }
 }
+
+/** Where a link on drive C is, as `GetFullPathNameW` names it. */
+private val onDriveC = { "C:\\links\\link" }

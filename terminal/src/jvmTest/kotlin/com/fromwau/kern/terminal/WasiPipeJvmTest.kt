@@ -9,8 +9,8 @@ import kotlin.test.assertEquals
 import kotlin.test.fail
 
 /**
- * Runs `src/wasmWasiPipeChild`, which writes 256 KiB, four times what a Linux pipe holds, to one stream and reports on
- * the other, into a pipe this test leaves unread until the child says the pipe is full.
+ * Runs `src/wasmWasiPipeChild`, which writes 256 KiB, four times what a Linux pipe holds, to one stream and reports
+ * each write on the other, into a pipe this test leaves unread until the child's writes stop: the pipe is full.
  */
 class WasiPipeJvmTest {
     @Test
@@ -56,7 +56,7 @@ class WasiPipeJvmTest {
         watchdog.start()
         try {
             awaitFull(process, report)
-            // The write after `full` meets the full pipe: one that fails ends the child within this grace.
+            // The stalled write meets the full pipe: one that fails ends the child within this grace.
             val _ = process.waitFor(GRACE_MILLISECONDS, TimeUnit.MILLISECONDS)
             val bytesRead = read(if (stream == Stream.Out) process.inputStream else process.errorStream)
             if (!process.waitFor(60, TimeUnit.SECONDS)) fail("${command.first()} did not end within 60 s")
@@ -67,15 +67,25 @@ class WasiPipeJvmTest {
         }
     }
 
+    /** Waits until the started child stalls before writing everything: each host's pipe holds a size of its own. */
     private fun awaitFull(process: Process, report: File) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
-        while ("full" !in report.readLines()) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(50)
+        var reported = report.readLines()
+        var changedAt = System.nanoTime()
+        while ("started" !in reported || System.nanoTime() - changedAt < STALL_NANOSECONDS) {
             if (!process.isAlive) fail("the child ended before it filled the pipe: ${report.readText()}")
-            if (System.nanoTime() > deadline) fail("the child did not fill the pipe within 60 s")
+            if (System.nanoTime() > deadline) fail("the child did not fill the pipe within 50 s")
             Thread.sleep(10)
+            val now = report.readLines()
+            if (now != reported) {
+                reported = now
+                changedAt = System.nanoTime()
+            }
         }
+        if ("written" in reported) fail("the child wrote all $WRITTEN bytes unread, so the pipe never filled")
     }
 }
 
 private const val WRITTEN = 64 * 4096
 private const val GRACE_MILLISECONDS = 500L
+private const val STALL_NANOSECONDS = 1_000_000_000L

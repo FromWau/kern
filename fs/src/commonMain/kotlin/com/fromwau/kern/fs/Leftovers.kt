@@ -3,10 +3,13 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.getOrElse
+import com.fromwau.kern.result.getOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Instant
@@ -270,6 +273,8 @@ private class ListedTree(
     val unlisted: List<ScanFailure>,
 )
 
+private data class PendingFolder(val folder: Path, val level: Int)
+
 /**
  * This folder with its entries, and every folder [depth] levels below it with theirs, not following a link to a
  * folder and putting one below that cannot be listed into [ListedTree.unlisted]; or what listing this folder answers.
@@ -277,9 +282,9 @@ private class ListedTree(
 private fun Path.listedTree(depth: Int): Result<ListedTree, FileError> {
     val listed = mutableListOf<ListedFolder>()
     val unlisted = mutableListOf<ScanFailure>()
-    val pending = ArrayDeque(listOf(this to 0))
+    val pending = ArrayDeque(listOf(PendingFolder(this, 0)))
     while (pending.isNotEmpty()) {
-        val (folder, level) = pending.removeFirst()
+        (val folder, val level) = pending.removeFirst()
         val entries = when (val read = folder.list()) {
             is Result.Success -> read.value
             is Result.Error -> {
@@ -291,7 +296,7 @@ private fun Path.listedTree(depth: Int): Result<ListedTree, FileError> {
         }
         val entered = level < depth
         listed += ListedFolder(folder, entries, entered)
-        if (entered) pending += entries.filter { it.isFolderToScan() }.map { it to level + 1 }
+        if (entered) pending += entries.filter { it.isFolderToScan() }.map { PendingFolder(it, level + 1) }
     }
     return Ok(ListedTree(listed, unlisted))
 }
@@ -361,7 +366,7 @@ public data class LeftoverScan(
      * when the file has no other. The oldest is listed first.
      *
      * ```kotlin
-     * for ((file, oldest) in scan.oldestBackups()) println("$file: restore ${oldest.copy} first")
+     * for ((val file = key, val oldest = value) in scan.oldestBackups()) println("$file: restore ${oldest.copy} first")
      * ```
      *
      * @param throughLinks also takes in the backups in [LeftoverScan.throughLinks], as [byFile] takes them in, so a
@@ -369,10 +374,10 @@ public data class LeftoverScan(
      */
     public fun oldestBackups(throughLinks: Boolean = false): Map<Path, Leftover.Backup> =
         byFile(throughLinks)
-            .mapNotNull { (file, leftovers) ->
+            .mapNotNull { (val file = key, val leftovers = value) ->
                 leftovers.filterIsInstance<Leftover.Backup>().firstOrNull()?.let { file to it }
             }
-            .sortedWith(compareBy(OLDEST_FIRST) { (_, backup) -> backup })
+            .sortedWith(compareBy(OLDEST_FIRST) { (val backup = second) -> backup })
             .toMap()
 
     /**
@@ -384,19 +389,19 @@ public data class LeftoverScan(
      * link leads to are two entries.
      *
      * ```kotlin
-     * for ((file, leftovers) in scan.byFile()) println("$file: ${leftovers.size} left over")
+     * for ((val file = key, val leftovers = value) in scan.byFile()) println("$file: ${leftovers.size} left over")
      * ```
      *
      * @param throughLinks also takes in [LeftoverScan.throughLinks], which lie wherever the links lead, for an app
      *   whose files may be symlinks, so a file reached both directly and through a link is one entry.
      */
     public fun byFile(throughLinks: Boolean = false): Map<Path, List<Leftover>> {
-        val groups = LinkedHashMap<Path, Pair<Path, MutableList<Leftover>>>()
+        val groups = LinkedHashMap<Path, FileLeftovers>()
         for (leftover in (if (throughLinks) found + this.throughLinks else found).sortedWith(OLDEST_FIRST)) {
             val file = leftover.file ?: continue
-            groups.getOrPut(leftover.sameFileKey(file)) { file to mutableListOf() }.second += leftover
+            groups.getOrPut(leftover.sameFileKey(file)) { FileLeftovers(file, mutableListOf()) }.leftovers += leftover
         }
-        return groups.values.associate { (file, leftovers) -> file to leftovers }
+        return groups.values.associate { (val file, val leftovers) -> file to leftovers }
     }
 
     public companion object {
@@ -413,7 +418,7 @@ public data class LeftoverScan(
  * resolved, since a stage is for the link or folder at [file] itself, never what a link there leads to.
  */
 private fun Leftover.sameFileKey(file: Path): Path = when (this) {
-    is Leftover.StagedFolder, is Leftover.StagedLink -> file.folderOrDot().oneName() / file.nameOrEmpty()
+    is Leftover.StagedFolder, is Leftover.StagedLink -> file.folderOrDot().oneName().entry(file.nameOrEmpty())
     else -> file.oneName()
 }
 
@@ -446,11 +451,10 @@ public data class ScanFailure(
 public fun Path.leftovers(): Result<List<Leftover>, FileError> {
     refusedPath()?.let { return it }
     val looked = metadata()
-    notAFolderNamed(looked)?.let { return it }
     // A folder named by a trailing separator is not a file a write could have left copies of.
-    if (hasTrailingSeparator) return Ok(emptyList())
+    if (hasTrailingSeparator) return looked.map { emptyList() }
     if (looked is Result.Error && looked.error !is FileError.NotFound) return looked
-    val target = writeTarget()
+    val target = writeTarget().getOrElse { return Err(it) }.path
     val holder = target.folderOrNull() ?: return Ok(emptyList())
     val via = linkToCopies()
     return holder.list().map { entries ->
@@ -500,7 +504,7 @@ internal fun Path.asLeftover(via: Path?): Leftover? {
     val parts = nameOrEmpty().leftoverParts() ?: return null
     val startedAt = parts.id.writeStartedAt()
     val fileName = parts.fileName ?: return Leftover.UnnamedTemp(this, startedAt, via)
-    val file = withName(fileName)
+    val file = (parentOrNull() ?: Path("")).entry(fileName)
     return when (parts.suffix) {
         BACKUP_SUFFIX -> Leftover.Backup(file, this, startedAt, via)
         PARTIAL_BACKUP_SUFFIX -> Leftover.PartialBackup(file, this, startedAt, via)
@@ -638,23 +642,27 @@ internal fun Path.partialBackupTooLong(target: Path): Err<FileError.NameTooLong>
 @InternalKernApi
 public object LeftoverNames {
     /** `.<name>.<id>.tmp` beside [file], a [Leftover.Temp]. */
-    public fun temp(file: Path): Path = file.writeTarget().besideWith(TEMP_SUFFIX)
+    public fun temp(file: Path): Path = file.landsAt().besideWith(TEMP_SUFFIX)
 
     /** `.<id>.tmp` beside [file], a [Leftover.UnnamedTemp]. */
-    public fun unnamedTemp(file: Path): Path = file.writeTarget().unnamedTempBeside(newWriteId())
+    public fun unnamedTemp(file: Path): Path = file.landsAt().unnamedTempBeside(newWriteId())
 
     /** `.<name>.<id>.bak` beside [file], a [Leftover.Backup]. */
-    public fun backup(file: Path): Path = file.writeTarget().besideWith(BACKUP_SUFFIX)
+    public fun backup(file: Path): Path = file.landsAt().besideWith(BACKUP_SUFFIX)
 
     /** `.<name>.<id>.bak.part` beside [file], a [Leftover.PartialBackup]. */
-    public fun partialBackup(file: Path): Path = file.writeTarget().besideWith(PARTIAL_BACKUP_SUFFIX)
+    public fun partialBackup(file: Path): Path = file.landsAt().besideWith(PARTIAL_BACKUP_SUFFIX)
 
     /** `.<name>.<id>.dir` beside [file], a [Leftover.StagedFolder]. */
     public fun stagedFolder(file: Path): Path = file.besideWith(STAGE_SUFFIX)
 
     /** `.<name>.<id>.link` beside [file], a [Leftover.StagedLink]. */
     public fun stagedLink(file: Path): Path = file.besideWith(STAGED_LINK_SUFFIX)
+
+    private fun Path.landsAt(): Path = writeTarget().getOrNull()?.path ?: this
 }
 
 /** Where the id can start at the earliest: after the leading dot, a one-character file name and a dot. */
 private const val MIN_ID_START = 3
+
+private data class FileLeftovers(val file: Path, val leftovers: MutableList<Leftover>)

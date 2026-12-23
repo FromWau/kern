@@ -72,7 +72,7 @@ class FileWritesTest {
     fun `a modifiedAt is kept as asked or the write fails`() {
         val times = listOf(Instant.parse("1601-01-01T00:00:00Z"), Instant.parse("1600-12-31T23:59:59Z"))
 
-        for ((index, time) in times.withIndex()) {
+        for ((val index, val time = value) in times.withIndex()) {
             val file = dir / "old-$index.txt"
             val kept = file.writeText("dated", modifiedAt = time).map { file.info().assertSuccess().modifiedAt }
 
@@ -362,11 +362,17 @@ class FileWritesTest {
         val file = (dir / "a.txt").writeRaw("old")
 
         openFileSource(file).use { held ->
-            assertEquals(WriteWay.Renamed, file.writeText("new", WriteMode.Replace).assertSuccess().way)
+            val written = file.writeText("new", WriteMode.Replace)
+            if (heldFilesStayPut) {
+                assertEquals(SystemCause.Denied, written.assertError<FileError.WriteFailed>().cause)
+            } else {
+                assertEquals(WriteWay.Renamed, written.assertSuccess().way)
+            }
             assertEquals("old", held.buffered().readString())
         }
 
-        assertEquals("new", file.readRaw())
+        assertEquals(if (heldFilesStayPut) "old" else "new", file.readRaw())
+        assertEquals(listOf(file), fileCalls.list(dir).toList())
     }
 
     @Test
@@ -510,6 +516,12 @@ class FileWritesTest {
 
         val deleted = file.delete()
         val goneWhileOpen = !file.exists()
+        if (heldFilesStayPut) {
+            open.close()
+            deleted.assertHeldFileRefused()
+            assertFalse(goneWhileOpen)
+            return assertEquals("old", file.readRaw())
+        }
         file.writeRaw("new")
         open.close()
 

@@ -1,51 +1,41 @@
-import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
-import org.jetbrains.kotlin.konan.target.Family
-
 plugins {
     id("kern-module")
+    id("kmp-device-tests")
 }
 
-description = "A time zone by name that answers alike on every Kotlin Multiplatform target, from each host's own " +
-    "time zone database."
+description = "A time zone by name that answers alike on every Kotlin Multiplatform target, from the IANA time zone " +
+    "database kotlinx-datetime-zoneinfo bundles, and the zone the system is set to."
 
 kotlin {
-    // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf under
-    // it. Re-applying it before the custom sets below keeps both.
+    // Adding dependsOn edges by hand switches the default hierarchy off, which strands nativeMain and every leaf
+    // under it. Re-applying it before the custom set below keeps both.
     applyDefaultHierarchyTemplate()
 
-    // Every target host builds, whose NativeUnavailable names why a zone is unsupported.
     kernAllTargets()
 
-    // Windows' ICU is called from C, src/nativeInterop/cinterop/icu.def, which loads icu.dll when it is first asked.
-    targets.withType<KotlinNativeTarget>()
-        .matching { it.konanTarget.family == Family.MINGW }
-        .configureEach { compilations.getByName("main").cinterops.create("icu") }
-
     sourceSets {
-        // The JVM, Android and native but Windows, where kotlinx-datetime reads the host's database itself.
-        val kotlinxDataMain = create("kotlinxDataMain") {
-            dependsOn(commonMain.get())
-        }
-        jvmMain.get().dependsOn(kotlinxDataMain)
-        androidMain.get().dependsOn(kotlinxDataMain)
-        // Not mingwX64: kotlinx-datetime reads Windows' registry, which has no zone history before 1970, so mingwMain
-        // asks the system's ICU.
-        targets.withType<KotlinNativeTarget>()
-            .matching { it.konanTarget.family != Family.MINGW }
-            .configureEach { compilations.getByName("main").defaultSourceSet.dependsOn(kotlinxDataMain) }
-
-        // Every target with a time zone database, which WASI lacks.
-        val regionTest = create("regionTest") {
-            dependsOn(commonTest.get())
-        }
-        listOf(jvmTest, nativeTest, webTest).forEach { it.get().dependsOn(regionTest) }
-
         commonMain.dependencies {
-            // api: TimeZoneError.Unsupported carries host's NativeUnavailable, timeZoneOf returns a Result, and a
-            // zone answers in kotlinx-datetime's types.
-            api(project(":host"))
+            // api: timeZoneOf returns a Result of kotlinx-datetime's TimeZone, and a caller lists the bundled zones.
             api(project(":result"))
             api(libs.kotlinx.datetime)
+            api(kotlinxDatetimeZoneinfo())
         }
+
+        // The JVM and Android both ask java.util.TimeZone.
+        val jvmAndroidMain = create("jvmAndroidMain") {
+            dependsOn(commonMain.get())
+        }
+        jvmMain.get().dependsOn(jvmAndroidMain)
+        androidMain.get().dependsOn(jvmAndroidMain)
+
+        // Linux and Apple read TZ and the C library's clock; Windows has its own calls.
+        val posixMain = create("posixMain") {
+            dependsOn(nativeMain.get())
+            dependencies {
+                implementation(project(":env"))
+            }
+        }
+        linuxMain.get().dependsOn(posixMain)
+        whenPresent("appleMain") { dependsOn(posixMain) }
     }
 }

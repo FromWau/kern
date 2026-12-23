@@ -162,8 +162,27 @@ class StreamedWritesTest {
         val written = file.writeStreamed(WriteMode.Replace) { out ->
             out.writeText("new").assertSuccess()
             val temp = fileCalls.list(dir).single { it.nameOrEmpty().endsWithText(".tmp") }
-            fileCalls.delete(temp, mustExist = true)
+            if (heldFilesStayPut) temp.delete().assertHeldFileRefused() else fileCalls.delete(temp, mustExist = true)
         }
+
+        if (heldFilesStayPut) {
+            written.assertSuccess()
+            assertEquals("new", file.readRaw())
+            return assertEquals(setOf("a.txt"), names())
+        }
+        assertIs<FailedAt.Temp>(written.assertError<FileError.WriteFailed>().at)
+        assertEquals("old", file.readRaw())
+        assertEquals(setOf("a.txt"), names())
+    }
+
+    @Test
+    fun `a write by rename whose temp cannot be synced is WriteFailed at the temp and places nothing`() {
+        val file = (dir / "a.txt").writeRaw("old")
+        val plan = planThrough(file, UnsyncedFolder(PathFolder(dir)))
+
+        val written = StreamedWrite(plan.beginByRename(existed = true).assertSuccess()).fillAndFinish({ out ->
+            out.write("new".encodeToByteArray()).assertSuccess()
+        }) { it.finish() }
 
         assertIs<FailedAt.Temp>(written.assertError<FileError.WriteFailed>().at)
         assertEquals("old", file.readRaw())
@@ -315,6 +334,20 @@ private class HeldSinks(
         val held = folder.createHeldFile(name, permissions, newMode)
         return object : HeldFile by held {
             override fun sink(): RawSink = sinkOf(held)
+        }
+    }
+}
+
+/** A folder whose held files fail to sync, as a disk that cannot flush them would. */
+private class UnsyncedFolder(private val folder: WriteFolder) : WriteFolder by folder {
+    override fun createHeldFile(
+        name: OsString,
+        permissions: Int?,
+        newMode: Int,
+    ): HeldFile {
+        val held = folder.createHeldFile(name, permissions, newMode)
+        return object : HeldFile by held {
+            override fun sync(): Unit = throw IOException("device lost")
         }
     }
 }

@@ -28,6 +28,20 @@ public fun typedFieldValue(value: Any, subject: String): Any = when (value) {
     else -> fieldText(value, subject)
 }
 
+/**
+ * These fields with every key a text, null as `null`: a Java map or an unchecked cast can hold others. A sink takes
+ * each for a text, which ends a native process when it is none.
+ */
+internal fun Map<String, Any?>.withTextKeys(): Map<String, Any?> {
+    if (isEmpty()) return this
+    val fields: Map<*, *> = this
+    if (fields.keys.all { it is String }) return this
+    return fields.entries.associate { (val key, val value) ->
+        val text = key as? String ?: fieldText(key, "a field's key")
+        text to value
+    }
+}
+
 private fun Any?.contentText(enclosing: List<Any>, subject: String): String {
     // A container that holds itself reads as the standard library prints it, rather than overflowing the stack.
     if (this != null && enclosing.any { it === this }) {
@@ -50,13 +64,14 @@ private fun Any?.contentText(enclosing: List<Any>, subject: String): String {
         is Collection<*> -> elementsText(enclosing.plusElement(this), subject)
         is Map<*, *> -> {
             val inside = enclosing.plusElement(this)
-            entries.joinToString(prefix = "{", postfix = "}") { (key, value) ->
+            entries.joinToString(prefix = "{", postfix = "}") { (val key, val value) ->
                 "${key.contentText(inside, subject)}=${value.contentText(inside, subject)}"
             }
         }
         // Guarded on its own, so one element that throws leaves the rest of its container readable.
         else -> try {
-            toString()
+            // Appended, as a Java class may return null from toString().
+            buildString { append(this@contentText) }
         } catch (e: Throwable) {
             toStringThrew(e, subject)
         }
@@ -68,5 +83,5 @@ private fun Iterable<*>.elementsText(enclosing: List<Any>, subject: String): Str
 
 private fun toStringThrew(e: Throwable, subject: String): String {
     reportRenderingThrew("$subject: its toString() threw", e)
-    return "<toString() threw ${e::class.simpleName}>"
+    return "<toString() threw ${e.className}>"
 }

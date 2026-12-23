@@ -9,6 +9,7 @@ import java.nio.charset.Charset
 import java.nio.file.FileSystems
 import java.nio.file.InvalidPathException
 import java.nio.file.Paths
+import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 
 // The charset the JDK turns a path's text into bytes with: the locale's on Unix, ASCII under LANG=C.
@@ -31,7 +32,7 @@ private val rootDirectory: java.nio.file.Path = Paths.get("/")
  * On POSIX hosts a path the JDK's charset cannot spell (any name that is not UTF-8, or `café` under `LANG=C`, where
  * `Paths.get` throws `InvalidPathException`) is built from its file URI, each byte escaped, which the JDK decodes to
  * exactly those bytes (run on JDK 17, 21 and 27). On macOS so is any text beyond ASCII, which JDK 17's `Paths.get`
- * turns into NFD (JDK source, not run here). On Windows the UTF-16 text goes to `Paths.get` (JDK source, not run here).
+ * turns into NFD (JDK source, not run here). On Windows the UTF-16 text goes to `Paths.get`.
  */
 @InternalKernApi
 public fun Path.toJavaPathOrNull(): java.nio.file.Path? = toJavaPathOrNull(hostFlavour)
@@ -63,7 +64,9 @@ internal fun Path.toJavaPathOrNull(host: Flavour): java.nio.file.Path? {
  * charset or a charset of one byte per character spells. On POSIX hosts any other path is read from its file URI, so a
  * name the JDK's charset cannot spell, or reads from more than one byte sequence, comes back as the bytes the system
  * holds; building that URI stats the path, or for a relative one the entry of that name at `/`. A relative path stays
- * relative.
+ * relative. On macOS a JDK before 20, or one with `jdk.nio.path.useNormalizationFormD` set, hands the system every name
+ * beyond ASCII in NFD; there the name comes back composed to NFC, as it was most likely written, which APFS opens as
+ * the same entry.
  */
 @InternalKernApi
 public fun java.nio.file.Path.toKernPath(): Path {
@@ -77,7 +80,38 @@ public fun java.nio.file.Path.toKernPath(): Path {
     // The URI of a folder ends in a `/` the path never had; one read from a link, such as `dir/`, had it.
     val added = bytes.size > start + 1 && bytes.last() == SLASH && !toString().endsWith('/')
     val end = if (added) bytes.size - 1 else bytes.size
-    return Path(bytes.copyOfRange(start, end), Flavour.Posix)
+    val named = bytes.copyOfRange(start, end)
+    // APFS opens a name in either form, so the text as written is the NFC the JDK decomposed.
+    return Path(if (jdkHandsPathsInNfd) named.composedToNfc() else named, Flavour.Posix)
+}
+
+/**
+ * Whether a JDK of the [feature] release on [os], with `jdk.nio.path.useNormalizationFormD` set to [formD], hands the
+ * system every path beyond ASCII in NFD: macOS's before JDK 20 always, and from 20 only when that property is set.
+ */
+internal fun handsPathsInNfd(
+    os: HostOs,
+    feature: Int,
+    formD: String?,
+): Boolean = os == HostOs.Apple.MacOs && (feature < 20 || formD == "" || formD.toBoolean())
+
+private val jdkHandsPathsInNfd: Boolean by lazy {
+    hostOs == HostOs.Apple.MacOs &&
+        handsPathsInNfd(hostOs, javaFeatureVersion(), System.getProperty("jdk.nio.path.useNormalizationFormD"))
+}
+
+/** The running Java's feature release, `17` from `17` and `1` from `1.8`: Android's SDK has no `Runtime.version`. */
+private fun javaFeatureVersion(): Int =
+    System.getProperty("java.specification.version").orEmpty().substringBefore('.').toIntOrNull() ?: 0
+
+/** These UTF-8 bytes composed to NFC, or the bytes as they are when they are not UTF-8. */
+internal fun ByteArray.composedToNfc(): ByteArray {
+    val text = try {
+        decodeToString(throwOnInvalidSequence = true)
+    } catch (_: CharacterCodingException) {
+        return this
+    }
+    return Normalizer.normalize(text, Normalizer.Form.NFC).encodeToByteArray()
 }
 
 private fun String.spellsExactly(units: ByteArray): Boolean =
@@ -92,8 +126,8 @@ private fun String.spellsExactly(units: ByteArray): Boolean =
 internal fun String.spelledBytesOrNull(charset: Charset?): ByteArray? {
     if (charset == null) return null
     if (charset != Charsets.UTF_8 && any { it.code >= 0x80 } && !charset.readsOneByteEach()) return null
-    // JDK 17 on macOS turns every path beyond ASCII into NFD; 21 does when `jdk.nio.path.useNormalizationFormD` is set.
-    if (hostOs == HostOs.MacOs && any { it.code >= 0x80 }) return null
+    // A JDK before 20 on macOS turns every path beyond ASCII into NFD; from 20 when `useNormalizationFormD` is set.
+    if (hostOs == HostOs.Apple.MacOs && any { it.code >= 0x80 }) return null
     if (contains(REPLACEMENT)) return null
     val bytes = toByteArray(charset)
     return bytes.takeIf { String(it, charset) == this }

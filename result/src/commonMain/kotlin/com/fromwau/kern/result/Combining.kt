@@ -107,10 +107,10 @@ public inline fun <T, R, E : ResultError> Iterable<T>.mapResultAll(
  * every value or only the errors.
  *
  * ```kotlin
- * val (orders, bad) = lines.map(::parseLine).partition()
+ * (val orders = values, val bad = errors) = lines.map(::parseLine).partition()
  * ```
  */
-public fun <S, E : ResultError> Iterable<Result<S, E>>.partition(): Pair<List<S>, List<E>> {
+public fun <S, E : ResultError> Iterable<Result<S, E>>.partition(): Partitioned<S, E> {
     val values = ArrayList<S>()
     val errors = ArrayList<E>()
     for (result in this) {
@@ -119,8 +119,11 @@ public fun <S, E : ResultError> Iterable<Result<S, E>>.partition(): Pair<List<S>
             is Result.Error -> errors += result.error
         }
     }
-    return values to errors
+    return Partitioned(values, errors)
 }
+
+/** What [partition] split a run of results into: every success value and every error, each in order. */
+public data class Partitioned<out S, out E : ResultError>(val values: List<S>, val errors: List<E>)
 
 /**
  * Combines two successes through [transform], or fails with every error in argument order, where [zip] stops at

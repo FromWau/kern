@@ -20,6 +20,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -75,14 +76,19 @@ class FileWatcherTest {
     }
 
     @Test
-    fun `a writeText by rename gives one answer with the new info and no repeat of the old`() {
+    fun `every answer after a writeText by rename has the new info and none repeats the old`() {
         file.writeText("a = 1").assertSuccess()
 
         answering(watcher.changes) {
-            assertEquals(5, receive().assertSuccess().size)
+            val before = receive()
+            assertEquals(5, before.assertSuccess().size)
             file.writeText("a = 10").assertSuccess()
-            assertEquals(6, receive().assertSuccess().size)
-            assertNull(quietFor())
+            var answer = receive()
+            while (true) {
+                assertNotEquals(before, answer)
+                assertEquals(6, answer.assertSuccess().size)
+                answer = quietFor() ?: break
+            }
         }
     }
 

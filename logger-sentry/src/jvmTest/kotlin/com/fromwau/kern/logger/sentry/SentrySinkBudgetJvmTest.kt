@@ -25,7 +25,7 @@ class SentrySinkBudgetJvmTest {
         }
 
         val budget = budgets.getValue(destination)
-        sentObjects(destination).zip(bulks).forEach { (sent, bulk) ->
+        sentObjects(destination).zip(bulks).forEach { (val sent = first, val bulk = second) ->
             val size = serializedSize(sent)
             assertTrue(size in budget - CUT_SLACK..budget, "$destination of ${bulk.codePointAt(0)} takes $size")
         }
@@ -36,7 +36,7 @@ class SentrySinkBudgetJvmTest {
         SentrySink().writeAll(entry(LogLevel.ERROR, "measured", fields = mapOf("bytes" to ByteArray(1 shl 20))))
 
         val sizes = sentSizes()
-        sentValues().forEach { (destination, values) ->
+        sentValues().forEach { (val destination = key, val values = value) ->
             val value = values["bytes"] as String
             assertTrue(value.endsWith(TRUNCATED), "$destination ends in ${value.takeLast(20)}")
             val budget = budgets.getValue(destination)
@@ -55,7 +55,7 @@ class SentrySinkBudgetJvmTest {
 
         val keys = long.keys + short.keys + "error"
         val sizes = sentSizes()
-        sentValues().forEach { (destination, values) ->
+        sentValues().forEach { (val destination = key, val values = value) ->
             val texts = values.filterKeys { it in keys }.mapValues { it.value as String }
             assertEquals(keys, texts.keys, destination)
             val budget = budgets.getValue(destination)
@@ -76,7 +76,7 @@ class SentrySinkBudgetJvmTest {
 
         SentrySink().writeAll(entry(LogLevel.ERROR, "measured", fields = mapOf("emoji" to text)))
 
-        sentValues().forEach { (destination, values) ->
+        sentValues().forEach { (val destination = key, val values = value) ->
             val value = values.getValue("emoji") as String
             assertEquals(value, value.encodeToByteArray().decodeToString(), destination)
             assertTrue(value.endsWith(TRUNCATED), destination)
@@ -90,7 +90,7 @@ class SentrySinkBudgetJvmTest {
 
         SentrySink().writeAll(entry(LogLevel.ERROR, "measured", fields = fields))
 
-        sentValues().forEach { (destination, values) ->
+        sentValues().forEach { (val destination = key, val values = value) ->
             val kept = values.filterKeys { it in fields }.mapValues { it.value as String }
             assertEquals(fields.keys.take(kept.size).toSet(), kept.keys, destination)
             assertEquals("order-42", kept["id"], destination)
@@ -107,7 +107,7 @@ class SentrySinkBudgetJvmTest {
 
         SentrySink().writeAll(entry(LogLevel.ERROR, "measured", fields = fields))
 
-        val keptBy = sentValues().mapValues { (destination, values) ->
+        val keptBy = sentValues().mapValues { (val destination = key, val values = value) ->
             val kept = values.filterKeys { it in fields }
             assertEquals(fields.keys.take(kept.size).toSet(), kept.keys, destination)
             assertEquals(fields.filterKeys { it in kept }, kept, destination)
@@ -115,7 +115,7 @@ class SentrySinkBudgetJvmTest {
             kept.size
         }
         val sizes = sentSizes()
-        budgets.forEach { (destination, budget) ->
+        budgets.forEach { (val destination = key, val budget = value) ->
             // Whole fields only, so up to one field short.
             val field = fieldCost(destination, fields.keys.first(), fields.values.first())
             assertTrue(sizes.getValue(destination) in budget - field..budget, "$destination takes $sizes")
@@ -130,7 +130,7 @@ class SentrySinkBudgetJvmTest {
 
         SentrySink().writeAll(entry(LogLevel.ERROR, "measured", fields = fields, error = DiskFull(3)))
 
-        sentValues().forEach { (destination, values) ->
+        sentValues().forEach { (val destination = key, val values = value) ->
             val kept = values.filterKeys { it in fields }.mapValues { it.value as String }
             assertEquals(fields.keys.take(kept.size).toSet(), kept.keys, destination)
             val leftOut = values[LEFT_OUT] as String
@@ -161,7 +161,7 @@ class SentrySinkBudgetJvmTest {
             )
 
             val sizes = sentSizes()
-            sentValues().forEach { (destination, values) ->
+            sentValues().forEach { (val destination = key, val values = value) ->
                 val error = values["error"] as String
                 assertTrue(
                     error.endsWith(TRUNCATED) && jsonCost(error) >= 1_024,
@@ -174,7 +174,7 @@ class SentrySinkBudgetJvmTest {
 
     @Test
     fun `an entry that fills a log's 8 KiB exactly reaches the log and the event untouched`() = withSentry {
-        val (fields, error) = fillingBudget("log")
+        (val fields, val error) = fillingBudget("log")
 
         SentrySink().writeAll(entry(LogLevel.ERROR, "measured", fields = fields, error = error))
 
@@ -189,7 +189,7 @@ class SentrySinkBudgetJvmTest {
     @Test
     fun `an entry that fills an event's 8 KiB exactly reaches the event untouched and is cut on the log`() =
         withSentry {
-            val (fields, error) = fillingBudget("event")
+            (val fields, val error) = fillingBudget("event")
 
             SentrySink().writeAll(entry(LogLevel.ERROR, "measured", fields = fields, error = error))
 
@@ -202,7 +202,7 @@ class SentrySinkBudgetJvmTest {
 
     @Test
     fun `an entry that fills a breadcrumb's 2 KiB exactly reaches it untouched`() = withSentry {
-        val (fields, error) = fillingBudget("breadcrumb")
+        (val fields, val error) = fillingBudget("breadcrumb")
 
         SentrySink().writeAll(entry(LogLevel.ERROR, "measured", fields = fields, error = error))
 
@@ -215,14 +215,16 @@ class SentrySinkBudgetJvmTest {
      * Two fields and an error whose [destination] object takes exactly its budget as sentry-java serializes it,
      * measured from the same entry with the field `b` empty, then cleared from what was recorded.
      */
-    private fun SentRecords.fillingBudget(destination: String): Pair<Map<String, String>, LongText> {
+    private fun SentRecords.fillingBudget(destination: String): FillingEntry {
         val error = LongText("e".repeat(500))
         val a = "a".repeat(budgets.getValue(destination) / 4)
         SentrySink().writeAll(entry(LogLevel.ERROR, "measured", fields = mapOf("a" to a, "b" to ""), error = error))
         val rest = budgets.getValue(destination) - sentSizes().getValue(destination)
         clear()
-        return mapOf("a" to a, "b" to "b".repeat(rest)) to error
+        return FillingEntry(mapOf("a" to a, "b" to "b".repeat(rest)), error)
     }
+
+    private data class FillingEntry(val fields: Map<String, String>, val error: LongText)
 
     @Test
     fun `a field that fills 2 KiB beside unquoted numbers on a breadcrumb reaches it untouched`() = withSentry {
@@ -249,7 +251,7 @@ class SentrySinkBudgetJvmTest {
         SentrySink().writeAll(entry(LogLevel.ERROR, "measured", fields = fields))
 
         val sizes = sentSizes()
-        budgets.forEach { (destination, budget) ->
+        budgets.forEach { (val destination = key, val budget = value) ->
             assertTrue(sizes.getValue(destination) <= budget, "$destination takes $sizes")
         }
     }
@@ -275,7 +277,7 @@ class SentrySinkBudgetJvmTest {
 
         SentrySink().writeAll(entry(LogLevel.ERROR, "measured", fields = fields))
 
-        sentValues().forEach { (destination, values) ->
+        sentValues().forEach { (val destination = key, val values = value) ->
             assertEquals(
                 mapOf("id" to "order-42", "after" to "short", LEFT_OUT to "1 field left out"),
                 values.filterKeys { it in fields || it == LEFT_OUT },
@@ -290,7 +292,7 @@ class SentrySinkBudgetJvmTest {
 
         SentrySink().writeAll(entry(LogLevel.ERROR, "measured", fields = fields))
 
-        sentValues().forEach { (destination, values) ->
+        sentValues().forEach { (val destination = key, val values = value) ->
             assertEquals("1 field left out", values[LEFT_OUT], destination)
             assertEquals("order-42", values["id"], destination)
         }

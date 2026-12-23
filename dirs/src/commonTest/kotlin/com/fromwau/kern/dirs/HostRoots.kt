@@ -11,6 +11,12 @@ import com.fromwau.kern.path.hostFlavour
  */
 internal fun absolute(posix: String): String = if (hostFlavour == Flavour.Windows) "//host/share$posix" else posix
 
+/**
+ * An absolute folder that is not there, on a local drive. Not spelled by [absolute]: on Windows that is a share, and
+ * the first stat of a missing share waits about 2.7 s on the network (CI Windows run 50877647908).
+ */
+internal val missingLocalFolder: String = if (hostFlavour == Flavour.Windows) "C:/kern-nowhere/run" else "/nowhere/run"
+
 /** The path [absolute] spells for [posix]. */
 internal fun absolutePath(posix: String): Path = Path(absolute(posix))
 

@@ -112,6 +112,14 @@ class SymlinkLoopTest {
         assertEquals(listOf(SystemCause.Loop, SystemCause.Loop), listOf(self.cause, two.cause))
     }
 
+    @Test
+    fun `locking a symlink loop named with a trailing separator is Inaccessible for Loop`() {
+        if (!locksHere) return println(NO_LOCKS)
+        val named = Path("${selfLoop()}/")
+
+        assertEquals(SystemCause.Loop, named.tryLock().assertError<FileError.Inaccessible>().cause)
+    }
+
     /** A chain of [count] symlinks, each to the next, the last to a file; answers the first. */
     private fun chainOf(count: Int): Path {
         val file = (dir / "file").writeRaw("x")

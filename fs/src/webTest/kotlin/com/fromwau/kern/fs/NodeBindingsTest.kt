@@ -1,9 +1,11 @@
-@file:OptIn(ExperimentalWasmJsInterop::class)
+@file:OptIn(ExperimentalWasmJsInterop::class, InternalKernApi::class)
 
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.copyInto
@@ -11,6 +13,7 @@ import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -45,7 +48,8 @@ class NodeBindingsTest {
         }
 
         assertEquals(SystemCause.NotFound, failure.ioCause)
-        assertEquals(ENOENT, failure.errno)
+        // libuv's errno on Windows is a number of its own, which no C errno names.
+        assertEquals(if (hostOs == HostOs.Windows) null else ENOENT, failure.errno)
     }
 
     @Test
@@ -81,6 +85,8 @@ class NodeBindingsTest {
 
     @Test
     fun `a name that is not UTF-8 lists and walks on Node by its bytes`() {
+        if (onlyUtf8NamesHere) return println(ONLY_UTF8_NAMES)
+        if (testHostOs == HostOs.Windows) return println("skipped: a Windows host names files in UTF-16, not bytes")
         nodeWriteFileWithByte(dir.toString(), prefix = "a", byte = 0xFF, suffix = "b")
         val listed = dir / OsString.fromEncodedBytesOrNull(byteArrayOf(0x61, 0xFF.toByte(), 0x62))!!
 
@@ -107,17 +113,21 @@ class NodeBindingsTest {
     fun `a name not in UTF-8 round trips on Node`() = nonUtf8RoundTrip(newTempDir())
 
     @Test
-    fun `the lock through node ffi keeps another process out until its descriptor closes`() {
+    fun `the lock through node ffi keeps another process out until it is let go`() {
         val file = Path(dir, "app.lock")
         val flags = nodeFs.constants.O_RDWR or nodeFs.constants.O_CREAT
         val fd = nodeCall(file) { nodeFs.openSync(file.toNodeBuffer(), flags, 0b110_100_100) }
+        val windows = hostOs == HostOs.Windows
         try {
-            assertEquals(0, checkNotNull(nodeLibc.lock).tryLock(fd))
-            assertEquals("busy", lockfInAnotherProcess(file.toString()))
+            val taken = if (windows) nodeWindows.tryLock(fd) else checkNotNull(nodeLibc.lock).tryLock(fd)
+            assertEquals(0, taken)
+            assertEquals("busy", lockInAnotherProcess(file.toString()))
         } finally {
+            // Windows frees a lock left at close only when it gets to it, so kern lets go of it first.
+            if (windows) assertEquals(0, nodeWindows.unlock(fd))
             nodeFs.closeSync(fd)
         }
-        assertEquals("taken", lockfInAnotherProcess(file.toString()))
+        assertEquals("taken", lockInAnotherProcess(file.toString()))
     }
 }
 

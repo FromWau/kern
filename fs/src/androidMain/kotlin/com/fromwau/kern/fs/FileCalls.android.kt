@@ -18,4 +18,10 @@ internal object NioFileCalls : JavaFileCalls() {
     } catch (e: DirectoryIteratorException) {
         throw e.cause ?: e
     }
+
+    // Os.rename takes only text, so a path that is none still goes through java.nio, which drops the separator.
+    override fun renameAsNamed(
+        from: Path,
+        to: Path,
+    ) = renameOver(from, to)
 }

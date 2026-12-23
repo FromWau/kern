@@ -61,7 +61,18 @@ private fun junctionData(
     return (bytes + names).toByteArray()
 }
 
+/** The REPARSE_DATA_BUFFER of a WSL symlink, a name surrogate that is neither a symlink nor a junction. */
+internal fun wslSymlinkData(): ByteArray {
+    val tag = LX_SYMLINK_TAG.toInt()
+    val target = "folder".encodeToByteArray()
+    val header = listOf(tag, tag shr 8, tag shr 16, tag shr 24, 4 + target.size, 0, 0, 0)
+    return (header + listOf(2, 0, 0, 0)).map { it.toByte() }.toByteArray() + target
+}
+
+private const val LX_SYMLINK_TAG = 0xA000_001Du
 private const val MOUNT_POINT_TAG = 0xA000_0003u
 private const val MOUNT_POINT_FIELDS_BYTES = 8
 
-internal actual val onWasi: Boolean = false
+internal actual val underWasi: Boolean = false
+
+internal actual val readsAccess: Boolean = false

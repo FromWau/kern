@@ -3,8 +3,10 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -59,6 +61,26 @@ class MirrorTest {
     private fun mirrored(vararg names: String): Mirrored {
         val path = Path(names.first(), *names.drop(1).toTypedArray())
         return Mirrored(path, path)
+    }
+
+    // Parsed Windows paths alone: nothing here reaches the system.
+    @Test
+    fun `a Windows link leads out of the source unless its target is relative and stays below it`() {
+        val source = Path("D:\\src", Flavour.Windows)
+        fun leadsOut(target: String): Boolean {
+            val relative = Path("sub\\l", Flavour.Windows)
+            return WalkEntry.Link(source / relative, relative, Path(target, Flavour.Windows)).leadsOutOf(source)
+        }
+
+        val expected = mapOf(
+            "..\\a.txt" to false,
+            "..\\..\\a.txt" to true,
+            "D:\\src\\a.txt" to true,
+            "\\src\\a.txt" to true,
+            "\\foo" to true,
+            "C:foo" to true,
+        )
+        assertEquals(expected, expected.mapValues { (val target = key) -> leadsOut(target) })
     }
 
     @Test
@@ -609,12 +631,14 @@ class MirrorTest {
 
         val report = root.mirrorTo(out(), symlinks = Symlinks.AsLinks).assertSuccess()
 
+        // Windows stores each `/` of a link's target as `\`.
+        val separator = if (hostFlavour == Flavour.Windows) "\\" else "/"
         val made = mapOf(
-            "current" to "-> sub/b.txt",
+            "current" to "-> sub${separator}b.txt",
             "nowhere" to "-> missing",
             "sub" to "dir",
             "sub/b.txt" to "b",
-            "sub/up" to "-> ../current",
+            "sub/up" to "-> ..${separator}current",
         )
         assertEquals(made, dst.tree())
         val copied = setOf(mirrored("current"), mirrored("nowhere"), mirrored("sub", "b.txt"), mirrored("sub", "up"))
@@ -1225,7 +1249,8 @@ class MirrorTest {
 
     /** Mirrors [root], which holds a `sub` the copy keeps, into its own `out` under [Symlinks.AsLinks], then [mode]. */
     private fun linksToTheDestinationMadeThenFollowed(mode: Symlinks): MirrorReport {
-        val inside = (root / "out").makeFolders()
+        // Windows fixes a link's kind when it is made, so each folder a link leads to is made first.
+        val inside = (root / "out" / "sub").makeFolders().parentOrNull()!!
         (root / "sub").makeFolders()
         (root / "a.txt").writeRaw("a")
         links.make(root / "site-link", Path("out"))
@@ -1264,6 +1289,7 @@ class MirrorTest {
     fun `under Inside a source link to a destination outside the source leads outside and is not held`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         root.makeFolders()
+        dst.makeFolders()
         (root / "a.txt").writeRaw("a")
         links.make(root / "site-link", dst)
 

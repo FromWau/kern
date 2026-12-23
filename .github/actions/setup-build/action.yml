@@ -70,7 +70,7 @@ runs:
         key: >-
           gradle-home-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml',
           'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts', '**/gradle.properties', 'build-logic/src/**',
-          '.github/resolve-dependencies.init.gradle.kts') }}
+          '.github/resolve-dependencies.init.gradle.kts', '.github/libc-matrix/jvm-test-launch.init.gradle.kts') }}
         # After a build change the warm-up starts from the last entry and downloads only what changed; cache-hit is
         # false then, so it saves the new key. A job after a warm-up whose save failed takes an older entry over none.
         restore-keys: gradle-home-v1-${{ runner.os }}-${{ runner.arch }}-

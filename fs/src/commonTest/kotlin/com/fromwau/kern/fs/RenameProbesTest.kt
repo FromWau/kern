@@ -6,6 +6,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.time.Instant
 
 class RenameProbesTest {
     private val dir = newTempDir()
@@ -28,6 +29,20 @@ class RenameProbesTest {
 
         assertEquals(2L, fileIdentity(first)?.linkCount)
         assertEquals(2L, fileIdentity(second)?.linkCount)
+    }
+
+    @Test
+    fun `a file whose owner is not told still reports its link count`() {
+        val info = FileInfo(FileType.Regular, 1, Instant.fromEpochSeconds(0), null, null, ownedByMe = null, links = 2)
+
+        assertEquals(FileIdentity(linkCount = 2, ownedByCurrentUser = null), identityOf(info))
+    }
+
+    @Test
+    fun `other links refuse a rename whoever owns the file`() {
+        assertEquals(AtomicRefusal.OtherHardLinks, whyRenameLoses(FileIdentity(2, ownedByCurrentUser = null)))
+        assertEquals(AtomicRefusal.OtherHardLinks, whyRenameLoses(FileIdentity(2, ownedByCurrentUser = false)))
+        assertNull(whyRenameLoses(FileIdentity(1, ownedByCurrentUser = null)))
     }
 
     @Test

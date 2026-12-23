@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.text.InternalKernApi
@@ -19,12 +20,17 @@ import kotlin.time.Instant
  * ```
  *
  * @return the info; [FileError.NotFound] when nothing is there, or [FileError.Inaccessible] when it may not be looked
- *   up.
+ *   up, on Windows with [SystemCause.LinkAboveRoot] for a link whose target climbs with `..` above the root of its
+ *   drive, which Windows refuses to follow where Linux, macOS and WASI stay at the root.
  */
-public fun Path.info(): Result<FileInfo, FileError.LookupError> {
+public fun Path.info(): Result<FileInfo, FileError.LookupError> = infoWith(::fileInfoAt)
+
+/** [info] as [lookUp] reads it, which throws why it could not. */
+internal fun Path.infoWith(lookUp: (Path) -> FileInfo): Result<FileInfo, FileError.LookupError> {
     refusedPath()?.let { return it }
     return try {
-        Ok(fileInfoAt(this))
+        val info = lookUp(withoutTrailingSeparator())
+        if (mayName(info.type)) Ok(info) else Err(FileError.NotFound(this))
     } catch (e: Exception) {
         inaccessibleUnlessGone(e)
     }
@@ -117,9 +123,9 @@ internal val COARSEST_TIME_STEP = 2.seconds
 /**
  * Sets the modification time of [path], following symlinks, to [time], throwing why it could not, also when the file
  * system kept another time. Linux and Apple keep it to the microsecond and set the access time to it too; elsewhere it
- * is kept as finely as the platform keeps it. Node on Linux and macOS on x64 or arm64 with `node:ffi` keeps the
- * nanosecond and leaves the access time; elsewhere on Node the time is exact to about 240 nanoseconds and the access
- * time is set too.
+ * is kept as finely as the platform keeps it. Node on x64 or arm64 with `node:ffi` leaves the access time and keeps
+ * the nanosecond on Linux and macOS and the 100 nanoseconds Windows keeps on Windows; elsewhere on Node the time is
+ * exact to about 240 nanoseconds and the access time is set too.
  */
 @InternalKernApi
 public fun setLastModified(

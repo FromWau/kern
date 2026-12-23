@@ -83,6 +83,7 @@ fun advice(cause: SystemCause): String = when (cause) {
     SystemCause.ReadOnly -> "the disk is mounted read-only"
     SystemCause.NoSpace -> "the disk, or your quota on it, is full"
     SystemCause.Loop -> "a symlink on the way loops, or too many follow in a row"
+    SystemCause.LinkAboveRoot -> "a symlink on the way climbs above the root of its drive"
     SystemCause.TooManyOpenFiles -> "too many files are open"
     SystemCause.FileTooLarge -> "the file would grow past what the system allows"
     SystemCause.InputOutput -> "the disk failed to read or write"
@@ -117,7 +118,7 @@ The table gives the short meaning of each case. Details, below the table, has th
 | `NotFound(path)` | nothing at the path |
 | `AlreadyExists(path, type: FileType)` | something is in the way of a new link or folder |
 | `Inaccessible(path, cause: SystemCause, exception: Throwable?)` | the path could not be read or looked up |
-| `Unsupported(path, why: NativeUnavailable)` | kern cannot make the call here. On the JVM no file call works without the C library; `why` is `NotLinux`, `UnsupportedCpu`, `NativeAccessDenied` or `OldLibc` (glibc before 2.28). In a browser `why` is `Browser`. On WASI a lock call, or any call when the host pre-opened no folder, answers `Wasi`. On Node a lock call answers `NodeWithoutFfi` (no `node:ffi`), `FfiDenied` (`--permission` without `--allow-ffi`), `NodeOnWindows`, `UnsupportedCpu` (a CPU other than x64 or arm64) or `NodeOnOtherSystem` (a system other than Linux, macOS and Windows) |
+| `Unsupported(path, why: NativeUnavailable)` | kern cannot make the call here. On the JVM no file call works without the C library; `why` is `NotLinux`, `UnsupportedCpu`, `NativeAccessDenied` or `OldLibc` (glibc before 2.28). In a browser `why` is `Browser`. On WASI a lock call, or any call when the host pre-opened no folder, answers `Wasi`. On Node a lock call answers `NodeWithoutFfi` (no `node:ffi`), `FfiDenied` (`--permission` without `--allow-ffi`), `UnsupportedCpu` (a CPU other than x64 or arm64) or `NodeOnOtherSystem` (a system other than Linux, macOS and Windows) |
 | `NotRegularFile(path, type: FileType)` | something other than a file where a file was expected |
 | `NotADirectory(path, type: FileType)` | something other than a folder where a folder was expected |
 | `NotASymlink(path, type: FileType)` | `readSymlink()` found no symlink at the path but a `type` |
@@ -235,7 +236,8 @@ The table gives the short meaning of each case. Details, below the table, has th
   and its limit on inotify instances is `TooManyOpenFiles`. A path with no folder above it that is there, such as a
   drive that is not mounted, is `NotFound`, and the JVM on macOS, whose `WatchService` only polls, is `Unsupported`.
 - `InvalidRelativePath`: the name is no relative path below `folder`, as `relativePathProblem()` says. It is also
-  what a call that makes an entry answers for a name shaped like a leftover, `LeftoverName`.
+  what a call that makes an entry answers for a name shaped like a leftover, `LeftoverName`, and on Windows for one
+  after the first that reads as a drive, as in `sub/c:y`, `DriveRelative`.
 - The `path` of `InvalidRelativePath` is `folder`. Nothing was looked up or done.
 - `PendingBackup`: a write of the file at the path found `backup` beside it, the old content a killed in-place write
   copied. That goes for a write through a `Writer` and for a `Path` write or copy.
@@ -255,8 +257,8 @@ The table gives the short meaning of each case. Details, below the table, has th
 ### SystemCause
 
 `SystemCause` is kern's one meaning of a system refusal, shared with exec and socket and defined in kern's `host`
-module. A file call can answer `Denied`, `NotFound`, `ReadOnly`, `NoSpace`, `Loop`, `TooManyOpenFiles`,
-`FileTooLarge`, `InputOutput`, `NameTooLong` or `Other`. This is how each platform maps to them.
+module. A file call can answer `Denied`, `NotFound`, `ReadOnly`, `NoSpace`, `Loop`, `LinkAboveRoot`,
+`TooManyOpenFiles`, `FileTooLarge`, `InputOutput`, `NameTooLong` or `Other`. This is how each platform maps to them.
 
 - On Android, the `errno` of its `Os` calls decides, for the opens and lookups it makes through them. A path that has
   no exact text goes through java.nio instead, as [Known limits](known-limits.md#names-that-are-not-utf-8) says.
@@ -273,6 +275,10 @@ module. A file call can answer `Denied`, `NotFound`, `ReadOnly`, `NoSpace`, `Loo
   Linux counts. It counts the links at the last name and in every folder above.
 - So a link to itself, or a path below one, is `Loop` on the JVM too. The JVM reports both as a bare
   `FileSystemException`.
+- A lookup through a symlink whose target climbs with `..` above the root of its drive is `LinkAboveRoot` on a
+  Windows host, which refuses to follow it with `ERROR_INVALID_REPARSE_DATA`. Linux, macOS and WASI stay at the root
+  instead. Node on Windows answers `ENOENT` for it and for links that go round; kern reads the links on the way of such
+  a lookup, so there too they are `LinkAboveRoot` and `Loop`.
 - Removing a symlink on native is this library's own call, typed as above.
 - On the JVM and Linux, a write into a folder this process may not write, or onto a file it may not read or write, is
   `WriteFailed(cause = Denied)`.
@@ -322,8 +328,8 @@ The other types the calls take or hand back:
   [Writing](writing.md#write-modes) describes.
 - `Written(way, info)`, what a write did. `way` is a `WriteWay` enum of how it replaced the content: `Renamed` or
   `InPlace`. `info` is the `FileInfo` of the file it left.
-- That `info` is read from the file's own descriptor on Linux. On the JVM and Android it
-  is looked up by name right after the write.
+- That `info` is read from the written file itself on Linux, the JVM and Android. Without `/proc` the JVM and Android
+  look it up by name right after the write.
 - Its `info.changedAt` can be later than its `modifiedAt` with nothing changed since. Setting `modifiedAt` moves
   `changedAt`, and so can the rename. An `info()` read next matches it.
 - `Copied`, what `copyTo` did: a `Written`, or `Copied.Unchanged(info)` for a copy onto the file itself. Either has
@@ -388,7 +394,8 @@ The other types the calls take or hand back:
     name is `.` or `..`.
   - `LeftoverName`, shaped like a copy a write leaves, such as `.notes.md.<id>.tmp`
   - `LinksToItself`, which only `InvalidName` from `Writer.switchSymlink` carries.
-  - `DriveRelative`, which only `InvalidName` for a link target on Windows carries.
+  - `DriveRelative`, on Windows a name that reads as a drive, such as `c:y`, which would leave the folder it is joined
+    to. `InvalidName` carries it for a link target too.
   - `NotUtf8`, a name the file system or call refused because it takes only UTF-8, as APFS and wasmtime do.
 - `NameProblem.TooLongToStage`, a name past `MAX_STAGED_NAME_BYTES`, 212 bytes, and up to 255. Only
   `nameProblem(staged = true)` and `relativePathProblem(staged = true)` answer it. A stage or a link switch answers

@@ -20,4 +20,11 @@ internal class FfmFileCalls(
             calls.closeFolderStream(stream)
         }
     }
+
+    override fun renameAsNamed(
+        from: Path,
+        to: Path,
+    ) {
+        FfmFiles.calls().rename(from, to)?.let { throw it }
+    }
 }

@@ -169,7 +169,8 @@ Below, "the folder holding the runs" is the parent of `dirs.temp`, which holds e
 - A symlink at the run temp's own path is not followed. Claiming is `NotADirectory`.
 - A link put at the run temp's path while the block runs, one leading nowhere too, is `FolderReplaced` when the
   folder is cleared. What it leads to is left alone.
-- On the JVM and Android, a link swapped in just as a call reaches the folder can be followed, as for any writer.
+- On Windows, and on the JVM and Android without `/proc`, a link swapped in just as a call reaches the folder can be
+  followed, as for any writer.
 
 ### Clearing stale runs
 

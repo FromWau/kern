@@ -6,16 +6,32 @@ import kotlin.time.Instant
 /** The tag on every entry the logger writes about itself. */
 internal const val INTERNAL_TAG = "kern.logger"
 
+/**
+ * The time, or 1970 where the clock cannot be used: an app that overflows the stack in the first use of `kotlin.time`
+ * breaks it for good on the JVM and Android, and a line with a wrong time beats none.
+ */
+internal fun now(): Instant = try {
+    Clock.System.now()
+} catch (_: Throwable) {
+    requireStackRoom()
+    Instant.fromEpochSeconds(0)
+}
+
 internal fun internalEntry(
     level: LogLevel,
     message: String,
     fields: Map<String, Any?> = emptyMap(),
     throwable: Throwable? = null,
-) = LogEntry(Clock.System.now(), INTERNAL_TAG, level, message, fields, throwable)
+) = LogEntry(now(), INTERNAL_TAG, level, message, fields, throwable)
 
 /** Entries a sink never got, between the first and the last one's timestamp. */
 internal data class Gap(val count: Long, val from: Instant, val to: Instant) {
-    fun span(): String = if (from == to) "at $from" else "between $from and $to"
+    /** When, or that this cannot be said: as for [now], what prints a time may be broken for good. */
+    fun span(): String = try {
+        if (from == to) "at $from" else "between $from and $to"
+    } catch (_: Throwable) {
+        "at a time that cannot be printed"
+    }
 
     fun plus(other: Gap?): Gap = if (other == null) {
         this
@@ -35,3 +51,18 @@ internal fun gapEntry(gap: Gap) = internalEntry(
     "dropped ${entries(gap.count)} this sink did not take, logged ${gap.span()}",
     fields = mapOf("dropped" to gap.count),
 )
+
+// Not in Rendering.kt, whose formats would then load on the stack of the log call that reports a throw.
+/** The stack trace, or a placeholder when building it throws, reporting nothing. */
+internal fun Throwable.stackTraceOrPlaceholder(): String = try {
+    stackTraceToString()
+} catch (e: Throwable) {
+    stackTracePlaceholder(e)
+}
+
+internal fun Throwable.stackTracePlaceholder(thrown: Throwable) =
+    "$className: <stack trace threw ${thrown.className}>"
+
+/** The name of its class, for a text that names what threw: an anonymous one has none, nor have some on JS. */
+internal val Throwable.className: String
+    get() = this::class.simpleName ?: "an unnamed error"

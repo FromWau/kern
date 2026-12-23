@@ -2,11 +2,12 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 
 /**
  * The folder a write's file sits in, where [WritePlan] makes its temp and backups beside it, each named within it.
- * [PathFolder] reaches it by its path, as every `Path` call does. A [Writer] on Linux, macOS and iOS holds it open
- * instead, so a folder swapped for a link mid-write is never written through. Every call throws what the platform said.
+ * [PathFolder] reaches it by its path, as every `Path` call does. A [Writer] holds it open instead where [openLevel]
+ * can, so a folder swapped for a link mid-write is never written through. Every call throws what the platform said.
  */
 internal interface WriteFolder {
     /** The path [name] in this folder has, which errors and leftovers name. */
@@ -73,11 +74,15 @@ internal interface WriteFolder {
 
 /** Removes [name] when it is there, and passes over a failure, for a copy whose removal changes no outcome. */
 internal fun WriteFolder.deleteQuietly(name: OsString) {
-    try {
-        delete(name)
-    } catch (_: Exception) {
-        // A leftover copy changes nothing about the outcome already decided.
-    }
+    val _ = deletedQuietly(name)
+}
+
+/** [deleteQuietly], answering whether [name] was deleted. */
+internal fun WriteFolder.deletedQuietly(name: OsString): Boolean = try {
+    delete(name)
+    true
+} catch (_: Exception) {
+    false
 }
 
 /** [copyFile] within this folder, from [from] to a new [to]. */
@@ -101,7 +106,7 @@ internal class PathFolder(
     private val backUpFile: ((from: Path, to: Path, ownerOnly: Boolean) -> HeldFile)? = null,
     private val followLinks: Boolean = true,
 ) : WriteFolder {
-    override fun pathOf(name: OsString): Path = folder?.let { it / name } ?: Path(name)
+    override fun pathOf(name: OsString): Path = (folder ?: Path("")).entry(name)
 
     override fun openSource(
         name: OsString,

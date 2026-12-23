@@ -1,7 +1,8 @@
-@file:OptIn(ExperimentalWasmInterop::class, UnsafeWasmMemoryApi::class)
+@file:OptIn(UnsafeWasmMemoryApi::class, ExperimentalWasmInterop::class)
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
 import com.fromwau.kern.path.Path
 import kotlin.time.Instant
 import kotlin.wasm.ExperimentalWasmInterop
@@ -31,6 +32,7 @@ internal actual fun openFileSink(
     followLinks: Boolean,
     newMode: Int,
 ): FileSink {
+    refuseLinkUnless(followLinks, path)
     val oflags = if (append) OpenFlag.CREAT.bit else OpenFlag.CREAT.bit or OpenFlag.TRUNC.bit
     val fdflags = if (append) FdFlag.APPEND.bit else 0
     val fd = openAt(path, oflags, Right.WRITE_FILE, fdflags, follow = followLinks)
@@ -53,8 +55,17 @@ internal actual fun checkWritable(path: Path) {
     closeFd(fd, path)
 }
 
+// Node's path_open follows a link whatever the lookup flags say, so a link is refused by looking first.
+private fun refuseLinkUnless(
+    followLinks: Boolean,
+    path: Path,
+) {
+    if (followLinks) return
+    if (ownFileTypeAt(path) == FileType.Symlink) throw wasiFailure(path, Errno.ELOOP.wasi)
+}
+
 internal fun closeQuietly(fd: Int) {
-    fdClose(fd)
+    val _ = fdClose(fd)
 }
 
 /** One open of [path] for reading, over preview1's file descriptors. */
@@ -65,6 +76,7 @@ private class WasiOpening(
     private var lastFailure: OsCallFailure? = null
 
     override fun open(nonBlocking: Boolean): Opened<Int> = try {
+        refuseLinkUnless(followLinks, path)
         Opened.Fd(openAt(path, oflags = 0, Right.READ_FILE, fdflags = 0, follow = followLinks))
     } catch (e: OsCallFailure) {
         lastFailure = e

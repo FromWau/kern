@@ -10,6 +10,7 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.text.InternalKernApi
+import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,16 +18,17 @@ import kotlin.test.assertEquals
 // The one logger-file test CI runs on the JVM off Linux, where kern:fs opens no file.
 @OptIn(InternalKernApi::class)
 class LinuxOnlyJvmTest {
-    private val dir = newTempDir()
+    // java.nio, not kern: off Linux every kern file call answers Unsupported.
+    private val dir = Files.createTempDirectory("kern-linux-only")
 
     @AfterTest
     fun cleanUp() {
-        dir.deleteTree()
+        val _ = dir.toFile().deleteRecursively()
     }
 
     @Test
     fun `a write lands on Linux and is dropped as Unsupported NotLinux on any other system`() {
-        val file = Path(dir, "app.log")
+        val file = Path(dir.resolve("app.log").toString())
         val sink = FileSink(file)
 
         val written = sink.write(entry, SinkConfig())

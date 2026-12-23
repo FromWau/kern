@@ -18,9 +18,10 @@ public sealed interface WriteMode {
 
     /**
      * Always renames, and refuses with [FileError.AtomicRefused] a file it knows a rename would change: one with
-     * other hard links, another owner, or a group, ACL or extended attributes the new file cannot be given. When the
-     * links or the owner cannot be read, it renames. A rename the system refuses as busy, as over a mount point, is
-     * [FileError.WriteFailed] with [com.fromwau.kern.host.SystemCause.Busy], the file as it was.
+     * other hard links, another owner, or a group, ACL or extended attributes the new file cannot be given. What
+     * cannot be read refuses nothing, so it renames when the links cannot be read, and where only the owner cannot,
+     * as on Node on Windows, other hard links still refuse it. A rename the system refuses as busy, as over a mount
+     * point, is [FileError.WriteFailed] with [com.fromwau.kern.host.SystemCause.Busy], the file as it was.
      */
     public data object Atomic : WriteMode
 
@@ -48,9 +49,9 @@ public sealed interface Copied {
 
 /**
  * How a write replaced the file's content, the [way], and the file it left: [info] is read once its content and
- * modification time are in and, for a rename, once it is renamed. Linux, Apple and Windows native read it from the
- * written file's own descriptor or handle, so a file another process puts at the path afterwards is never the one it
- * describes. The JVM and Android look the path up by name right after the write.
+ * modification time are in and, for a rename, once it is renamed. Linux, Apple and Windows native, the JVM and Android
+ * read it from the written file itself, so a file another process puts at the path afterwards is never the one it
+ * describes. Without `/proc` the JVM and Android look the path up by name right after the write.
  *
  * ```kotlin
  * val written = notes.writeText(text).getOrElse { return warn(it) }

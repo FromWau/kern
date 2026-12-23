@@ -34,6 +34,8 @@ fun Writer.openAppend(
 - `ownerOnly = true` leaves the file `600` before the first append. A new one is created so, and one already there is
   narrowed. One another user owns is `WriteFailed`, unless the process may change any file's mode, as root may.
   Windows ignores it.
+- A link at the path is followed, except [one another user left](writing.md#links-and-other-files) in a folder such as
+  `/tmp`, which is `Inaccessible` with the cause `Denied`.
 - Through a `Writer`, a folder on the way that leads out is `Escapes`.
 - Through a `Writer`, a link at the name is `NotRegularFile(path, Symlink)` and is never appended through.
   `replaceLink = true` puts a new file in its place.
@@ -116,8 +118,8 @@ not expect.
 - `Same` when it does.
 - `Moved` when the file still has a name elsewhere, and `Deleted` when it has none.
 - `Closed` once closed.
-- `Unknown` where `Moved` and `Deleted` cannot be told apart: on the JVM and Android when `/proc/self/fd` cannot be
-  read. Close and open the path again, which is safe whichever it was.
+- `Unknown` where `Moved` and `Deleted` cannot be told apart: on the JVM and Android when neither `/proc/self/fd` nor,
+  as on macOS, `/dev/fd` can be read, as on Windows. Close and open the path again, which is safe whichever it was.
 - `state()` and `lastByte()` answer for the file open now, after any reopen.
 - Sometimes the path cannot be looked up for another reason than nothing being there. A folder on the way you may not
   search is one. That is `Inaccessible`, naming the path.

@@ -4,6 +4,7 @@ import com.fromwau.kern.path.Path
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.cValue
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
@@ -17,8 +18,8 @@ import platform.windows.CREATE_NEW
 import platform.windows.DWORDVar
 import platform.windows.ERROR_ACCESS_DENIED
 import platform.windows.ERROR_BROKEN_PIPE
-import platform.windows.ERROR_INVALID_NAME
 import platform.windows.FILE_APPEND_DATA
+import platform.windows.FILE_BEGIN
 import platform.windows.FILE_READ_ATTRIBUTES
 import platform.windows.FILE_TYPE_DISK
 import platform.windows.FILE_WRITE_ATTRIBUTES
@@ -26,14 +27,17 @@ import platform.windows.GENERIC_READ
 import platform.windows.GENERIC_WRITE
 import platform.windows.GetFileType
 import platform.windows.HANDLE
+import platform.windows.LARGE_INTEGER
 import platform.windows.OPEN_ALWAYS
 import platform.windows.OPEN_EXISTING
 import kotlin.time.Instant
 import com.fromwau.kern.fs.win32.kern_fs_CloseHandle as CloseHandle
+import com.fromwau.kern.fs.win32.kern_fs_FlushFileBuffers as FlushFileBuffers
 import com.fromwau.kern.fs.win32.kern_fs_ReadFile as ReadFile
 import com.fromwau.kern.fs.win32.kern_fs_SetEndOfFile as SetEndOfFile
+import com.fromwau.kern.fs.win32.kern_fs_SetFilePointerEx as SetFilePointerEx
 
-// A link is followed whatever followLinks says, as by the sink. Unverified on Windows.
+// A link is followed whatever followLinks says, as by the sink.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun openFileSource(
     path: Path,
@@ -43,12 +47,9 @@ internal actual fun openFileSource(
     val access = GENERIC_READ.convert<UInt>() or FILE_READ_ATTRIBUTES.convert<UInt>()
     val handle = openHandle(path, access, OPEN_EXISTING) ?: run {
         val error = lastWindowsError()
-        // A folder opens only with backup semantics, so a refusal is looked into, as is a folder named with a trailing
-        // separator, which Windows refuses as an invalid name. Not before the open: a lookup opens what it looks at,
-        // and an open of a named pipe takes one of its server's instances.
-        val folderRefused = error == ERROR_ACCESS_DENIED.convert<UInt>() ||
-            error == ERROR_INVALID_NAME.convert<UInt>() && path.hasTrailingSeparator
-        if (folderRefused) refuseNotRegularAt(path, streams)
+        // A folder opens only with backup semantics, so a refusal is looked into. Not before the open: a lookup opens
+        // what it looks at, and an open of a named pipe takes one of its server's instances.
+        if (error == ERROR_ACCESS_DENIED.convert<UInt>()) refuseNotRegularAt(path, streams)
         throw windowsFailure(error, path)
     }
     val type = handleTypeOf(handle)
@@ -56,25 +57,33 @@ internal actual fun openFileSource(
         CloseHandle(handle)
         throw NotRegularFileFailure(type)
     }
-    return ChunkedSource(
-        READ_CHUNK_BYTES,
-        readOnce = { chunk, size ->
-            memScoped {
-                val count = alloc<DWORDVar>()
-                val done = chunk.usePinned { ReadFile(handle, it.addressOf(0), size.convert(), count.ptr, null) }
-                val error = if (done == 0) lastWindowsError() else 0u
-                when {
-                    done != 0 -> count.value.toInt()
-                    // A pipe whose writing end has closed, Windows' end of input, as Rust reads it too.
-                    error == ERROR_BROKEN_PIPE.convert<UInt>() -> 0
-                    else -> throw windowsFailure(error, path)
-                }
-            }
-        },
-        readInfo = { handleInfo(handle, path) },
-        onClose = { CloseHandle(handle) },
-    )
+    return handleSource(handle, path) { CloseHandle(handle) }
 }
+
+/** A source reading the file open as [handle] from where its pointer is, [path] named in failures; [onClose] once. */
+@OptIn(ExperimentalForeignApi::class)
+private fun handleSource(
+    handle: HANDLE,
+    path: Path,
+    onClose: () -> Unit,
+): FileSource = ChunkedSource(
+    READ_CHUNK_BYTES,
+    readOnce = { chunk, size ->
+        memScoped {
+            val count = alloc<DWORDVar>()
+            val done = chunk.usePinned { ReadFile(handle, it.addressOf(0), size.convert(), count.ptr, null) }
+            val error = if (done == 0) lastWindowsError() else 0u
+            when {
+                done != 0 -> count.value.toInt()
+                // A pipe whose writing end has closed, Windows' end of input, as Rust reads it too.
+                error == ERROR_BROKEN_PIPE.convert<UInt>() -> 0
+                else -> throw windowsFailure(error, path)
+            }
+        }
+    },
+    readInfo = { handleInfo(handle, path) },
+    onClose = onClose,
+)
 
 /** What `GetFileType` says the file open as [handle] is: a disk file is [FileType.Regular]. */
 @OptIn(ExperimentalForeignApi::class)
@@ -101,7 +110,7 @@ private fun refuseNotRegularAt(
 }
 
 // Of the permissions, a Windows file carries only whether it is read-only, which would refuse the content, so they
-// are set once the sink is closed. A link is followed whatever followLinks says. Unverified on Windows.
+// are set once the sink is closed. A link is followed whatever followLinks says.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun openFileSink(
     path: Path,
@@ -170,19 +179,20 @@ internal actual fun createHeldFile(
     permissions: Int?,
     newMode: Int,
 ): HeldFile {
-    // Held for its attributes alone and shared every way, so the opens, renames and removals by path all still work.
-    val handle = openHandle(path, FILE_READ_ATTRIBUTES.convert(), CREATE_NEW)
-        ?: throw windowsFailure(lastWindowsError(), path)
-    return PathFile(path, handle)
+    // Shared every way, so the opens, renames and removals by path all still work.
+    val access = GENERIC_READ.convert<UInt>() or GENERIC_WRITE.convert<UInt>()
+    val handle = openHandle(path, access, CREATE_NEW) ?: throw windowsFailure(lastWindowsError(), path)
+    return HandleFile(path, handle)
 }
 
 /**
- * Each call but info opens the file again by its path, so the held handle stays one for attributes alone. Those opens
- * would be refused once the file is read-only, so a mode without the owner's write bit is held back until the content
- * is in: set once the file is synced, kept for reading, moved or closed, whichever comes first.
+ * Reads, syncs and reads info through the held handle, as other platforms do through their descriptor, so they still
+ * reach the file once its name is gone; the sink and the attributes go by its path. The opens by path would be refused
+ * once the file is read-only, so a mode without the owner's write bit is held back until the content is in: set once
+ * the file is synced, kept for reading, moved or closed, whichever comes first.
  */
 @OptIn(ExperimentalForeignApi::class)
-private class PathFile(
+private class HandleFile(
     private var path: Path,
     private val handle: HANDLE,
 ) : HeldFile {
@@ -210,12 +220,17 @@ private class PathFile(
 
     override fun sink(): RawSink = openFileSink(path, append = true)
 
-    override fun source(): RawSource = openFileSource(path)
+    override fun source(): RawSource {
+        if (SetFilePointerEx(handle, cValue<LARGE_INTEGER> { QuadPart = 0 }, null, FILE_BEGIN.convert()) == 0) {
+            throw windowsFailure(lastWindowsError(), path)
+        }
+        return handleSource(handle, path) {}
+    }
 
     override fun setModifiedTime(time: Instant) = writeLastModified(path, time)
 
     override fun sync() {
-        syncFile(path)?.let { throw it }
+        if (FlushFileBuffers(handle) == 0) throw windowsFailure(lastWindowsError(), path)
         setHeldBackMode()
     }
 

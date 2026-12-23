@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Component
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.WindowsPrefix
 import com.fromwau.kern.path.toWideString
@@ -33,6 +35,31 @@ internal fun windowsTicksOf(time: Instant): Long? {
     return seconds * TICKS_PER_SECOND + time.nanosecondsOfSecond / NANOS_PER_TICK
 }
 
+/** The failure a Win32 call on [about] reported through the error [code] it left, led by that path. */
+internal fun windowsFailure(
+    code: UInt,
+    about: Path,
+): OsCallFailure = OsCallFailure(windowsCause(code, about), about, "windows error $code")
+
+/**
+ * The cause of the error [code] a Win32 call on [about] left. `ERROR_INVALID_NAME` on a name with a trailing separator
+ * is [SystemCause.NotFound]: Windows answers it there for a name that is not a folder (MS-FSA 2.1.5.1), where POSIX
+ * answers `ENOTDIR`. `ERROR_INVALID_REPARSE_DATA` is what [windowsLinkFailure] finds on [about], a link above the root
+ * or links that go round, and [SystemCause.Other] where it finds neither, as for a damaged reparse point. Any other
+ * code, and `ERROR_INVALID_NAME` on any other name, is what [SystemCause.ofWindowsError] says.
+ */
+internal fun windowsCause(
+    code: UInt,
+    about: Path,
+): SystemCause = when {
+    code == ERROR_INVALID_NAME && about.hasTrailingSeparator -> SystemCause.NotFound
+    code == ERROR_INVALID_REPARSE_DATA -> about.windowsLinkFailure() ?: SystemCause.Other
+    else -> SystemCause.ofWindowsError(code)
+}
+
+private const val ERROR_INVALID_NAME = 123u
+private const val ERROR_INVALID_REPARSE_DATA = 4392u
+
 /**
  * The full path [full], as `GetFullPathNameW` gives it, behind the `\\?\` prefix that lifts the 260-character limit:
  * `\\server\share` becomes `\\?\UNC\server\share`, and a path already verbatim or a device such as `\\.\COM3` keeps
@@ -53,11 +80,67 @@ internal fun Path.windowsSpelling(): String {
     return if (isVerbatim()) written else written.replace('/', '\\')
 }
 
+/**
+ * The text Windows native stores as a link's [target]: its [windowsSpelling], and an absolute target of 260 units or
+ * more, which Windows refuses as it is, with its dots resolved behind `\\?\`, as Node stores every absolute target.
+ * A target rooted on no drive, `\name`, is absolute on the drive of the link, whose full path [linkFullPath] gives,
+ * and is measured with that drive.
+ */
+internal fun storedLinkTarget(
+    target: Path,
+    linkFullPath: () -> String?,
+): String {
+    val spelled = target.windowsSpelling()
+    if (target.isVerbatim()) return spelled
+    val absolute = when {
+        target.isAbsolute -> target
+        target.isRootedOnNoDrive() -> linkFullPath()?.let(target::onDriveOf) ?: return spelled
+        else -> return spelled
+    }
+    if (absolute.windowsSpelling().length < LEGACY_MAX_PATH) return spelled
+    // Behind `\\?\` Windows takes `.` and `..` as names.
+    val resolved = absolute.normalizedOrNull() ?: return spelled
+    return verbatimOf(resolved.windowsSpelling())
+}
+
+private fun Path.isRootedOnNoDrive(): Boolean = components().firstOrNull() == Component.Root
+
+/** This rooted path on the drive or share of the path [full] names. */
+private fun Path.onDriveOf(full: String): Path {
+    val drive = Path(full, flavour).root().windowsSpelling().trimEnd('\\')
+    return Path(drive + windowsSpelling(), flavour)
+}
+
 /** Whether this path starts with the verbatim prefix `\\?\`, behind which Windows takes the name as written. */
 internal fun Path.isVerbatim(): Boolean = when ((components().firstOrNull() as? Component.Prefix)?.prefix) {
     is WindowsPrefix.Verbatim, is WindowsPrefix.VerbatimDisk, is WindowsPrefix.VerbatimUnc -> true
     else -> false
 }
+
+/**
+ * This real path in the form two of them are compared in: `\\?\C:\x` as `C:\x` and `\\?\UNC\server\share\x` as
+ * `\\server\share\x`, so what is in a folder is told to be there in whichever form Windows named each. It is not for
+ * a call, since Windows may read a name behind `\\?\` differently without it.
+ */
+internal fun Path.inOneForm(): Path {
+    if (flavour != Flavour.Windows) return this
+    val spelled = windowsSpelling()
+    return when ((components().firstOrNull() as? Component.Prefix)?.prefix) {
+        is WindowsPrefix.VerbatimDisk -> Path(spelled.removePrefix(VERBATIM_PREFIX), flavour)
+        is WindowsPrefix.VerbatimUnc -> Path("\\\\" + spelled.removePrefix(VERBATIM_UNC_PREFIX), flavour)
+        else -> this
+    }
+}
+
+/**
+ * This real path as a call takes it in a walk of [root]: behind `\\?\` where [root] is, since Windows drops the dot of
+ * a name such as `a.` from the plain form and so reads another folder.
+ */
+internal fun Path.namedAs(root: Path): Path =
+    if (root.isVerbatim()) Path(verbatimOf(windowsSpelling()), flavour) else this
+
+/** Whether this real path is [folder] or below it, both compared [inOneForm]. */
+internal fun Path.isAtOrBelow(folder: Path): Boolean = inOneForm().startsWith(folder.inOneForm())
 
 /** The `FILE_ATTRIBUTE_*` bits fs decides on, by Windows' numbers. */
 internal enum class WindowsAttribute(val bit: UInt) {
@@ -130,10 +213,22 @@ internal fun verbatimDrivePathOf(
     ntPath: String,
     drives: Map<Char, String>,
 ): String? {
-    for ((letter, device) in drives.entries.sortedBy { it.key }) {
+    for ((val letter = key, val device = value) in drives.entries.sortedBy { it.key }) {
         val rest = ntPath.removePrefix(device)
         // Only at a name's end: \Device\HarddiskVolume3 does not hold \Device\HarddiskVolume30.
         if (rest != ntPath && (rest.isEmpty() || rest.startsWith('\\'))) return "$VERBATIM_PREFIX$letter:$rest"
     }
     return null
 }
+
+/**
+ * Whether a file whose owner is [owner] is this process's: owned by its token's [user], or by the token's
+ * [defaultOwner], which Windows makes the owner of what the process creates, such as Administrators for an elevated
+ * administrator. [same] compares two owners.
+ */
+internal fun <Sid> ownedByToken(
+    owner: Sid,
+    user: Sid,
+    defaultOwner: Sid,
+    same: (Sid, Sid) -> Boolean,
+): Boolean = same(owner, user) || same(owner, defaultOwner)

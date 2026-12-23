@@ -24,8 +24,35 @@ public data class LoggerConfig(
  * Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(StderrSink(), SinkConfig(level = LogLevel.DEBUG))) }
  *     .onError { error -> Log.tag("App").w(error) { "no debug output" } }
  * ```
+ *
+ * With [transform] you change or skip entries for this sink alone, such as to keep personal data out of a file:
+ *
+ * ```kotlin
+ * val redacted = ConfiguredSink(file) { entry ->
+ *     if (entry.tag == "payment") null else entry.copy(fields = entry.fields - "email")
+ * }
+ * ```
+ *
+ * [transform] runs on the sink's worker, one entry at a time, so it may block. It sees each entry the sink's level
+ * takes, by the level and tag it was logged with, those already queued when you set it included. It sees an entry once,
+ * however often the sink retries it: one whose write failed before you set it is sent again unchanged. It never sees
+ * the logger's warnings about entries this sink dropped.
+ *
+ * When it throws, the entry is not sent, so nothing you meant to remove gets out. The entry counts as dropped, and the
+ * throw is logged with its stack trace, once per exception class. That text goes to standard error and the other
+ * sinks, so put nothing you remove in it. A throwable's own text is not in [LogEntry.message]: replace
+ * [LogEntry.throwable] and [LogEntry.error] too when they may hold what you remove.
+ *
+ * An entry [transform] logs goes to every other sink, never back to this one. When two sinks have a [transform] that
+ * logs, each entry of one makes the other log again, without end: turn the tag it logs under off for one of them.
+ *
+ * @param sink where the entries go.
+ * @param config the level, tags and timestamp the sink takes entries at.
+ * @param transform returns the entry the sink is to write, or null or one at [LogLevel.OFF] to skip it, which counts
+ *   as no loss; null for no change.
  */
 public data class ConfiguredSink(
     val sink: LogSink,
     val config: SinkConfig = SinkConfig(),
+    val transform: ((entry: LogEntry) -> LogEntry?)? = null,
 )

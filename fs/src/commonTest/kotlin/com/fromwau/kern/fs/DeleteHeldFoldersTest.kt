@@ -5,6 +5,7 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -19,11 +20,12 @@ class DeleteHeldFoldersTest {
     private val name = "d".repeat(200)
     private val upper = dir / "upper"
     private val lower = dir / "lower"
+    private val levels = foldersUnderPathMax(upper, name)
 
     /** Where [lower] is moved to, below [upper]'s own folders, so its real path passes PATH_MAX. */
     private val lowerMoved = chain(upper) / "lower"
 
-    private fun chain(from: Path): Path = (1..LEVELS).fold(from) { path, _ -> path / name }
+    private fun chain(from: Path): Path = (1..levels).fold(from) { path, _ -> path / name }
 
     @AfterTest
     fun cleanUp() {
@@ -64,6 +66,27 @@ class DeleteHeldFoldersTest {
     }
 
     @Test
+    fun `a folder named with a trailing separator and swapped for a link when opened leaves its target alone`() {
+        val victim = dir / "victim"
+        val tree = dir / "tree"
+        createDirectoriesRaw(victim)
+        createDirectoriesRaw(tree)
+        (victim / "keep").writeRaw("kept")
+        (tree / "a.txt").writeRaw("x")
+
+        val removed = Path("$tree/").deleteRecursivelyWith { path ->
+            fileCalls.move(tree, dir / "moved")
+            links.make(tree, Path("victim"))
+            holdFolder(path)
+        }
+
+        // As text, since paths that differ only in a trailing separator are equal.
+        assertEquals("$tree/", removed.assertError<FileError.WriteFailed>().path.toString())
+        assertEquals("kept", (victim / "keep").readRaw())
+        assertEquals(Ok(true), tree.isSymlink())
+    }
+
+    @Test
     fun `a tree deeper than PATH_MAX is removed`() {
         if (!holdsFoldersOpen()) return println(NO_FOLDER_HELD)
         createDirectoriesRaw(chain(upper))
@@ -73,7 +96,7 @@ class DeleteHeldFoldersTest {
         (deepest / "inner" / "g").writeRaw("g")
         // Each path handed to the system stays short: the move names both ends by paths under PATH_MAX.
         fileCalls.move(lower, lowerMoved)
-        assertTrue(chain(lowerMoved).toString().encodeToByteArray().size > PATH_MAX_BYTES)
+        assertTrue(chain(lowerMoved).toString().encodeToByteArray().size > hostPathMaxBytes)
 
         assertEquals(Ok(Unit), upper.deleteRecursively())
         assertFalse(followedExists(upper))
@@ -113,10 +136,5 @@ class DeleteHeldFoldersTest {
         ) = inner.remove(name, folder)
 
         override fun close() = inner.close()
-    }
-
-    private companion object {
-        /** Folders of 200 bytes each on either side of the move, so their sum passes PATH_MAX. */
-        const val LEVELS = 12
     }
 }

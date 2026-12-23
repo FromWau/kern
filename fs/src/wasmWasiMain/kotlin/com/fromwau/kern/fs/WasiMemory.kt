@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalWasmInterop::class, UnsafeWasmMemoryApi::class)
+@file:OptIn(UnsafeWasmMemoryApi::class, ExperimentalWasmInterop::class)
 
 package com.fromwau.kern.fs
 

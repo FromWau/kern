@@ -1,3 +1,5 @@
+@file:OptIn(InternalKernApi::class)
+
 package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.deleteRecursively
@@ -5,6 +7,7 @@ import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.text.InternalKernApi
 
 /** Whether this runtime sets permission bits, which WASI has none of. */
 internal val chmodHere: Boolean by lazy {
@@ -17,11 +20,11 @@ internal val chmodHere: Boolean by lazy {
 /** Why a test that sets permission bits checks nothing where [chmodHere] is false. */
 internal const val NO_CHMOD = "skipped: WASI has no permission bits to set"
 
-/** Whether this runtime makes a symlink to any target, which WASI does not. */
+/** Whether this runtime makes a symlink to any target, which wasmtime does not. */
 internal val anyLinkTargetHere: Boolean by lazy { probing { dir -> (dir / "probe").symlinkTo(dir) is Result.Success } }
 
 /** Why a test that makes a link leading out of its folder checks nothing where [anyLinkTargetHere] is false. */
-internal const val NO_LINK_OUT = "skipped: WASI refuses a symlink to an absolute target"
+internal const val NO_LINK_OUT = "skipped: wasmtime refuses a symlink to an absolute target"
 
 /** What [probe] answers in a scratch folder of its own, which is removed after. */
 private fun probing(probe: (Path) -> Boolean): Boolean {
@@ -29,9 +32,14 @@ private fun probing(probe: (Path) -> Boolean): Boolean {
     return try {
         probe(dir)
     } finally {
-        dir.deleteRecursively().assertSuccess()
+        dir.removeScratch()
     }
 }
 
-/** Whether the tests run on WASI. */
-internal expect val onWasi: Boolean
+/** Whether the tests run under WASI. */
+internal expect val underWasi: Boolean
+
+/** Deletes this scratch folder. */
+internal fun Path.removeScratch() {
+    deleteRecursively().assertSuccess()
+}

@@ -11,8 +11,8 @@ import kotlin.test.assertTrue
 
 class OwnedFdTest {
     private val ends = pipe()
-    private val readEnd = ends.first
-    private val writeEnd = ends.second
+    private val readEnd = ends.readEnd
+    private val writeEnd = ends.writeEnd
 
     @AfterTest
     fun tearDown() {

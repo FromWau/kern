@@ -1,6 +1,12 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.fold
 import kotlin.test.AfterTest
@@ -84,10 +90,16 @@ class LinkResolvedFromTest {
     }
 
     @Test
-    fun `a link above the root of the file system stays at the root`() {
+    fun `a link above the root of the file system stays at the root and is LinkAboveRoot on Windows`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         val depth = places.realPath().assertSuccess().components().size
-        assertAsRealPath(links.make(places / "high", Path(List(depth + 2) { ".." }.joinToString("/"))))
+        val high = links.make(places / "high", Path(List(depth + 2) { ".." }.joinToString("/")))
+        if (hostOs != HostOs.Windows || underWasi) return assertAsRealPath(high)
+
+        val refused = FileError.Inaccessible(high, SystemCause.LinkAboveRoot, null)
+        assertEquals(refused, high.realPath().assertError<FileError.Inaccessible>())
+        assertEquals(refused, high.info().assertError<FileError.Inaccessible>())
+        assertNull(resolved(high))
     }
 
     @Test
@@ -143,5 +155,68 @@ class LinkResolvedFromTest {
         links.make(places / "ping", Path("pong"))
         assertNull(resolved(links.make(places / "pong", Path("ping"))))
         assertNull(resolved(links.make(places / "through-file", Path("../../../../other/file.txt/x"))))
+    }
+
+    @Test
+    fun `a link to a path on another drive is read from the root of that drive`() {
+        val root = Path("C:\\", Flavour.Windows)
+
+        assertEquals(Path("D:\\", Flavour.Windows), rootAfterLink(root, Path("D:\\x\\y", Flavour.Windows)))
+    }
+
+    @Test
+    fun `a link starting at a root alone is read from the root of the drive it was reached on`() {
+        val root = Path("C:\\", Flavour.Windows)
+
+        assertEquals(root, rootAfterLink(root, Path("\\x\\y", Flavour.Windows)))
+    }
+
+    @Test
+    fun `a relative link is read from the root it was reached on`() {
+        val root = Path("C:\\", Flavour.Windows)
+
+        assertEquals(root, rootAfterLink(root, Path("..\\x", Flavour.Windows)))
+    }
+
+    @Test
+    fun `a link read from the working directory of a drive is not resolved a name at a time`() {
+        assertNull(rootAfterLink(Path("C:\\", Flavour.Windows), Path("D:x", Flavour.Windows)))
+    }
+
+    @Test
+    fun `the names of a link target are read from its root or else from the folder of the link`() {
+        val folder = Path("D:\\r\\s", Flavour.Windows)
+        val root = Path("D:\\", Flavour.Windows)
+        fun after(target: String): Path? = folderAfterLink(folder, Path(target, Flavour.Windows))
+
+        assertEquals(listOf(root, root), listOf("\\foo", "D:\\foo").map(::after))
+        assertEquals(Path("E:\\", Flavour.Windows), after("E:\\foo"))
+        assertEquals(folder, after("..\\foo"))
+        assertNull(after("C:foo"))
+    }
+
+    @Test
+    fun `a Windows link target rooted on no drive leads to the drive of its link`() {
+        val link = Path("D:\\r\\s\\l", Flavour.Windows)
+
+        assertEquals(Path("D:\\foo", Flavour.Windows), linkedPath(link, Path("\\foo", Flavour.Windows)))
+    }
+
+    @Test
+    fun `a link target ending in a slash and a dot leads only to a folder`() {
+        assertEquals(listOf(CURRENT_DIR), folderOnlyEnd(OsString("app.png/."), Flavour.Posix))
+        assertEquals(listOf(CURRENT_DIR), folderOnlyEnd(OsString("app.png\\."), Flavour.Windows))
+        assertEquals(emptyList(), folderOnlyEnd(OsString("app.png."), Flavour.Posix))
+        assertNull(resolved(links.makeHolding(apps / "dotAtFile", "app.png/.")))
+    }
+
+    @Test
+    fun `a Windows link target ending in a backslash leads only to a folder`() {
+        assertEquals(listOf(CURRENT_DIR), folderOnlyEnd(OsString("app.png\\"), Flavour.Windows))
+    }
+
+    @Test
+    fun `a POSIX link target ending in a backslash is a name`() {
+        assertEquals(emptyList(), folderOnlyEnd(OsString("app.png\\"), Flavour.Posix))
     }
 }

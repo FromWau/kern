@@ -4,6 +4,7 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Component
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -23,7 +24,6 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlin.time.TimeSource
-import kotlinx.io.RawSource
 import kotlinx.io.Sink
 
 /**
@@ -42,7 +42,8 @@ import kotlinx.io.Sink
  * @return the writer, its [Writer.root] this folder's real path; [FileError.NotFound] naming this path for a missing
  *   folder or a symlink whose target is missing with `create = false`; [FileError.NotADirectory] when something else
  *   is there, or naming a file the target of a dangling link lies below; [FileError.WriteFailed] naming a dangling
- *   link the target lies below; [FileError.Inaccessible] with [SystemCause.Loop] for links that go round; or what
+ *   link the target lies below; [FileError.Inaccessible] with [SystemCause.Loop] for links that go round, or with
+ *   [SystemCause.Denied] for a link another user left in a sticky folder everyone may write, such as `/tmp`; or what
  *   making or resolving the folder answers.
  */
 public fun Path.writer(create: Boolean = true): Result<Writer, FileError> = newWriter(rootRule = null, create)
@@ -79,26 +80,37 @@ internal val RootRule?.isPrivate: Boolean get() = this != null
 
 /**
  * A [Writer] on this folder, private under [rootRule] unless that is null, making the missing levels when [create]
- * says so.
+ * says so. The root is the real path [realPathOf] gives. A link here is followed only where
+ * [checkedChainEnd] takes it by its [owners]; without them, as for a [Reader], the system alone judges it.
  */
 internal fun Path.newWriter(
     rootRule: RootRule?,
     create: Boolean,
     asked: Path = this,
+    realPathOf: (Path) -> Result<Path, FileError.LookupError> = { it.realPath() },
+    owners: LinkOwners? = systemLinkOwners,
 ): Result<Writer, FileError> {
+    refusedPath()?.let { return it }
+    val checkedEnd = checkedChainEnd(owners).getOrElse { return Err(it) }?.path
+    // The target a dangling link leads to, once made, is reached by its path: Windows may refuse to follow the link.
+    var reached = this
     if (create) {
-        refusedPath()?.let { return it }
-        val end = if (isSymlink(this)) linkChainEnd() else null
+        val end = if (isSymlink(this)) checkedEnd else null
         end?.fileAbove()?.let { return Err(it) }
-        val folder = if (end != null && isGone()) end else this
+        if (end != null && isGone()) reached = end
         val folderMode = writerFolderMode(rootRule.isPrivate)
-        makeFolders(folder, SHARED_FOLDER_MODE, folderMode).onError { return Err(it) }
+        makeFolders(reached, SHARED_FOLDER_MODE, folderMode).onError { return Err(it) }
     } else {
         val type = fileType().getOrElse { return Err(it) }
         if (type != FileType.Directory) return Err(FileError.NotADirectory(this, type))
     }
-    val real = realPath().getOrElse { return Err(it) }
-    return writerAt(real, rootRule, asked)
+    val real = realPathOf(reached).getOrElse { return Err(it) }
+    val root = try {
+        if (owners == null || checkedEnd == null) real else checkedEnd.realEntryOr(real, owners)
+    } catch (e: Exception) {
+        return Err(inaccessible(this, e))
+    }
+    return writerAt(root, rootRule, asked)
 }
 
 /**
@@ -155,7 +167,8 @@ internal fun writerAt(
  * - A name is a relative path such as `"logs/app.log"`, checked by [relativePathProblem] before anything is looked
  *   at. One it refuses is [FileError.InvalidRelativePath] and nothing is touched. A name shaped like a write's
  *   leftover, [NameProblem.LeftoverName], is refused only by a call that would make an entry there, so a leftover
- *   can still be read, moved away and removed.
+ *   can still be read, moved away and removed. So is one after the first that reads as a drive on Windows, as in
+ *   `sub/c:y`, [NameProblem.DriveRelative].
  * - Every call opens the root again and makes sure it is still the folder this writer was made for. One moved, removed
  *   or replaced is [FileError.FolderReplaced], and nothing is done.
  * - A symlink among the folders on the way is followed only while where it leads stays below the root, or for a
@@ -171,10 +184,12 @@ internal fun writerAt(
  *   with `keepAttributes`, its root, locks and appended files included: the umask may narrow that but never widen it.
  *   A file a write replaces by rename keeps that file's own mode.
  *
- * On the JVM, Android and Windows a folder swapped for a link just as a call reaches it can be followed. Windows
- * native and Node on Windows hold no folder open, since one held there could not be removed or renamed, so a root
- * replaced by another folder can go unnoticed there. WASI cannot tell a Windows host and holds the root there too, so
- * under wasmtime on Windows a writer's root cannot be renamed or removed until that writer is closed.
+ * On native Linux, macOS and iOS, and on the JVM and Android with `/proc` mounted, each call holds the folders on its
+ * way open, so one another program swaps for a link meanwhile is never followed. On Windows, Node.js and WASI, and
+ * where `/proc` is not mounted, such a folder can be followed, and the folder the link leads to written to or removed
+ * from. Windows, native or under Node.js, and WASI
+ * hold no folder open, since a held folder on Windows could not be removed or renamed and WASI cannot tell a Windows
+ * host, so a root replaced by another folder can go unnoticed there.
  */
 public class Writer internal constructor(
     override val root: Path,
@@ -354,13 +369,56 @@ public class Writer internal constructor(
         refusedToMake(name)?.let { return it }
         val found = source.metadata().getOrElse { return Err(it) }
         if (found.type != FileType.Regular) return Err(FileError.NotRegularFile(source, source.typeOf(found)))
-        val kept = if (keepAttributes) source.keptAttributes().getOrElse { return Err(it) } else null
-        val opened: RawSource = source.openSource().getOrElse { return Err(it) }
-        return try {
-            write(name, inPlace = false, executable, replaceLink, kept, modifiedAt) { it.transferFrom(opened) }
-        } finally {
-            opened.closeQuietly()
-        }
+        val opened = source.openSource().getOrElse { return Err(it) }
+        return copyOpened(source, opened, name, keepAttributes, executable, replaceLink, modifiedAt)
+    }
+
+    /**
+     * [copyFrom] of a file a walk yielded, opened where the walk saw it as [WalkEntry.File.openRead] opens it, so a
+     * folder swapped for a link since is never copied through. Its content, time and permission bits are read from
+     * that one open file.
+     *
+     * @return what [copyFrom] answers; or what [WalkEntry.File.openRead] answers when [source] cannot be opened there,
+     *   before anything below the root is touched.
+     */
+    public fun copyFrom(
+        source: WalkEntry.File,
+        name: String,
+        keepAttributes: Boolean = false,
+        executable: Boolean = false,
+        replaceLink: Boolean = false,
+        modifiedAt: Instant? = null,
+    ): Result<Written, FileError> = refusedText(name, makes = true)
+        ?: copyFrom(source, OsString(name), keepAttributes, executable, replaceLink, modifiedAt)
+
+    /** [copyFrom] of a file a walk yielded to a name [list] gave, which may not be text. */
+    public fun copyFrom(
+        source: WalkEntry.File,
+        name: OsString,
+        keepAttributes: Boolean = false,
+        executable: Boolean = false,
+        replaceLink: Boolean = false,
+        modifiedAt: Instant? = null,
+    ): Result<Written, FileError> {
+        refusedToMake(name)?.let { return it }
+        val opened = source.openSource().getOrElse { return Err(it) }
+        return copyOpened(source.path, opened, name, keepAttributes, executable, replaceLink, modifiedAt)
+    }
+
+    /** Copies [opened], the file [source], to [name], and closes it. */
+    private fun copyOpened(
+        source: Path,
+        opened: FileSource,
+        name: OsString,
+        keepAttributes: Boolean,
+        executable: Boolean,
+        replaceLink: Boolean,
+        modifiedAt: Instant?,
+    ): Result<Written, FileError> = try {
+        val kept = if (keepAttributes) opened.keptAttributes(source).getOrElse { return Err(it) } else null
+        write(name, inPlace = false, executable, replaceLink, kept, modifiedAt) { it.transferFrom(opened) }
+    } finally {
+        opened.closeQuietly()
     }
 
     override fun readText(
@@ -539,6 +597,14 @@ public class Writer internal constructor(
         }
     }
 
+    /**
+     * [openAppend] with `replaceLink`, but a file it makes is `600`, also below a shared writer. One already there is
+     * opened as [openAppend] opens it. For a kern module that decides with [giveAccess] who else may reach the file.
+     */
+    @InternalKernApi
+    public fun openAppendPrivately(name: String): Result<AppendFile, FileError> =
+        refusedText(name) ?: openAppendOnce(OsString(name), replaceLink = true, newMode = OWNER_READ_WRITE)
+
     /** [file] as this writer's errors name its paths, as [shown] names them. */
     private fun shownAppend(file: AppendFile): AppendFile =
         if (placedBoundary == null) file else ShownAppendFile(file, ::shown)
@@ -546,10 +612,11 @@ public class Writer internal constructor(
     private fun openAppendOnce(
         name: OsString,
         replaceLink: Boolean,
+        newMode: Int = SHARED_FILE_MODE,
     ): Result<AppendFile, FileError> = named(name) { session ->
         val spot = session.fileToOpen(name, replaceLink).getOrElse { return@named Err(it) }
         spot.level
-            .openAppend(spot.name, ownerOnlyFileMode(isPrivate), SHARED_FILE_MODE)
+            .openAppend(spot.name, ownerOnlyFileMode(isPrivate), newMode)
             .map(::shownAppend)
     }
 
@@ -604,7 +671,7 @@ public class Writer internal constructor(
         } catch (e: Exception) {
             return@inSession Err(listFailed(root, e))
         }
-        for (entry in entries) removeTree(level, entry, root / entry).onError { return@inSession Err(it) }
+        for (entry in entries) removeTree(level, entry, root.entry(entry)).onError { return@inSession Err(it) }
         Ok(Unit)
     }
 
@@ -636,7 +703,7 @@ public class Writer internal constructor(
                     return Err(listFailed(path, e))
                 }
                 for (entry in entries) {
-                    val removed = removeTree(it, entry, path / entry)
+                    val removed = removeTree(it, entry, path.entry(entry))
                     if (removed is Result.Error) return removed
                 }
             }
@@ -653,7 +720,8 @@ public class Writer internal constructor(
      * Moves the file, folder or symlink [name] to [toName], both below the root, in one step, making the missing
      * folders on the way to [toName]. A link moves as a link, and a link at [toName] is replaced as one; a file at
      * [toName] is replaced too. A file or link moved onto a folder is [FileError.NotRegularFile] naming [toName], and a
-     * folder moved onto anything but a folder is [FileError.NotADirectory].
+     * folder moved onto anything but a folder is [FileError.NotADirectory]. Under WASI on a Windows host, a file kern
+     * holds open, such as an [AppendFile], cannot be moved or replaced until it is closed, as for [Path.moveTo].
      *
      * @return `Ok` once moved; [FileError.NotFound] when nothing is at [name], before any folder is made; or
      *   [FileError.WriteFailed] naming [toName] when the move itself failed; on Windows native,
@@ -804,25 +872,35 @@ public class Writer internal constructor(
     /** [tryLock] for a name [list] gave, which may not be text. */
     public fun tryLock(name: OsString): Result<FileLock, FileError> = tryLock(name, ::lockUnsupportedHere)
 
+    /**
+     * [tryLock] on a lock file for its owner alone, `600`, also below a shared writer: made so, or one already there
+     * narrowed to it, so that no other user can hold the lock. For a kern module's own locks.
+     */
+    @InternalKernApi
+    public fun tryLockOwnerOnly(name: String): Result<FileLock, FileError> =
+        refusedText(name) ?: tryLock(OsString(name), ::lockUnsupportedHere, ownerOnly = true)
+
     /** [tryLock], with [lockUnsupported] telling whether this runtime takes a lock at all. */
     internal fun tryLock(
         name: OsString,
         lockUnsupported: (Path) -> FileError.Unsupported?,
+        ownerOnly: Boolean = isPrivate,
     ): Result<FileLock, FileError> = named(name) { session ->
         lockUnsupported(root / name)?.let { return@named Err(it) }
         val spot = session.fileToOpen(name, replaceLink = true).getOrElse { return@named Err(it) }
-        lockIn(spot, ::lockFailed)
+        lockIn(spot, ::lockFailed, ownerOnly)
     }
 
     /** One try at the lock on the file at [spot], which is a regular file or nothing. */
     internal fun lockIn(
         spot: Spot,
         unopened: (lockFile: Path, failure: Exception) -> FileError,
+        ownerOnly: Boolean = isPrivate,
     ): Result<FileLock, FileError> {
         val lockFile = spot.level.pathOf(spot.name)
         // The real path the lock file has, which is the gate a lock on the same file by its path takes too.
         return lockFile.attemptLock(gate = lockFile, unopened, ::shown) {
-            spot.level.tryLock(spot.name, ownerOnlyFileMode(isPrivate), LOCK_FILE_MODE)
+            spot.level.tryLock(spot.name, ownerOnlyFileMode(ownerOnly), LOCK_FILE_MODE)
         }
     }
 
@@ -1049,7 +1127,7 @@ public class Writer internal constructor(
 
     /**
      * [FileError.InvalidRelativePath] when [name] is no relative path below the root, or null. A leftover's name
-     * passes, as a call that only reads or removes what is there takes it.
+     * passes, and so does [NameProblem.DriveRelative], as a call that only reads or removes what is there takes them.
      */
     private fun refused(name: OsString): Err<FileError>? = closedError() ?: name
         .relativePathProblem { _, each -> each.plainNameProblem() }
@@ -1074,7 +1152,7 @@ public class Writer internal constructor(
         return closedError() ?: Err(shown(FileError.InvalidRelativePath(root, OsString(name), surrogate)))
     }
 
-    /** [refused], refusing a leftover's name too, for a call that makes an entry at [name]. */
+    /** [refused], refusing the names it lets pass too, for a call that makes an entry at [name]. */
     internal fun refusedToMake(name: OsString): Err<FileError>? = closedError()
         ?: name.relativePathProblem()?.let { Err(shown(FileError.InvalidRelativePath(root, name, it))) }
 
@@ -1204,12 +1282,12 @@ public class Writer internal constructor(
         val realFolder = folder.canonicalPath().getOrNull()
         val lastName = path.components().lastOrNull()?.stepOrNull()
         val real = if (realFolder != null && path.folderOrNull() != null && lastName != null) {
-            realFolder / lastName
+            realFolder.entry(lastName)
         } else {
             path
         }
         // Through a missing folder, or with a last name `..`, the rest keeps a `..`, which can climb out of the root.
-        val below = real.relativeToOrNull(root)
+        val below = real.inOneForm().relativeToOrNull(root.inOneForm())
             ?.takeIf { Component.ParentDir !in it.components() }
             ?.writerName()
             ?.takeUnless { it.isEmpty() }

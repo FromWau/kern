@@ -18,16 +18,23 @@ public enum class ShutdownRequest(
     /** The name of its signal without the `SIG` prefix, as the JVM's `sun.misc.Signal` takes it. */
     internal val signalName: String,
 ) {
-    /** Ctrl-C: SIGINT, or a console's Ctrl-C or Ctrl-Break on Windows. */
+    /**
+     * Ctrl-C: SIGINT, or a console's Ctrl-C or Ctrl-Break on Windows. On the JVM on Windows only Ctrl-C: Ctrl-Break
+     * stays the JVM's thread dump.
+     */
     Interrupt(2, "INT"),
 
-    /** SIGTERM, as sent by `kill`, a service manager or a container runtime. */
+    /**
+     * SIGTERM, as sent by `kill`, a service manager or a container runtime. On the JVM on Windows also a console window
+     * closing, a logoff and a system shutdown, for each of which the JVM raises SIGTERM, with the time [Hangup]
+     * describes; a logoff reaches only a process in an interactive session, not a service.
+     */
     Terminate(15, "TERM"),
 
     /**
      * SIGHUP, as when the terminal closes, or a console window closing on Windows. There Windows gives the process
      * `SPI_GETHUNGAPPTIMEOUT`, 5 seconds by default, after the event and then ends it, whatever the handler or `main`
-     * is doing.
+     * is doing. The JVM on Windows has no SIGHUP and gives a console window closing as [Terminate].
      */
     Hangup(1, "HUP"),
     ;
@@ -63,7 +70,10 @@ public sealed interface ShutdownError : ResultError {
      */
     public data class MissingModule(val module: String) : ShutdownError
 
-    /** The JVM keeps [requests] for itself, as it does for all three when started with `-Xrs`. */
+    /**
+     * The JVM keeps [requests] for itself, as it does when started with `-Xrs`: all three, or on Windows, which has no
+     * SIGHUP, [ShutdownRequest.Interrupt] and [ShutdownRequest.Terminate].
+     */
     public data class Reserved(val requests: Set<ShutdownRequest>) : ShutdownError
 
     /** The system ran out of file descriptors, threads or memory. */
@@ -88,10 +98,14 @@ private val installation = Installation(::installShutdownHandler, ::installShutd
  * ```
  *
  * A request that was ignored when the program started stays ignored, so a program started with `nohup` keeps
- * running when its terminal closes. Node cannot see this, and Windows does not check it yet; there all requests are
- * handled. A second request of any kind, while [handler] runs or the process is exiting, ends the process at once, as
- * that request would without a handler. On Windows a console window closing leaves [handler] about 5 seconds before
- * the system ends the process, as [ShutdownRequest.Hangup] says.
+ * running when its terminal closes. On Windows only Ctrl-C can be switched off at start, by `start /b`, a new process
+ * group or `SetConsoleCtrlHandler(NULL, TRUE)`, and it then stays off. Ctrl-Break and a console window closing cannot
+ * be switched off, and always arrive as the request [ShutdownRequest] names for them. Node on Linux and macOS cannot
+ * see what was ignored and handles every request.
+ *
+ * A second request of any kind, while [handler] runs or the process is exiting, ends the process at once, as that
+ * request would without a handler. On Windows a console window closing leaves [handler] about 5 seconds before the
+ * system ends the process, as [ShutdownRequest.Hangup] says.
  *
  * Without a handler a request ends a native process by its signal, so its parent sees a death by that signal, and the
  * JVM, Node and Windows exit with its [ShutdownRequest.exitCode]. kern ends the process the same way unless you pass
@@ -105,10 +119,9 @@ private val installation = Installation(::installShutdownHandler, ::installShutd
  *   would, running shutdown hooks on the JVM and natively the `atexit` handlers registered after this call. A throw
  *   from this block is not caught: it is reported as an uncaught exception, and the process ends as the request would.
  *   If `main` returns or exits meanwhile, the process still waits for [handler] and then ends as it decides, on the
- *   JVM and Linux. On the JVM it also waits when `main` throws; natively a throw escaping `main` ends
- *   the process as Kotlin/Native does, at once. Do not call `exitProcess` in [handler]: natively that hangs when
- *   `main` has returned or is exiting, and on the JVM, when `main` is exiting at the same time, that call leaves
- *   `main`'s code.
+ *   JVM and Linux. On the JVM it also waits when `main` throws; natively a throw escaping `main` ends the process
+ *   as Kotlin/Native does, at once. Do not call `exitProcess` in [handler]: natively that hangs when `main` has
+ *   returned or is exiting, and on the JVM, when `main` is exiting at the same time, that call leaves `main`'s code.
  * @return success once installed, or why nothing was installed, [ShutdownError.ExitCodeOutOfRange] and on the JVM
  *   [ShutdownError.AlreadyShuttingDown] among them. Only a successful call makes later calls answer
  *   [ShutdownError.AlreadyInstalled].
@@ -136,8 +149,8 @@ public fun onShutdownRequest(
  * would without kern, as for [onShutdownRequest]. On the JVM a crash counts as an exit; natively a throw escaping
  * `main` ends the process as Kotlin/Native does, at once. Before a request it ends as it would without this call. A
  * second request ends the process at once, as it would without kern. Requests ignored at startup stay ignored, as for
- * [onShutdownRequest]. On Windows a console window closing leaves `main` about 5 seconds to finish, as
- * [ShutdownRequest.Hangup] says.
+ * [onShutdownRequest], which says what Windows lets a process ignore. On Windows a console window closing leaves
+ * `main` about 5 seconds to finish, as [ShutdownRequest.Hangup] says.
  *
  * @param exitCode the code the process exits with after a request, in 0..255. Leave it null when a crash during
  *   cleanup must not look like success.

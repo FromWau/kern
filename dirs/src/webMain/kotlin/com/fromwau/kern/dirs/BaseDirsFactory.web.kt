@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.env.SystemVariables

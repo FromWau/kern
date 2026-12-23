@@ -8,11 +8,16 @@ Part of [`fs`](../README.md).
   `relativeToOrNull()` included, is in [`kern:path`'s rules](../../path/README.md#rules).
 - An absolute right side such as `"/x"` replaces `dir` in `dir / "/x"`, as Rust's `PathBuf::push` does. Check a name
   from outside with `relativePathProblem()` before joining it.
-- A trailing separator reaches the system. `Path("notes.txt/")` names a folder `notes.txt`, so a read or a write of a
-  regular file there is `NotFound` and leaves the file alone. Windows refuses such a name as invalid, and kern answers
-  `NotFound` there too, as POSIX does with `ENOTDIR`. This is unverified on Windows.
+- A trailing separator names a folder, as POSIX reads it. kern applies that rule itself, so it holds on Windows too.
+  A read, a write or a `delete()` of `Path("notes.txt/")` where `notes.txt` is a regular file, or a link to one, is
+  `NotFound` and leaves the file alone.
+- `openAppend()` and `tryLock()` of such a path, or of a missing one, fail with `SystemCause.IsADirectory`. They make
+  neither a file nor a folder. Where the path cannot be looked up, that is the error: `Inaccessible` with `Denied` or
+  `Loop`.
 - `expandTilde(home)` expands `~` and `~/...`. It leaves `~bob/...` alone, so the result can still be relative.
 - `realPath()` looks the path up, so a missing one is `NotFound`.
+- A `..` after a link is the folder above the link's target, as Linux takes it, in `realPath()` and `canonicalPath()`
+  alike. Windows and WASI take `link/..` away by name in their own calls, and kern does not.
 - `canonicalPath()` resolves the longest part that exists, as `realPath()` does. It adds the missing rest by name,
   drops `.`, and lets each `..` take back the name before it.
 - `canonicalPath()` follows a symlink whose target is missing to that target, as `realpath -m` does. So
@@ -22,4 +27,5 @@ Part of [`fs`](../README.md).
 - Compare a path with `startsWith` or take `relativeToOrNull` only after `realPath()`: both read the names as
   written, so a link or a `..` on the way is not resolved.
 - In `relativePathProblem()`, `a//b` and `bin/` hold an empty name (`Empty`). A `\` inside a name is `Separator` on
-  Windows and part of the name elsewhere. The empty string is `BadName(0, "", Empty)`.
+  Windows and part of the name elsewhere. The empty string is `BadName(0, "", Empty)`. On Windows a drive at the start,
+  `c:x`, is `Absolute`, and one after it, `sub/c:y`, is `BadName(1, "c:y", DriveRelative)`.

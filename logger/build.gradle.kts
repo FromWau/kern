@@ -9,14 +9,37 @@ description = "A Kotlin Multiplatform logger that never throws: every destinatio
 kotlin {
     compilerOptions {
         optIn.add("com.fromwau.kern.text.InternalKernApi")
+        // QueueLock is an expect class, which Kotlin still marks as Beta.
+        freeCompilerArgs.add("-Xexpect-actual-classes")
     }
 
     // Declaring a source set by hand switches the default hierarchy off, which strands nativeMain and every leaf
     // under it. Re-applying it before the custom sets below keeps both.
     applyDefaultHierarchyTemplate()
 
+    jvm {
+        compilerOptions {
+            // An invokedynamic call that first runs on a full heap or stack fails ever after, and with it the log call,
+            // flush or worker it stands in. Classes made ahead do not.
+            freeCompilerArgs.addAll("-Xstring-concat=inline", "-Xlambdas=class", "-Xsam-conversions=class")
+        }
+    }
+
     kernLoggerTargets()
     kernThreadedTest()
+
+    // The tests that start Node.js processes of their own, which take over Mocha's 2 seconds on a busy machine, get a
+    // run with a limit above the 20 seconds of such a process. Every other test keeps the 2 seconds.
+    js {
+        nodejs {
+            val startingNode = listOf("FullStack", "NodeChild", "ProgramEnd").map { "*.${it}WebTest.*" }
+            testRuns.getByName("test").filter { startingNode.forEach(::excludeTestsMatching) }
+            testRuns.create("childProcess") {
+                filter { startingNode.forEach(::includeTestsMatching) }
+                executionTask.configure { useMocha { timeout = "30s" } }
+            }
+        }
+    }
 
     sourceSets {
         // Every target with standard streams, a file system and a thread that may block: all but the
@@ -69,6 +92,11 @@ kotlin {
             implementation(project(":result-test"))
             implementation(project(":terminal-test"))
             implementation(libs.kotlinx.coroutines.test)
+            // Named zones with the same rules on every target and host, whatever database the system holds.
+            implementation(kotlinxDatetimeZoneinfo())
         }
     }
 }
+
+// A run added by hand is part of no other task, so CI would leave it out.
+tasks.named("jsTest") { dependsOn("jsNodeChildProcessTest") }

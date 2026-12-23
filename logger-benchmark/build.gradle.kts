@@ -1,5 +1,9 @@
 // Not published: measures what a log call costs the thread that logs, and how fast each sink drains. Run with
-// `./gradlew :logger-benchmark:benchmark`.
+// `./gradlew :logger-benchmark:benchmark`, and on Linux without a JVM with
+// `./gradlew :logger-benchmark:runContentionReleaseExecutableLinuxX64`. Neither says much on a busy machine, and the
+// numbers of two versions compare only when they run in turns.
+
+import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
 
 plugins {
     id("org.jetbrains.kotlin.multiplatform")
@@ -12,11 +16,20 @@ val buildJdk = libs.versions.jdk.build.get().toInt()
 kotlin {
     jvmToolchain(buildJdk)
     jvm()
+    linuxX64 {
+        binaries.executable("contention", listOf(NativeBuildType.RELEASE)) {
+            entryPoint = "com.fromwau.kern.logger.benchmark.main"
+        }
+    }
 
     sourceSets {
         jvmMain.dependencies {
             implementation(project(":logger-file"))
             implementation(libs.kotlinx.benchmark.runtime)
+        }
+        linuxX64Main.dependencies {
+            implementation(project(":logger"))
+            implementation(libs.kotlinx.coroutines.core)
         }
     }
 }

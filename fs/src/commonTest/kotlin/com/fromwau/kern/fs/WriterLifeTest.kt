@@ -47,6 +47,7 @@ class WriterLifeTest {
 
     @Test
     fun `a removed root keeps its file key from a new folder at its path while the writer lives`() {
+        if (underWasi) return println(NO_ROOT_HELD_UNDER_WASI)
         val before = root.fileKey()
         fileCalls.delete(rootPath, mustExist = true)
         createDirectoriesRaw(rootPath)

@@ -4,7 +4,8 @@ package com.fromwau.kern.logger
  * How severe one entry is, and the threshold a sink's [SinkConfig.level] measures it against.
  *
  * An entry reaches a sink when its level is at or above the sink's, so a sink at `INFO` takes [INFO], [WARN],
- * [ERROR] and [WTF] and skips [DEBUG] and [VERBOSE]. Declaration order is the ranking.
+ * [ERROR] and [WTF] and skips [DEBUG] and [VERBOSE]. [SinkConfig.tags] sets another level for the entries of a tag.
+ * Declaration order is the ranking.
  */
 public enum class LogLevel(internal val severity: Int) {
     /** Detail for tracing a run step by step. */

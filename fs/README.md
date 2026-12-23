@@ -162,6 +162,8 @@ the first problem that applies, in this order:
 - `UnpairedSurrogate` for half of a surrogate pair on its own, which a `String` cannot hold as one name. A `Path` or
   an `OsString` holding one is a legal name, kept as its WTF-8 bytes on POSIX hosts.
 - `TooLong` past 255 bytes.
+- On Windows, `DriveRelative` for a name that reads as a drive, such as `c:` or `c:y`: `dir / "c:y"` is `c:y`, outside
+  `dir`. Elsewhere it is one plain name.
 - With `staged = true`, `TooLongToStage` for a name too long to stage, which comes before `LeftoverName`.
 - Last, `LeftoverName` for a name shaped like a copy a write leaves, such as `.notes.md.<id>.tmp`.
 
@@ -171,7 +173,7 @@ On Windows it answers `NotWtf8` for bytes that are not WTF-8, as a record read f
 ### Check a relative path from a manifest
 
 ```kotlin
-for ((entry, bytes) in manifest) {
+for ((val entry = key, val bytes = value) in manifest) {
     entry.relativePathProblem()?.let { problem ->
         return println("$entry is not a path in the package: $problem")
     }

@@ -203,7 +203,7 @@ internal suspend fun AppDirs.installLocked(
         (cache / "packages").writer().bind().use { packages ->
             locks.awaitLock("$name/$version.lock", wait = 30.seconds, dispatcher = dispatcher) {
                 packages.createDirectoryAtomically("$name/$version") { stage ->
-                    for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
+                    for ((val file = key, val bytes = value) in files) stage.writeBytes(file, bytes).bind()
                 }.orElse { failure ->
                     val installed = failure is FileError.AlreadyExists && failure.type == FileType.Directory
                     if (installed) Ok(Unit) else Err(failure)

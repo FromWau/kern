@@ -54,4 +54,27 @@ class VerbatimPathsMingwTest {
         file.delete().assertSuccess()
         assertEquals(Ok(emptyList()), dir.list())
     }
+
+    @Test
+    fun `a link in a folder ending in a dot is not looked up in the folder without it`() {
+        val root = Path(dir.windowsName())
+        val links = TestLinks()
+        val sizes = mapOf("a" to 1, "a." to 2)
+        for ((val name = key, val size = value) in sizes) {
+            createDirectoriesRaw(root / name)
+            (root / name / "f").writeText("x".repeat(size)).assertSuccess()
+            links.make(root / name / "l", Path("f"))
+        }
+        try {
+            val walked = root.walkTopDown(Symlinks.Inside).assertSuccess().map { it.assertSuccess() }
+            val seen = walked.filterIsInstance<WalkEntry.File>().filter { it.viaLink }
+                .associate { it.relative.folderOrDot().toString() to it.size.toInt() }
+            assertEquals(sizes, seen)
+        } finally {
+            links.removeAll()
+            // Only a verbatim path names it.
+            (root / "a." / "f").delete().assertSuccess()
+            (root / "a.").delete().assertSuccess()
+        }
+    }
 }

@@ -3,6 +3,7 @@ package com.fromwau.kern.dirs
 import com.fromwau.kern.env.Variables
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.printed
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -98,7 +99,7 @@ public data class BaseDirs(
         runId: Uuid,
     ): Result<AppDirs, DirsError> {
         folders.firstOrNull { !it.isOneFolderName() }?.let { return Err(DirsError.InvalidAppName(it)) }
-        val under = { root: Path -> folders.fold(root) { path, folder -> Path(path, folder) } }
+        val under = { root: Path -> folders.fold(root) { path, folder -> path.entry(OsString(folder)) } }
         return Ok(
             AppDirs(
                 config = under(configHome),

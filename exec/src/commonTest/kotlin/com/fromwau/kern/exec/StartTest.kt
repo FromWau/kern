@@ -314,7 +314,7 @@ class StartTest {
             "A\u0000B" to NameProblem.HoldsNul,
             "A${Char(0xD800)}" to NameProblem.UnpairedSurrogate,
         )
-        for ((name, why) in problems) {
+        for ((val name = key, val why = value) in problems) {
             assertEquals(
                 Err(ExecError.InvalidCommand(argv, CommandProblem.BadEnvironmentName(name, why))),
                 SystemStarter.start(Command(argv, environment = Environment.Exactly(mapOf(name to "v")))),

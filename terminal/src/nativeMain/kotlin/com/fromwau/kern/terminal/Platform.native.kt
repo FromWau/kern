@@ -6,6 +6,9 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import kotlin.concurrent.Volatile
+import kotlinx.atomicfu.locks.ReentrantLock
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
@@ -17,12 +20,12 @@ import platform.posix.FILE
 import platform.posix.clearerr
 import platform.posix.fflush
 import platform.posix.fileno
-import platform.posix.fwrite
 import platform.posix.isatty
 import platform.posix.posix_errno
 import platform.posix.read
 import platform.posix.stderr
 import platform.posix.stdout
+import platform.posix.write
 
 /**
  * Stdio shared by every native target; width, each stream's ANSI capability and Windows' console sinks are the only
@@ -73,29 +76,45 @@ internal interface ByteSink {
     fun write(bytes: ByteArray)
 }
 
-/** A [ByteSink] writing bytes to [file] as they are. */
+/** One per stream, held for each whole write, so what two threads write at once comes one after the other. */
+private val streamLocks: Map<Stream, ReentrantLock> = Stream.entries.associateWith { reentrantLock() }
+
+/**
+ * A [ByteSink] writing bytes to [file] as they are, after what the program's own `printf` left in its buffer. They go
+ * to the descriptor and not through [file]: a C call that writes holds the lock of [file] while the system blocks it,
+ * and `exit` waits for that lock, so one full pipe that nobody reads would keep the program from ever ending.
+ */
 @OptIn(ExperimentalForeignApi::class, UnsafeNumber::class)
 internal class StdioSink(
     private val file: CPointer<FILE>?,
     private val stream: Stream,
 ) : ByteSink {
+    private val lock = streamLocks.getValue(stream)
+
     @Volatile
     override var failure: WriteError? = null
         private set
 
     override fun write(bytes: ByteArray) {
+        // Before the lock too: another sink of this stream may hold it for ever, stuck in a full pipe.
         if (failure != null) return
-        var written = 0
-        while (written < bytes.size) {
-            // Written by length rather than as a C string, which would end the bytes at their first NUL.
-            written += bytes.usePinned { pinned ->
-                fwrite(pinned.addressOf(written), 1.convert(), (bytes.size - written).convert(), file).convert<Int>()
-            }
-            if (written < bytes.size && !retriesAfter(posix_errno())) return
-        }
-        // Flushed per write: text left in the buffer would fail only at exit, after the exit code was chosen.
+        lock.withLock { writeLocked(bytes) }
+    }
+
+    private fun writeLocked(bytes: ByteArray) {
+        if (failure != null) return
         while (fflush(file) != 0) {
             if (!retriesAfter(posix_errno())) return
+        }
+        val fd = fileno(file)
+        var written = 0
+        while (written < bytes.size) {
+            // size_t is 32 bits wide on the 32-bit Android targets and 64 on the rest; convert() bridges both.
+            val count = bytes.usePinned { pinned ->
+                write(fd, pinned.addressOf(written), (bytes.size - written).convert()).convert<Int>()
+            }
+            if (count < 0 && !retriesAfter(posix_errno())) return
+            written += count.coerceAtLeast(0)
         }
     }
 

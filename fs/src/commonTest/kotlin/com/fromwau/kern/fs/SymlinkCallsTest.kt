@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.OsString
@@ -34,7 +35,7 @@ class SymlinkCallsTest {
             .assertSuccess()
             .use { it.switchSymlink("third", target) }
 
-        if (hostFlavour == Flavour.Windows) {
+        if (testHostOs == HostOs.Windows) {
             val refused = Err(FileError.InvalidName(target, NameProblem.DriveRelative))
             assertEquals(listOf(refused, refused, refused), listOf(made, switched, written))
             assertEquals(listOf(dir / "out"), fileCalls.list(dir).toList())
@@ -75,6 +76,19 @@ class SymlinkCallsTest {
         assertEquals(Ok(Unit), link.createSymlink(target))
 
         assertEquals(Ok(target), link.readSymlink())
+    }
+
+    @Test
+    fun `a link made to an absolute target ending in a slash keeps the separator and leads only to a folder`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        val file = (dir / "a.txt").writeRaw("a file, not a folder")
+        val separator = if (hostFlavour == Flavour.Windows) "\\" else "/"
+
+        assertEquals(Ok(Unit), link.createSymlink(Path("$file/")))
+
+        // As text, since paths that differ only in a trailing separator are equal.
+        assertEquals("$file$separator", link.readSymlink().assertSuccess().toString())
+        val _ = link.readText().assertError<FileError>()
     }
 
     @Test

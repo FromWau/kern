@@ -31,6 +31,13 @@ class BaseDirForTest {
         userHome: () -> Path?,
     ) = linuxBaseDir(env, userHome, strict = false, isPrivateFolder = { true })
 
+    /**
+     * Linux's roots from [env] under strict, taking every runtime folder as not private. Not the real check: it stats
+     * the folder, and on Windows [absolute] spells a share, so the stat waits on the network.
+     */
+    private fun strictLinuxWithoutPrivateFolder(env: (String) -> OsString?) =
+        baseDirFor(HostOs.of("Linux"), env, userHome = null, strict = true, isPrivateFolder = { false })
+
     @Test
     fun `macOS and Darwin get the macOS rules`() {
         val caches = absolutePath("/Users/me/Library/Caches")
@@ -201,7 +208,7 @@ class BaseDirForTest {
         val env = envOf("HOME" to absolute("/home/me"), "XDG_RUNTIME_DIR" to absolute("/nowhere/run"))
 
         val refused = Err(DirsError.NotPrivate("XDG_RUNTIME_DIR", OsString(absolute("/nowhere/run"))))
-        assertEquals(refused, baseDirFor(HostOs.of("Linux"), env, userHome = null, strict = true))
+        assertEquals(refused, strictLinuxWithoutPrivateFolder(env))
     }
 
     @Test
@@ -213,7 +220,7 @@ class BaseDirForTest {
         )
 
         val refused = Err(DirsError.NotAbsolute("XDG_CACHE_HOME", OsString("cache")))
-        assertEquals(refused, baseDirFor(HostOs.of("Linux"), env, userHome = null, strict = true))
+        assertEquals(refused, strictLinuxWithoutPrivateFolder(env))
     }
 
     @Test

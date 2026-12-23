@@ -39,9 +39,10 @@ import platform.posix.timespec
  */
 internal actual fun tryOsLock(
     lockFile: Path,
+    target: WriteTarget,
     permissions: Int?,
     newMode: Int,
-): OsLock = tryOsLockAt(Opening(lockFile), permissions, newMode)
+): OsLock = tryOsLockAt(Opening(lockFile, target), permissions, newMode)
 
 /** [tryOsLock] of the lock file [opening] names. */
 @OptIn(ExperimentalForeignApi::class)
@@ -82,7 +83,9 @@ internal fun tryOsLockAt(
         val info = alloc<stat>()
         if (fstat(descriptor, info.ptr) == 0) info.key() else null
     }
-    return OsLock.Held(key, keyNow = opening::keyThere) {
+    // From the working directory the whole path is asked again, links that lead elsewhere by now included.
+    val keyNow = if (opening.folder == WORKING_DIRECTORY) null else opening::keyThere
+    return OsLock.Held(key, keyNow = keyNow) {
         if (close(descriptor) != 0) throw errnoFailure(about = lockFile)
     }
 }
@@ -97,7 +100,14 @@ private fun Opening.keyThere(): FileKey? = memScoped {
 @OptIn(ExperimentalForeignApi::class)
 public actual fun fileKeyOrNull(path: Path): FileKey? = memScoped {
     val info = alloc<stat>()
-    if (stat(cPath(path), info.ptr) == 0) info.key() else null
+    if (statusFollowed(path, info) == 0) info.key() else null
+}
+
+@OptIn(ExperimentalForeignApi::class)
+internal actual fun fileKeyAt(path: Path): FileKey? = memScoped {
+    val info = alloc<stat>()
+    if (statusFollowed(path, info) != 0) throw errnoFailure(about = path)
+    info.key()
 }
 
 // nanosleep leaves the time still to sleep when a signal cuts it short, so the pause goes on for just that long.

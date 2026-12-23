@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalWasmInterop::class, UnsafeWasmMemoryApi::class)
+@file:OptIn(UnsafeWasmMemoryApi::class, ExperimentalWasmInterop::class)
 
 package com.fromwau.kern.fs
 
@@ -17,12 +17,15 @@ internal const val SUCCESS = 0
 internal fun wasiFailure(
     path: Path,
     errno: Int,
-): OsCallFailure = OsCallFailure(
-    SystemCause.ofErrno(errno),
-    path,
-    Errno.hereOrNull(errno)?.name ?: "errno $errno",
-    errno,
-)
+): OsCallFailure {
+    val meant = when {
+        // Node's WASI layer, uvwasi, has no EILSEQ and answers ENOSYS for it, as when APFS refuses a name not in UTF-8.
+        errno == Errno.ENOSYS.wasi && path.toStringOrNull() == null -> Errno.EILSEQ.wasi
+        linksGoRoundAfter(path, errno) -> Errno.ELOOP.wasi
+        else -> errno
+    }
+    return OsCallFailure(SystemCause.ofErrno(meant), path, Errno.hereOrNull(errno)?.name ?: "errno $errno", meant)
+}
 
 internal actual fun Throwable.platformCause(): SystemCause =
     if (this is NativeUnavailableFailure) SystemCause.Unsupported else SystemCause.Other
@@ -38,7 +41,8 @@ internal inline fun wasiCall(
 
 /**
  * Opens [path] with `path_open`, a symlink at its last name followed when [follow], and answers the open fd; [rights]
- * are asked both for it and for what is opened through it.
+ * are asked both for it and for what is opened through it. Links the runtime will not follow are read by kern, as
+ * [withLinksFollowed] says.
  */
 internal fun openAt(
     path: Path,
@@ -46,34 +50,48 @@ internal fun openAt(
     rights: Long,
     fdflags: Int,
     follow: Boolean,
-): Int {
-    val at = path.wasiPath()
-    return withScopedMemoryAllocator { allocator ->
-        val name = allocator.units(at.relative)
-        val opened = allocator.allocate(Int.SIZE_BYTES)
-        wasiCall(path) {
-            pathOpen(
-                fd = at.fd,
-                lookupFlags = LookupFlag.following(follow),
-                path = name.address,
-                pathLength = name.length,
-                openFlags = oflags,
-                rightsBase = rights,
-                rightsInheriting = rights,
-                fdFlags = fdflags,
-                opened = opened.address.toInt(),
-            )
-        }
-        opened.loadInt()
-    }
+): Int = withLinksFollowed(path, follow) { opened, following ->
+    openIn(opened.wasiPath(), oflags, rights, fdflags, following, opened)
 }
 
-/** Runs [call], one preview1 call that names [this] as a folder fd, a name pointer and a name length. */
+/** [openAt] of [at], a name below a folder fd, its failure naming [path]. */
+internal fun openIn(
+    at: WasiPath,
+    oflags: Int,
+    rights: Long,
+    fdflags: Int,
+    follow: Boolean,
+    path: Path,
+): Int = withScopedMemoryAllocator { allocator ->
+    val name = allocator.units(at.relative)
+    val opened = allocator.allocate(Int.SIZE_BYTES)
+    wasiCall(path) {
+        pathOpen(
+            fd = at.fd,
+            lookupFlags = LookupFlag.following(follow),
+            path = name.address,
+            pathLength = name.length,
+            openFlags = oflags,
+            rightsBase = rights,
+            rightsInheriting = rights,
+            fdFlags = fdflags,
+            opened = opened.address.toInt(),
+        )
+    }
+    opened.loadInt()
+}
+
+/**
+ * Runs [call], one preview1 call that names [this] as a folder fd, a name pointer and a name length, its last name not
+ * followed; links on the way the runtime will not follow are read by kern, as [withLinksFollowed] says.
+ */
 internal inline fun Path.callAt(call: (fd: Int, name: Int, length: Int) -> Int) {
-    val at = wasiPath()
-    withScopedMemoryAllocator { allocator ->
-        val name = allocator.units(at.relative)
-        wasiCall(this) { call(at.fd, name.address, name.length) }
+    withLinksFollowed(this, follow = false) { path, _ ->
+        val at = path.wasiPath()
+        withScopedMemoryAllocator { allocator ->
+            val name = allocator.units(at.relative)
+            wasiCall(path) { call(at.fd, name.address, name.length) }
+        }
     }
 }
 
@@ -83,17 +101,20 @@ internal fun closeFd(
     path: Path,
 ): Unit = wasiCall(path) { fdClose(fd) }
 
-/** The `filestat` of [path], a symlink at its last name followed when [follow]. */
+/**
+ * The `filestat` of [path], a symlink at its last name followed when [follow]; links the runtime will not follow are
+ * read by kern, as [withLinksFollowed] says.
+ */
 internal fun statAt(
     path: Path,
     follow: Boolean,
-): WasiStat {
-    val at = path.wasiPath()
-    return withScopedMemoryAllocator { allocator ->
+): WasiStat = withLinksFollowed(path, follow) { looked, following ->
+    val at = looked.wasiPath()
+    withScopedMemoryAllocator { allocator ->
         val name = allocator.units(at.relative)
         val stat = allocator.allocate(FILESTAT_SIZE)
-        wasiCall(path) {
-            pathFilestatGet(at.fd, LookupFlag.following(follow), name.address, name.length, stat.address.toInt())
+        wasiCall(looked) {
+            pathFilestatGet(at.fd, LookupFlag.following(following), name.address, name.length, stat.address.toInt())
         }
         stat.filestat()
     }

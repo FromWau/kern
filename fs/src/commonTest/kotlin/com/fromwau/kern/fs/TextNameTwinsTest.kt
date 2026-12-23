@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.text.InternalKernApi
@@ -105,10 +106,11 @@ private class Sandbox : AutoCloseable {
         is Result.Success<*> -> "Ok(${shownValue(answer.value)})"
         is Result.Error<*> -> "Err(${answer.error})"
         else -> shownValue(answer)
-    }.replace(dir.toString(), "<dir>")
+    }.replace(writer.root.toEscapedString(), "<root>").replace(dir.toEscapedString(), "<dir>")
 
     private fun shownValue(value: Any?): String = when (value) {
         is ByteArray -> value.decodeToString()
+        is Path -> value.toEscapedString()
         is Written -> value.way.toString()
         is FileInfo -> "${value.type} ${value.size}"
         is Writer -> value.use { it.toString() }

@@ -55,9 +55,9 @@ internal class SharedPoller(private val calls: PollerCalls) {
                     is Result.Success -> {
                         val ready = lock.withLock {
                             if (stopping) return end()
-                            events.value.mapNotNull { event -> watched[event.id]?.to(event) }
+                            events.value.mapNotNull { event -> watched[event.id]?.let { Ready(it, event) } }
                         }
-                        ready.forEach { (readiness, event) -> readiness.fire(event) }
+                        ready.forEach { (val readiness, val event) -> readiness.fire(event) }
                     }
 
                     is Result.Error -> {
@@ -149,9 +149,9 @@ internal class SharedPoller(private val calls: PollerCalls) {
                 val refusal = arm()
                 val stranded = if (refusal is Result.Error) listOfNotNull(reader, writer) else emptyList()
                 stranded.forEach(::forgetWaiter)
-                ready.map { it to Ok(Unit) } + stranded.map { it to refusal }
+                ready.map { Wake(it, Ok(Unit)) } + stranded.map { Wake(it, refusal) }
             }
-            woken.forEach { (waiter, answer) -> waiter.resume(answer) }
+            woken.forEach { (val waiter, val answer) -> waiter.resume(answer) }
         }
 
         fun fail(error: SocketError.Failed) {
@@ -178,3 +178,10 @@ internal class SharedPoller(private val calls: PollerCalls) {
         }
     }
 }
+
+private data class Ready(val readiness: SharedPoller.Readiness, val event: PollEvent)
+
+private data class Wake(
+    val waiter: CancellableContinuation<EmptyResult<SocketError>>,
+    val answer: EmptyResult<SocketError>,
+)

@@ -2,7 +2,9 @@ package com.fromwau.kern.logger.file
 
 import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.FileError
+import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.openAppend
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.FlushError
 import com.fromwau.kern.logger.Flushed
@@ -12,6 +14,7 @@ import com.fromwau.kern.logger.SinkFailure
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
 import com.fromwau.kern.path.Path
 import java.io.IOException
@@ -31,7 +34,7 @@ import kotlin.time.Duration.Companion.seconds
 
 class FileBatchJvmTest {
     private val logger = testLogger()
-    private val dir = newTempDir()
+    private val dir = scratchDir()
     private val file = Path(dir, "app.log")
     private val appends: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val noSpace = FileError.WriteFailed(file, SystemCause.NoSpace, IOException("No space left on device"))
@@ -39,7 +42,7 @@ class FileBatchJvmTest {
     @AfterTest
     fun cleanup() {
         val _ = logger.close()
-        dir.deleteTree()
+        dir.deleteRecursively().assertSuccess()
     }
 
     /**
@@ -163,7 +166,7 @@ class FileBatchJvmTest {
         assertTrue(recorded.all { it.endsWith("\n") }, "an append ended inside a line")
         val lines = file.messages()
         assertEquals(threads * perThread, lines.size)
-        lines.groupBy { it.substringBefore(" seq") }.forEach { (thread, mine) ->
+        lines.groupBy { it.substringBefore(" seq") }.forEach { (val thread = key, val mine = value) ->
             assertEquals(List(perThread) { "$thread seq $it" }, mine, thread)
         }
     }

@@ -22,8 +22,9 @@ Pick a module from the table. The last column says what it brings along.
 | [`terminal-test`](terminal-test/README.md) | `RecordingTerminal`: a test terminal that keeps what each stream was sent, feeds standard input, and fails a stream's writes or the read when told to | `terminal`; at runtime atomicfu |
 | [`terminal-coroutines`](terminal-coroutines/README.md) | `outEach` for a `Flow`: writes it to stdout in chunks of about 64 K characters, stopping at the first failed write to stdout | `terminal`, coroutines |
 | [`logger`](logger/README.md) | a logger that never throws: every destination is a sink with its own queue, so a log call never waits for a sink to write | `result`, coroutines; at runtime `terminal`, `text`, atomicfu, datetime, serialization-json |
-| [`logger-file`](logger-file/README.md) | `FileSink`: a log file that survives rotation and deletion and fails with `fs`'s typed `FileError` | `logger`, `fs`; at runtime `text`, atomicfu |
+| [`logger-file`](logger-file/README.md) | `FileSink`: a log file that rolls by size, survives rotation and deletion and fails with `fs`'s typed `FileError` | `logger`, `fs`; at runtime `text`, atomicfu |
 | [`logger-sentry`](logger-sentry/README.md) | `SentrySink`: entries as Sentry events, breadcrumbs and logs, each from its own level | `logger`; at runtime the Sentry KMP SDK |
+| [`logger-slf4j`](logger-slf4j/README.md) | an SLF4J 2.0 provider: what a library logs through SLF4J reaches the sinks of `Log`, with the MDC, markers and key-value pairs as fields | at runtime `logger`, slf4j-api |
 | [`logger-test`](logger-test/README.md) | test sinks: `TestSink` waits for what your code logs, `RecordingSink` records each write of a sink of your own | `logger`, coroutines, kotlin-test; at runtime atomicfu |
 | [`dirs`](dirs/README.md) | where an app's config, data, state, cache and temp belong, as `Path`s read from the environment without a text step | `env`, `path`, `result`; at runtime `host`, `text` |
 | [`fs`](fs/README.md) | calls on kern's `Path` that return typed errors: read, write by rename or in place, append, list, walk, move, delete and lock, a name that is not UTF-8 included; `mayExecute()` and `currentUserId()`; also on Node.js and WASI; a browser answers `Unsupported` | `dirs`, `path`, `result`, `host`, kotlinx-io; at runtime `ffm`, `env`, `text` |
@@ -40,7 +41,7 @@ Pick a module from the table. The last column says what it brings along.
 | [`env`](env/README.md) | environment variables as the system holds them (`getOs`, `allOs`) or as text with a typed error (`variables[name]`, `all()`), read through a `Variables` a test can replace, `MapVariables` holding ones that came from elsewhere; `splitPaths`; `workingDirectory()`: the process's working directory as a `Path`, or why it has none | `host`, `path`, `result`; at runtime `text` |
 | [`fuzzy`](fuzzy/README.md) | `didYouMean`: the name someone most likely meant by a word that is not one, and `editDistance` | nothing |
 | [`number`](number/README.md) | numbers read the same on every target where the standard library differs: `hexFloatToDoubleOrNull` reads a C hex float such as `1.8p1`, which `toDouble()` refuses on JS and Wasm | nothing |
-| [`time`](time/README.md) | `timeZoneOf(name)`: a time zone by its IANA name, `UTC` or an offset, alike on every target for IANA's zone names from the host's own database, `Intl` on JS and wasmJs; WASI knows only `UTC` and offsets | `host`, `result`, kotlinx-datetime |
+| [`time`](time/README.md) | `timeZoneOf(name)`: kotlinx-datetime's `TimeZone` by its IANA name, `UTC` or an offset, alike on every target, WASI included, from the IANA table kotlinx-datetime-zoneinfo bundles, with a typed error for a name it lacks; `currentTimeZone()`: the zone the system is set to, or only its offset when the system names none | `result`, kotlinx-datetime, kotlinx-datetime-zoneinfo; at runtime `env` on native Linux and Apple |
 
 `fs-test`'s `scratchDir()` makes a fresh folder under `TMPDIR` when that is an absolute path. Otherwise it uses the
 platform's temp folder.
@@ -64,24 +65,23 @@ Every kern function that returns a value marks it as one to use. With Kotlin's r
 `Result` warns. `onSuccess`, `onError`, `bind`, `collect` and the `result-test` assertions are exempt. See
 [must-use results](result/README.md#must-use-results).
 
-**Targets:** JVM, Android and linuxX64 in a local build, and the web (JS and Wasm tested on Node.js, WASI on
-wasmtime) where a module has code for it. A release also publishes the targets kern's CI tests on GitHub Actions,
-where a module has code for them: linuxArm64, Windows native (mingwX64), and macOS, iOS, tvOS and watchOS. These
-modules differ:
+**Targets:** JVM, Android and linuxX64 in a local build, and the web (JS and Wasm, tested on Node.js, and WASI,
+tested on wasmtime) where a module has code for it. A release also publishes the targets kern's CI tests on GitHub
+Actions, where a module has code for them: linuxArm64, Windows native (mingwX64), and macOS, iOS, tvOS and watchOS.
+These modules differ:
 
-- `result`, `result-test`, `result-coroutines`, `text`, `fuzzy` and `number` build every target kern ships, as each
-  module's README lists. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64, Node.js
-  for JS and Wasm, and wasmtime for WASI.
+- `result`, `result-test`, `result-coroutines`, `text`, `fuzzy` and `number` build every Kotlin target that is not
+  deprecated. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64, Node.js for JS and
+  Wasm, and wasmtime for WASI.
+- `logger-slf4j` builds for the JVM and Android only.
 - `exec`, `exec-coroutines`, `exec-test` and `socket` build for the JVM, linuxX64 and linuxArm64 only.
 - `fs` and `fs-test` build the web targets too, and make files on Node.js and under WASI, in the folders the host
   pre-opened; a browser answers `Unsupported`.
-- `time` builds the web targets too, and finds region zones through `Intl` on JS and wasmJs; WASI answers
-  `Unsupported` for them.
+- `time` builds the web targets too, with the same zones there as everywhere else.
 - `process` has no Apple targets, and `permissions` no iOS ones.
 
 A local build leaves the extra targets off; one line in `gradle.properties` turns each group on:
-`kern.linuxArm64Target=true`, `kern.mingwTarget=true` or `kern.appleTargets=true`. A target Kotlin deprecates is
-dropped in the release that moves to that Kotlin.
+`kern.linuxArm64Target=true`, `kern.mingwTarget=true` or `kern.appleTargets=true`.
 
 ## Requirements
 

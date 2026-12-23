@@ -1,0 +1,88 @@
+package com.fromwau.kern.logger
+
+import com.fromwau.kern.result.EmptyResult
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.terminal.Stream
+import com.fromwau.kern.terminal.defaultTerminal
+import com.fromwau.kern.terminal.withAnsi
+import java.io.FileDescriptor
+import java.io.SyncFailedException
+import java.nio.CharBuffer
+import java.nio.charset.Charset
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Loads what a logger and its built-in sinks need, by using all of it once where nobody sees it: a class that first
+ * loads on a full heap or stack can stay broken for good.
+ */
+internal fun useEverythingOnce() {
+    val unseen = Logger()
+    unseen.report = { val _ = failureLines(it) }
+    val sinks = listOf(
+        Refusing("plain", SinkFailure.Drop(Duration.ZERO)),
+        Refusing("retrying", SinkFailure.Retry(1.milliseconds)),
+    )
+    val suspending = SuspendingSink("suspending", gather = Duration.ZERO) { _, _ -> Ok(Unit) }
+    val _ = unseen.configure { LoggerConfig((sinks + suspending).map(::ConfiguredSink)) }
+    val log = unseen.tag("unseen")
+    log.i("field" to 1) { "unseen" }
+    log.e(IllegalStateException()) { error("unseen") }
+    val _ = unseen.flush(1.seconds)
+    sinks.forEach { it.isRefusing = true }
+    log.i { "unseen" }
+    val _ = unseen.flush(1.seconds)
+    sinks.forEach { it.isRefusing = false }
+    unseen.mend()
+    val _ = unseen.configure { config -> config.copy(sinks = config.sinks.drop(1)) }
+    runBlocking {
+        val _ = unseen.awaitFlushed(1.seconds)
+        val _ = unseen.awaitClosed(1.seconds)
+    }
+    val _ = unseen.close(1.seconds)
+    val _ = unseen.configure { LoggerConfig(emptyList()) }
+    runBlocking { val _ = withTimeoutOrNull(1.seconds) { unseen.draining.first { it.isEmpty() } } }
+    // What a full queue, a transform that throws and the making of Log need.
+    val _ = listOf(Offered.Outcome.Dropped, Offered.Outcome.DroppedFirst, Offered.Outcome.DroppedAtEnd)
+    val _ = ThrowSource.TRANSFORM
+    val _ = LogLock.lock
+    val _ = JsonFormat
+    // As the coroutine library prints a context to say which dispatcher threw.
+    val _ = "${CoroutineName("unseen") + Dispatchers.Default}"
+    renderSample()
+    val terminal = defaultTerminal().let { it.withAnsi(out = it.ansi, err = it.errAnsi) }
+    for (stream in Stream.entries) {
+        if (stream == Stream.Out) terminal.out("") else terminal.err("")
+        val _ = terminal.writeResult(stream).errorOrNull()
+    }
+    LogLevel.entries.forEach { val _ = colorize("", it) }
+    // What println needs, which the JDK also uses to print an uncaught failure, such as one of a full heap.
+    val _ = Charset.defaultCharset().newEncoder().encode(CharBuffer.wrap("unseen".toCharArray()))
+    // The class each write of JDK 25's own System.out goes through. This file is none, so nothing is written.
+    try {
+        FileDescriptor().sync()
+    } catch (_: SyncFailedException) {
+    }
+}
+
+/** A sink that writes nothing, and fails while [isRefusing]. */
+private class Refusing(
+    override val name: String,
+    override val onFailure: SinkFailure,
+) : LogSink {
+    @Volatile
+    var isRefusing = false
+
+    override fun write(
+        entry: LogEntry,
+        config: SinkConfig,
+    ): EmptyResult<SinkError> = if (isRefusing) Err(SinkError.ClosedAlready) else Ok(Unit)
+}

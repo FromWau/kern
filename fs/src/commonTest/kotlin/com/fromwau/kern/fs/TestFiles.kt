@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.scratchDir
@@ -8,8 +9,10 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.flatMap
@@ -18,6 +21,7 @@ import com.fromwau.kern.result.map
 import kotlin.test.assertEquals
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import kotlinx.io.IOException
 import kotlinx.io.buffered
 import kotlinx.io.readString
 import kotlinx.io.writeString
@@ -74,14 +78,20 @@ internal fun Path.deleteTree() {
     check(held.isEmpty()) { "still held open: $held" }
 }
 
+// A folder that is a reparse point of a kind Windows has no filter for can be deleted, but not listed. Where a listing
+// fails for another reason, the delete of the folder that is not empty tells.
+private fun listedOrEmpty(folder: Path): Collection<Path> = try {
+    fileCalls.list(folder)
+} catch (_: IOException) {
+    emptyList()
+}
+
 private fun Path.deleteTreeOnly() {
-    if (isSymlink(this)) {
-        // A lookup follows links, so a dangling one would read as nothing there and be left behind.
+    val type = ownFileTypeAt(this)
+    if (type == FileType.Symlink) {
         deleteLink(this)?.let { throw it }
     } else {
-        if (followedFoundOrNull(this)?.type == FileType.Directory) {
-            fileCalls.list(this).forEach { it.deleteTreeOnly() }
-        }
+        if (type == FileType.Directory) listedOrEmpty(this).forEach { it.deleteTreeOnly() }
         fileCalls.delete(this, mustExist = false)
     }
     if (parentOrNull() == runDir && fileCalls.list(runDir).isEmpty()) {
@@ -260,23 +270,82 @@ private fun heldFoldersBelow(folder: Path): List<String> = heldOpenAtOrBelow(fol
 internal fun heldOpenCount(path: Path): Int? =
     if (rootsHeldOpen) heldOpenAtOrBelow(path)?.count { it == path.toString() } else null
 
-/** Whether kern holds a folder open while it works in it; Node, WASI and Windows hold none and reach each by its path. */
-internal val foldersHeldOpen: Boolean by lazy { holdFolder(runDir).use { it !is PathLevel } }
+/** Whether a walk holds the folder it lists open; WASI, Windows and Node outside Linux reach each by its path. */
+internal val foldersHeldOpen: Boolean by lazy {
+    openFolder(runDir, followLast = true, toList = false).also { it?.close() } != null
+}
 
 /** Why a test of what kern holds open checks nothing where [foldersHeldOpen] is false. */
 internal const val NO_FOLDER_HELD = "skipped: kern holds no folder open here, it reaches each by its path"
 
 /**
  * Whether a writer holds its root open, as it does on every host but Windows, where a folder held open could not be
- * removed or renamed.
+ * removed or renamed, and WASI, which cannot tell a Windows host.
  */
-internal val rootsHeldOpen: Boolean get() = hostOs != HostOs.Windows
+internal val rootsHeldOpen: Boolean get() = hostOs != HostOs.Windows && !underWasi
+
+/**
+ * The OS of the machine the tests run on, also under WASI, whose runtime hides it: the build names it there in
+ * `KERN_WASI_HOST`, as Gradle's `os.name`.
+ */
+internal val testHostOs: HostOs by lazy {
+    if (underWasi) HostOs.of(SystemVariables["KERN_WASI_HOST"].getOrNull()) else hostOs
+}
+
+/** Whether a file kern holds open cannot be moved or deleted: wasmtime on Windows opens without FILE_SHARE_DELETE. */
+internal val heldFilesStayPut: Boolean get() = underWasi && testHostOs == HostOs.Windows
+
+/** Asserts a move or delete of a file kern holds open was refused as Denied, as it is where [heldFilesStayPut]. */
+internal fun EmptyResult<FileError>.assertHeldFileRefused() {
+    assertEquals(SystemCause.Denied, assertError<FileError.WriteFailed>().cause)
+}
+
+/** The longest path in bytes this host's system calls take: Apple's PATH_MAX is 1024, Linux's 4096. */
+internal val hostPathMaxBytes: Int
+    get() = if (testHostOs is HostOs.Apple) 1024 else 4096
+
+/**
+ * How many folders named [name] below [from] are enough for two such chains joined to pass [pathMax] a folder or two
+ * before their end, each path a test hands the system staying under it with room for a few more short names.
+ */
+internal fun foldersUnderPathMax(
+    from: Path,
+    name: String,
+    pathMax: Int = hostPathMaxBytes,
+): Int {
+    val left = pathMax - from.toString().encodeToByteArray().size
+    val step = name.encodeToByteArray().size + 1
+    return minOf(left / (2 * step) + 2, (left - 64) / step)
+}
+
+/**
+ * Makes [from] and [levels] folders named [name] below it, one in the other, and answers the last. None is looked up
+ * first, as [createDirectoriesRaw] does: on Windows a lookup of a missing one goes through every name on its way.
+ */
+@IgnorableReturnValue
+internal fun makeChain(
+    from: Path,
+    name: String,
+    levels: Int,
+): Path {
+    val folders = generateSequence(from) { it / name }.take(levels + 1).toList()
+    for (folder in folders) {
+        val _ = makeFolder(folder, 0b111_101_101)
+    }
+    return folders.last()
+}
+
+/** Why a test that needs a removed root's file key kept from a new folder checks nothing under WASI. */
+internal const val NO_ROOT_HELD_UNDER_WASI =
+    "skipped: under WASI a writer holds no root open, so a new folder may take a removed root's file key"
 
 /** Why a test of a writer's held root checks nothing where [rootsHeldOpen] is false. */
-internal const val NO_ROOT_HELD = "skipped: a writer holds no root open on Windows"
+internal const val NO_ROOT_HELD = "skipped: a writer holds no root open on Windows or WASI"
 
 /** Whether this runtime takes an OS lock on a file, which WASI does not. */
-internal val locksHere: Boolean by lazy { lockUnsupportedHere(runDir) == null }
+internal val locksHere: Boolean
+    // Decided by host, never by a probe, so Node on Windows, which answers Unsupported, fails the lock tests.
+    get() = !underWasi
 
 /** Why a test that takes a lock checks nothing where [locksHere] is false. */
 internal const val NO_LOCKS = "skipped: this runtime takes no file lock"
@@ -287,7 +356,7 @@ internal val chmodHere: Boolean by lazy { runDir.chmod(0b111_101_101) is Result.
 /** Why a test that sets permission bits checks nothing where [chmodHere] is false. */
 internal const val NO_CHMOD = "skipped: WASI has no permission bits to set"
 
-/** Whether this runtime makes a symlink to any target, which WASI does not. */
+/** Whether this runtime makes a symlink to any target, which wasmtime does not. */
 internal val anyLinkTargetHere: Boolean by lazy {
     val probe = runDir / "link-probe-${Uuid.random()}"
     val made = probe.createSymlink(runDir) is Result.Success
@@ -296,13 +365,16 @@ internal val anyLinkTargetHere: Boolean by lazy {
 }
 
 /** Why a test that makes a link leading out of its folder checks nothing where [anyLinkTargetHere] is false. */
-internal const val NO_LINK_OUT = "skipped: WASI refuses a symlink to an absolute target"
+internal const val NO_LINK_OUT = "skipped: wasmtime refuses a symlink to an absolute target"
 
-/** Whether the tests run on WASI. */
-internal expect val onWasi: Boolean
+/** Whether the tests run under WASI. */
+internal expect val underWasi: Boolean
+
+/** Whether kern reads and sets who may reach an open file, which it does not on Windows, Node and WASI. */
+internal expect val readsAccess: Boolean
 
 /** Whether this runtime can run a program at all, which WASI cannot. */
-internal val programsRunHere: Boolean get() = !onWasi
+internal val programsRunHere: Boolean get() = !underWasi
 
 /** Why a test of whether a file may be run checks nothing where [programsRunHere] is false. */
 internal const val NO_PROGRAMS = "skipped: WASI has no execute bit and no call that runs a program"
@@ -319,8 +391,7 @@ internal fun osNames(vararg names: String): List<OsString> = names.map(::OsStrin
 /** Whether this file system takes only names in UTF-8, as APFS and wasmtime do. */
 internal val onlyUtf8NamesHere: Boolean
     // Decided by host, never by a probe, so a Linux that stops taking such names fails rather than skips.
-    get() = hostOs in setOf(HostOs.MacOs, HostOs.Ios, HostOs.TvOs, HostOs.WatchOs) ||
-        onWasi
+    get() = testHostOs is HostOs.Apple || underWasi
 
 /** Why a test of a name not in UTF-8 checks nothing where [onlyUtf8NamesHere] is true. */
 internal const val ONLY_UTF8_NAMES = "skipped: this file system takes only names in UTF-8, as APFS and wasmtime"

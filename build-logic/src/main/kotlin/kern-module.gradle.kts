@@ -1,5 +1,6 @@
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 import java.time.Duration
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
@@ -140,6 +141,16 @@ val jvmTestOnTarget = tasks.register<Test>("jvmTestOnTarget") {
 }
 tasks.named("check") { dependsOn(jvmTestOnTarget) }
 
+// CI's newest-JDK job sets `kern.testJdk=N`: jvmTest then runs on JDK N, while the build and its bytecode stay as they
+// are. A JDK N that is not installed fails the build.
+findProperty("kern.testJdk")?.toString()?.toInt()?.let { testJdk ->
+    tasks.named<Test>("jvmTest") {
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(testJdk) }
+        // The test JVM itself prints the version it runs on.
+        jvmArgs("-showversion")
+    }
+}
+
 // No Android test task compiles a module's Android main code, so check would miss an error found only there.
 if (androidTarget) {
     tasks.named("check") { dependsOn("compileAndroidMain") }
@@ -176,6 +187,7 @@ kotlin.targets.withType<KotlinNativeTarget>()
         tasks.named("check") { dependsOn(run) }
     }
 
+@OptIn(ExperimentalWasmDsl::class)
 plugins.withType<WasmtimePlugin> { the<WasmtimeEnvSpec>().version.set(catalogVersion("wasmtime")) }
 
 // Tests reach native code through the FFM API, which the JDK warns about on every run unless it is enabled.

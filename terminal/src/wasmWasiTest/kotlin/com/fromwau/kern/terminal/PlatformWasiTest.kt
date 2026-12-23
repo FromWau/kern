@@ -1,5 +1,8 @@
+@file:OptIn(ExperimentalWasmInterop::class)
+
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -49,7 +52,7 @@ class PlatformWasiTest {
         assertEquals(WriteError.BrokenPipe(Stream.Err), stream.failure)
     }
 
-    @OptIn(ExperimentalWasmInterop::class, UnsafeWasmMemoryApi::class)
+    @OptIn(UnsafeWasmMemoryApi::class)
     @Test
     fun `a write the host takes none of is Refused as WriteZero with no errno`() {
         val stream = WasiStream(1, Stream.Out) { _, _, _, written ->
@@ -62,7 +65,7 @@ class PlatformWasiTest {
         assertEquals(WriteError.Refused(Stream.Out, SystemCause.WriteZero, null), stream.failure)
     }
 
-    @OptIn(ExperimentalWasmInterop::class, UnsafeWasmMemoryApi::class)
+    @OptIn(UnsafeWasmMemoryApi::class)
     @Test
     fun `a write the host interrupts goes on with every byte`() {
         val taken = mutableListOf<Int>()
@@ -81,14 +84,23 @@ class PlatformWasiTest {
         assertEquals(12, taken.sum())
     }
 
+    @OptIn(UnsafeWasmMemoryApi::class)
     @Test
-    fun `a write the host answers with EAGAIN is Refused as WouldBlock`() {
-        // WASI's EAGAIN, as from a full non-blocking pipe.
-        val stream = WasiStream(1, Stream.Out) { _, _, _, _ -> 6 }
+    fun `a write the host answers with EAGAIN waits and goes on with every byte`() {
+        var calls = 0
+        var taken = 0
+        // WASI's EAGAIN twice, as from a full non-blocking pipe, then all of it.
+        val stream = WasiStream(1, Stream.Out) { _, iovs, _, written ->
+            if (++calls <= 2) return@WasiStream 6
+            taken = Pointer((iovs + 4).toUInt()).loadInt()
+            Pointer(written.toUInt()).storeInt(taken)
+            0
+        }
 
         stream.write("would block\n".encodeToByteArray())
 
-        assertEquals(WriteError.Refused(Stream.Out, SystemCause.WouldBlock, 6), stream.failure)
+        assertNull(stream.failure)
+        assertEquals(12, taken)
     }
 
     @Test
@@ -97,8 +109,12 @@ class PlatformWasiTest {
         assertEquals(Err(ReadError.Unavailable), readChunk(99, ByteArray(16)))
     }
 
+    // WASI matches a name exactly whatever the host, and Windows stores PATH as Path.
     @Test
     fun `the environment is read from the host`() {
-        assertNotNull(platformIo().env("PATH"))
+        val names = SystemVariables.allOs().keys.mapNotNull { it.toStringOrNull() }
+        val name = names.first { it.equals("PATH", ignoreCase = true) }
+
+        assertNotNull(platformIo().env(name))
     }
 }

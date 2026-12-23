@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.toEscapedString
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.convert
 import platform.windows.ERROR_ACCESS_DENIED
@@ -29,7 +30,7 @@ class RenamesMingwTest {
 
         val failure = moveReplacing(from, onto)
 
-        assertEquals("$from: windows error 145", failure?.message)
+        assertEquals("${from.toEscapedString()}: windows error 145", failure?.message)
         assertTrue(Path(onto, "a.txt").exists())
     }
 
@@ -41,7 +42,7 @@ class RenamesMingwTest {
 
         val failure = moveReplacing(from, onto, refusedTwice())
 
-        assertEquals("$from: windows error $SHARING_VIOLATION", failure?.message)
+        assertEquals("${from.toEscapedString()}: windows error $SHARING_VIOLATION", failure?.message)
         assertTrue(isJunctionData(reparseDataOf(onto)))
         assertEquals(held, readLink(onto))
     }
@@ -55,7 +56,7 @@ class RenamesMingwTest {
 
         val failure = moveReplacing(from, onto, refusedTwice())
 
-        assertEquals("$from: windows error $SHARING_VIOLATION", failure?.message)
+        assertEquals("${from.toEscapedString()}: windows error $SHARING_VIOLATION", failure?.message)
         assertFalse(isJunctionData(reparseDataOf(onto)))
         assertTrue(isFolderLink(onto))
         assertEquals(held, readLink(onto))
@@ -69,9 +70,9 @@ class RenamesMingwTest {
         val failure = moveReplacing(from, onto, refusedTwice { onto.writeRaw("in the link's place") })
 
         val notPutBack = assertIs<LinkNotPutBack>(failure)
-        assertEquals("$onto: windows error $ALREADY_EXISTS", notPutBack.failure.message)
+        assertEquals("${onto.toEscapedString()}: windows error $ALREADY_EXISTS", notPutBack.failure.message)
         val moveFailures = notPutBack.failure.suppressedExceptions.map { it.message }
-        assertEquals(listOf("$from: windows error $SHARING_VIOLATION"), moveFailures)
+        assertEquals(listOf("${from.toEscapedString()}: windows error $SHARING_VIOLATION"), moveFailures)
     }
 
     @Test
@@ -83,17 +84,9 @@ class RenamesMingwTest {
 
         val failure = moveReplacing(from, onto, refusedTwice())
 
-        assertEquals("$from: windows error $ACCESS_DENIED", failure?.message)
+        assertEquals("${from.toEscapedString()}: windows error $ACCESS_DENIED", failure?.message)
         assertTrue(isFolderLink(onto))
         assertContentEquals(wslSymlinkData(), reparseDataOf(onto))
-    }
-
-    /** The REPARSE_DATA_BUFFER of a WSL symlink, a name surrogate that is neither a symlink nor a junction. */
-    private fun wslSymlinkData(): ByteArray {
-        val tag = LX_SYMLINK_TAG.toInt()
-        val target = "folder".encodeToByteArray()
-        val header = listOf(tag, tag shr 8, tag shr 16, tag shr 24, 4 + target.size, 0, 0, 0)
-        return (header + listOf(2, 0, 0, 0)).map { it.toByte() }.toByteArray() + target
     }
 
     /** A rename refused as access denied, as onto a link to a folder, then as a sharing violation after [before]. */
@@ -113,6 +106,5 @@ class RenamesMingwTest {
         val SHARING_VIOLATION: UInt = ERROR_SHARING_VIOLATION.convert()
         val ALREADY_EXISTS: UInt = ERROR_ALREADY_EXISTS.convert()
         val ACCESS_DENIED: UInt = ERROR_ACCESS_DENIED.convert()
-        const val LX_SYMLINK_TAG = 0xA000_001Du
     }
 }

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
 package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.path.OsString

@@ -16,7 +16,9 @@ internal fun mountedTypeAt(mountInfo: ByteArray, path: Path): String? {
     for (line in mountInfo.splitAt(NEWLINE)) {
         // Fields per proc(5): id, parent, major:minor, root, mount point, options, optional fields, "-", type, ...
         val fields = line.splitAt(SPACE)
-        val separator = fields.withIndex().indexOfFirst { (index, field) -> index >= 6 && field.contentEquals(DASH) }
+        val separator = fields.withIndex().indexOfFirst { (val index, val field = value) ->
+            index >= 6 && field.contentEquals(DASH)
+        }
         if (separator < 0 || separator + 1 >= fields.size) continue
         val mountPoint = fields[4].unescapeOctal()
         if (mountPoint.size >= longest && target.isAtOrBelow(mountPoint)) {

@@ -1,5 +1,7 @@
 package com.fromwau.kern.logger.file
 
+import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.logger.CloseError
 import com.fromwau.kern.logger.InstalledSink
 import com.fromwau.kern.logger.LogFormat
@@ -10,6 +12,7 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertSuccess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
@@ -27,12 +30,12 @@ import kotlin.time.Duration.Companion.seconds
 
 /** Many threads logging to a file that is moved away or deleted every 150 ms, read back from every file it reached. */
 class FileRotationJvmTest {
-    private val dir = newTempDir()
+    private val dir = scratchDir()
     private val file = Path(dir, "app.log")
 
     @AfterTest
     fun cleanup() {
-        dir.deleteTree()
+        dir.deleteRecursively().assertSuccess()
     }
 
     @Test

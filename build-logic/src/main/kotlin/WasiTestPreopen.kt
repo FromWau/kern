@@ -8,10 +8,10 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 
 /**
- * Makes the WASI tests of this module run with `/tmp` pre-opened onto `<build>/wasi-root` and `TMPDIR` set to `/tmp`,
- * as Kotlin's wasmtime runner passes no `--dir`. It also pre-opens `/unlistable` onto `<build>/wasi-unlistable`, a
- * folder holding a name not in UTF-8, and `/unlistable-below` onto `<build>/wasi-unlistable-below`, whose `sub` holds
- * one.
+ * Makes the WASI tests of this module run on wasmtime with `/tmp` pre-opened onto `<build>/wasi-root` and `TMPDIR` set
+ * to `/tmp`, as Kotlin's wasmtime runner passes no `--dir`. It also pre-opens `/unlistable` onto
+ * `<build>/wasi-unlistable`, a folder holding a name not in UTF-8, and `/unlistable-below` onto
+ * `<build>/wasi-unlistable-below`, whose `sub` holds one.
  */
 fun Project.wasiTestPreopen() {
     val root = layout.buildDirectory.dir("wasi-root").get().asFile
@@ -44,13 +44,14 @@ private class MakeFolderAction(private val folder: File) : Action<Task> {
 
 /**
  * Writes `ok.txt` and `caf\xE9.txt` into [folder], since a guest on wasmtime cannot make a name not in UTF-8; only
- * `ok.txt` on macOS, whose APFS refuses the other.
+ * `ok.txt` on macOS, whose APFS refuses the other, and on Windows, whose UTF-16 names would hold U+FFFD for the byte.
  */
 private class MakeUnlistableFolderAction(private val folder: File) : Action<Task> {
     override fun execute(task: Task) {
         folder.mkdirs()
         folder.resolve("ok.txt").writeText("ok")
-        if (System.getProperty("os.name").startsWith("Mac")) return
+        val os = System.getProperty("os.name")
+        if (os.startsWith("Mac") || os.startsWith("Windows")) return
         // A file URI carries the byte E9 as is; a java.io name would be encoded from UTF-16 instead.
         val folderUri = folder.toPath().toUri().toASCIIString().trimEnd('/')
         Files.write(java.nio.file.Path.of(URI("$folderUri/caf%E9.txt")), ByteArray(0))

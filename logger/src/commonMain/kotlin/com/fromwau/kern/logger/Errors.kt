@@ -17,26 +17,35 @@ public sealed interface SinkError : ResultError {
     /**
      * The sink was closed and cannot take the entry. No built-in sink returns it, since each reopens what it needs on
      * the next entry; it is there for a sink of your own that cannot. [InstalledSink.close] also returns it for a
-     * handle that is [SinkState.Closed] or [SinkState.Abandoned].
+     * handle that is [SinkState.Done].
      */
     public data object ClosedAlready : SinkError
 
     /**
      * A close ran out of time with [pending] entries not yet written, a write still running then included. It drops
      * them, each counted once in [SinkHealth.dropped], all but a write still running, which may yet land. The sink is
-     * closed once that write returns. Every later close counts the dropped entries in [Lost].
+     * closed once that write returns. In a process that gave the logger no thread in time to drop them, they stay
+     * queued and may yet land too. Every later close counts the dropped entries in [Lost]. With none pending,
+     * nothing is left in the queue but the sink's own close did not return in time, or could not start because an
+     * earlier call into the same sink still hangs. It then prints as a sentence saying so.
      *
      * Called from inside the sink's own write, a close cannot wait for that sink. It reports what is queued, drops
      * nothing and leaves the sink open.
      */
-    public data class TimedOut(val pending: Int) : SinkError
+    public data class TimedOut(val pending: Int) : SinkError {
+        override fun toString(): String =
+            if (pending > 0) {
+                "TimedOut(pending=$pending)"
+            } else {
+                "TimedOut(pending=0: nothing is left in the queue, but the sink's close did not return in time)"
+            }
+    }
 
     /**
      * A close found that [count] entries were lost under the sink's name since it was first added, a sink removed and
-     * added back included: a full queue, a [SinkFailure.Drop] failure or its backoff, or lines a `FileSink` could not
-     * write again. Every close reports the whole count, a loss a flush already reported included, so the last close
-     * alone tells whether anything was lost. Entries a timed-out close drops are counted in its [TimedOut], and in
-     * [Lost] from the next close on.
+     * added back included, for any reason [SinkHealth.dropped] counts. Every close reports the whole count, a loss a
+     * flush already reported included, so the last close alone tells whether anything was lost. Entries a timed-out
+     * close drops are counted in its [TimedOut], and in [Lost] from the next close on.
      */
     public data class Lost(val count: Long) : SinkError
 }
@@ -52,22 +61,25 @@ public sealed interface ConfigError : ResultError {
     /** Two sinks in the new list are called [name]. */
     public data class NameTaken(val name: String) : ConfigError
 
-    /** The sink [name] asked for something impossible, such as a capacity below one or a negative backoff. */
+    /**
+     * The sink [name] asked for something impossible, such as a capacity below one, a negative backoff, an endless wait
+     * or timeout, a level for a tag with an empty part or a `FileSink` that keeps no rolled file.
+     */
     public data class Invalid(
         val name: String,
         val reason: String,
     ) : ConfigError
 }
 
-/** Why [Logger.flush] or [Logger.awaitFlushed] returned an error: entries were lost, or the call could not wait. */
+/** Why [Logger.flush] or [Logger.awaitFlushed] returned an error: entries were lost. */
 public sealed interface FlushError : ResultError {
     /**
      * Entries were lost since the last flush or close.
      *
-     * @param lost how many entries were lost under each name since the last flush or close: a full queue, a
-     *   [SinkFailure.Drop] failure or its backoff, or lines a `FileSink` could not write again. Only the names that
-     *   lost something are listed; a sink removed by [Logger.configure] adds into the entry of its name. A flush
-     *   reports each loss once, so the next flush returns `Ok` unless more were lost.
+     * @param lost how many entries were lost under each name since the last flush or close, for any reason
+     *   [SinkHealth.dropped] counts. Only the names that lost something are listed; a sink removed by
+     *   [Logger.configure] adds into the entry of its name. A flush reports each loss once, so the next flush returns
+     *   `Ok` unless more were lost.
      * @param stillQueued the sinks that still hold entries queued before the flush, by name, as [Flushed.StillQueued]
      *   lists them; empty when every sink wrote everything.
      */
@@ -75,12 +87,6 @@ public sealed interface FlushError : ResultError {
         val lost: Map<String, Long>,
         val stillQueued: Map<String, Pending>,
     ) : FlushError
-
-    /**
-     * The blocking [Logger.flush] cannot wait on JS and Wasm, which have one thread. The hold, if any, has ended;
-     * call [Logger.awaitFlushed] to wait.
-     */
-    public data object CannotWait : FlushError
 }
 
 /**

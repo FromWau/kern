@@ -54,22 +54,25 @@ public fun Path.leaveLeftover(
     kind: LeftoverKind,
     content: String = "",
 ): Path {
-    val (copy, made) = when (kind) {
+    (val leftover, val made) = when (kind) {
         LeftoverKind.Temp -> LeftoverNames.temp(this).madeHolding(content)
         LeftoverKind.UnnamedTemp -> LeftoverNames.unnamedTemp(this).madeHolding(content)
         LeftoverKind.Backup -> LeftoverNames.backup(this).madeHolding(content)
         LeftoverKind.PartialBackup -> LeftoverNames.partialBackup(this).madeHolding(content)
-        LeftoverKind.StagedFolder -> LeftoverNames.stagedFolder(this).let { it to it.createDirectories() }
+        LeftoverKind.StagedFolder -> LeftoverNames.stagedFolder(this).let { MadeLeftover(it, it.createDirectories()) }
         LeftoverKind.StagedLink -> LeftoverNames.stagedLink(this).madeLinkingTo(
             Path(content.ifEmpty { nameOrNull()?.toString().orEmpty() }),
         )
     }
     check(made is Result.Success) { "no $kind left beside $this: $made" }
-    return copy
+    return leftover
 }
 
+/** A [leftover] left beside a file, and how making it went. */
+private data class MadeLeftover(val leftover: Path, val made: EmptyResult<FileError>)
+
 /** This path, and how writing [content] to it went. */
-private fun Path.madeHolding(content: String): Pair<Path, EmptyResult<FileError>> = this to writeText(content).map { }
+private fun Path.madeHolding(content: String): MadeLeftover = MadeLeftover(this, writeText(content).map { })
 
 /** This path, and how making it a symlink to [target], as [symlinkTo] makes one, went. */
-private fun Path.madeLinkingTo(target: Path): Pair<Path, EmptyResult<FileError>> = this to symlinkTo(target)
+private fun Path.madeLinkingTo(target: Path): MadeLeftover = MadeLeftover(this, symlinkTo(target))

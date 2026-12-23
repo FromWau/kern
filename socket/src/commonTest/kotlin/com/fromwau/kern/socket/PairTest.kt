@@ -13,7 +13,7 @@ import kotlin.time.Duration.Companion.seconds
 class PairTest {
     @Test
     fun `the two ends of a pair trade a line each way`() = runBlocking<Unit> {
-        val (left, right) = UnixSocket.pair().assertSuccess()
+        (val left = one, val right = other) = UnixSocket.pair().assertSuccess()
         left.use {
             right.use {
                 left.write("ping\n".encodeToByteArray()).assertSuccess()
@@ -27,7 +27,7 @@ class PairTest {
 
     @Test
     fun `closing one end of a pair ends the read of the other end`() = runBlocking<Unit> {
-        val (left, right) = UnixSocket.pair().assertSuccess()
+        (val left = one, val right = other) = UnixSocket.pair().assertSuccess()
 
         left.close()
 
@@ -37,7 +37,7 @@ class PairTest {
     @Test
     fun `closing both ends of a pair leaves no socket descriptor open`() = runBlocking<Unit> {
         val before = socketDescriptors()
-        val (left, right) = UnixSocket.pair().assertSuccess()
+        (val left = one, val right = other) = UnixSocket.pair().assertSuccess()
 
         left.close()
         right.close()

@@ -1,13 +1,74 @@
 # Flushing and closing
 
-What `close` and `flush` wait for, what they report, and how they count what was lost. The
+What to do before you close, what `close` and `flush` wait for, what they report, and how they count what was lost. The
 [README](../README.md#shutdown-and-tests) shows where to close the logger.
 
 Part of [`logger`](../README.md).
 
+## Before you close
+
+**Stop your threads first.** `close` covers what was logged before it. A thread that goes on logging gets no error,
+since the sinks take entries after a close too, but those entries are lost if the process ends before they are written.
+So stop your server, thread pools and coroutines, wait until they have ended, and close the logger last:
+
+```kotlin
+workers.shutdown()
+workers.awaitTermination(10, TimeUnit.SECONDS)
+Log.close().onError { failed -> System.err.println("log entries lost: ${failed.errors}") }
+```
+
+**The logger has no exit hook of its own.** Entries still queued when the process ends are lost. A `finally` in `main`
+does not run when the program is ended by Ctrl-C, `kill` or `exitProcess`. On the JVM, a shutdown hook does:
+
+```kotlin
+Runtime.getRuntime().addShutdownHook(
+    thread(start = false) {
+        Log.close().onError { failed -> System.err.println("log entries lost: ${failed.errors}") }
+    },
+)
+```
+
+The JVM runs its hooks side by side, and your threads go on meanwhile. So when you have more to stop, stop it in this
+same hook, before the close. No hook runs on `kill -9`. On native there is no such hook: handle the request with
+[`kern:process`](../../process/README.md#stopping-a-server), which works on the JVM too.
+
+**A crash.** An exception that nothing catches ends its thread, and on Android the app. The logger does not see it. On
+the JVM and Android, log it in a handler and flush before the handler that was there takes over:
+
+```kotlin
+val previous = Thread.getDefaultUncaughtExceptionHandler()
+Thread.setDefaultUncaughtExceptionHandler { thread, thrown ->
+    Log.tag("App").wtf(thrown, "thread" to thread.name) { "uncaught exception" }
+    Log.flush(2.seconds).onError { error -> System.err.println("log entries lost: $error") }
+    if (previous != null) previous.uncaughtException(thread, thrown) else thrown.printStackTrace()
+}
+```
+
+It flushes rather than closes, since on the JVM the other threads go on. Install it after a crash reporter's, so yours
+runs first. With a `SentrySink`, use
+[the handler that only flushes](../../logger-sentry/README.md#breadcrumbs-and-your-own-events).
+
 ## Closing
 
 `close(timeout)` waits up to `timeout`, five seconds by default, for every sink's queue. Then it closes each sink.
+
+`close` returns by its timeout, or at most a second after it, whatever a sink does. A sink may hang in its `write` or
+in its own `close()`, and your thread may be interrupted. JS and Wasm are the exception, as
+[below](#on-js-and-wasm).
+
+- Each sink is closed on its own worker, all of them side by side. So a sink that hangs costs the others neither their
+  last lines nor their close.
+- A sink that has not finished by then is reported as `TimedOut`, and `close` returns without it. If it finishes later,
+  no later call reports that `TimedOut` again.
+- A sink that hangs keeps no program alive. The process ends when `main` returns or at `exitProcess`, and a shutdown
+  hook that closes the logger ends too. So it is with a console sink whose pipe is open but never read.
+- Your own output is another matter. A `println`, an error printed for a failed close or the trace of an uncaught
+  exception waits for ever on a pipe that nobody reads, and your program with it. On native an uncaught exception
+  writes to both streams: its first words, `Uncaught Kotlin exception:`, go to stdout and the trace to stderr. So a
+  stuck stdout holds up that end even when stderr is read.
+- Each call closes every sink again, even an idle one. Calls that overlap may share one close of a sink and its result.
+
+What `close` waits for:
 
 - It also waits for a sink you removed with `configure`, while that sink still writes what it had queued.
 - A sink in a `Retry` backoff tries again at once.
@@ -20,21 +81,25 @@ Part of [`logger`](../README.md).
 - never lost an entry since it was added,
 - closed cleanly.
 
-So its result alone can decide an exit status. Dropping an entry is a failure, whatever dropped it: a full queue, a
-`Drop` write, a line a `FileSink` could not write again, or an earlier close that ran out of time. A sink you removed
-with `configure` counts too, after it was closed, when it dropped entries or its close failed.
+So its result alone can decide an exit status. Dropping an entry is a failure,
+[whatever dropped it](failures.md#watching-a-sinks-health), an earlier close that ran out of time included. A sink you
+removed with `configure` counts too, after it was closed, when it dropped entries or its close failed.
 
 Otherwise `close` returns `CloseError`. Its `errors` map the name of each sink that failed to its `SinkError`s, in this
 order:
 
 - `TimedOut(pending)` when the time ran out. `pending` counts every entry not yet written, a write still running
   included. All but the running write are dropped. That write may yet land, and the sink is closed once it returns.
+  When the process gave the logger no thread in time to drop them, they stay queued and may yet be written too.
+  `TimedOut(0)` means that nothing is left in the queue, but the sink's own `close()` did not return in time, and it
+  prints that. Entries lost before are in `Lost`.
 - The sink's own error when its close failed. One case is a `FileSink` that could not write lines again after its
   file was deleted. Another is an error when the warning for entries the sink dropped could not be written.
 - `Lost(count)` when `count` entries were lost under that name since it was first added, a sink removed and added back
   included. Every close reports the whole count, including a loss an earlier flush or close reported.
 
-The entries a timed-out close drops are counted in its `TimedOut`. From the next close on they are in `Lost`.
+The entries a timed-out close drops are counted in its `TimedOut`. From the next close on they are in `Lost`. Of two
+closes running at once, both may count the same dropped entries in their `TimedOut`.
 
 Each name is one entry. A sink removed with `configure` adds into the entry of its name, while it drains and after it
 was closed. Each sink's own [`health`](failures.md#watching-a-sinks-health) counts only what it dropped. The list for
@@ -46,16 +111,26 @@ Log.close().onError { failed ->
 }
 ```
 
-`awaitClosed` does the same without blocking a thread, so you can call it from a main thread. It closes the sinks on
-its `dispatcher`, one at a time on `Dispatchers.IO` by default, `Dispatchers.Default` on JS and Wasm.
+`awaitClosed` does the same without blocking a thread, so you can call it from a main thread. In a
+cancelled coroutine it throws at once, with the close asked for but not waited for. So call it in a `finally` like this:
+
+```kotlin
+try {
+    serve()
+} finally {
+    withContext(NonCancellable) { Log.awaitClosed() }
+}
+```
+
+`close` and `flush` block their thread and run nothing else on it meanwhile. Called inside `runBlocking`, they leave its
+other coroutines waiting until they return.
 
 The sinks stay configured and take the next entry, so call `close` to shut down, not to stop logging. To stop logging
 to a sink, remove it with `configure`.
 
-The logger has no exit hook of its own. On the JVM and native, entries still queued when the process ends are lost.
-
 The workers never keep a JVM or Android process alive. Each sink runs on its own view of `Dispatchers.IO`, whose
-threads are daemon threads.
+threads are daemon threads. Neither do they wait for a thread your app holds: a view has threads beyond the limit of
+`Dispatchers.IO`, and the logger uses no thread of `Dispatchers.Default` there.
 
 ## Flushing
 
@@ -74,8 +149,9 @@ of its name. So does one that lost entries before it was removed:
 ```kotlin
 Log.flush().onError { error ->
     when (error) {
-        is FlushError.Lost -> error.lost.forEach { (name, count) -> System.err.println("$name lost $count") }
-        FlushError.CannotWait -> Unit
+        is FlushError.Lost -> error.lost.forEach { (val name = key, val count = value) ->
+            System.err.println("$name lost $count")
+        }
     }
 }
 ```
@@ -91,8 +167,8 @@ Otherwise flush succeeds with one of two `Flushed` values:
 
 A `Pending` is one of two:
 
-- `GaveUp(count, error)` for a `Retry` sink whose write failed while flush waited. That ends the wait for that sink at
-  once.
+- `GaveUp(count, error)` for a `Retry` sink whose write began after the call and failed. That ends the wait for that
+  sink at once. A write that was already running when you called is tried again first.
 - `TimedOut(count)` for a sink still writing when the time ran out.
 
 When a removed sink still draining shares the name, the counts add up. The entry is then a `GaveUp` if any of them gave
@@ -105,6 +181,38 @@ check. It is false for `StillQueued`, where nothing is lost but some entries are
 val everythingWritten = Log.flush() == Ok(Flushed.FullyWritten)
 ```
 
+## On JS and Wasm
+
+A thread cannot wait there, so `flush()` and `close()` write the queues themselves on the calling thread, before they
+return. Your `main` can end with `Log.close()` as it does on the JVM.
+
+- A `Retry` write that fails is tried once more at once, without its backoff. When that fails too, `flush` reports
+  `GaveUp` and keeps the entries for the sink's next retry. `close` drops them and reports `TimedOut`.
+- Once `timeout` has passed no further entry of yours is written. `Duration.ZERO` writes none. Only the warning that
+  says how many entries the sink dropped is still written before its `close()`.
+- The sinks' own code runs on the calling thread there, so a `write` or `close()` that never returns cannot be cut off.
+  On Node.js that includes a console line to a full pipe that nobody reads: the program waits in it, `close` or not.
+- Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
+- A [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) cannot be written that way. Both calls have it send at
+  once and report its entries as not written. After `close` it goes on sending in the background until `timeout` is
+  over. Then what is left is dropped and counted: the next flush reports it, and every later close as `Lost`. The
+  warning about it goes out with the next entry. So a server that never answers keeps Node running no longer than that
+  and the one call still under way.
+
+End a Node.js program with `Log.awaitClosed()` or `Log.close()`, which have the sinks try again for up to `timeout`.
+Without either, it can lose what a sink failed to write: the backoff of a `Retry` sink does not keep the program running,
+so the failed entries and those queued behind them go with it, without a report. Entries a `SuspendingSink` still gathers
+and a send under way do keep it running.
+
+## On an interrupted thread
+
+On the JVM, `flush()` and `close()` wait up to their `timeout` on an interrupted thread too, so a worker stopped by
+`shutdownNow` still gets its last lines out. An interrupt while they wait does not end the wait either. The thread is
+interrupted again once they return.
+
+A sink never sees that interrupt, since its `write` and `close()` run on its own worker. So it can still write a footer
+or wait for its own threads.
+
 ## What flush and close count
 
 - `health.dropped` counts each dropped entry once, as it is dropped, whatever dropped it. That includes a close that ran
@@ -114,3 +222,5 @@ val everythingWritten = Log.flush() == Ok(Flushed.FullyWritten)
 - Called from inside a sink's own write, `flush()` and `close()` do not wait for that sink. They report it as pending at
   once, and `close()` leaves it open.
 - A sink removed with `configure` from inside its own write is removed at once. It is closed once that write returns.
+- A sink you added back while an earlier call into the same object still hangs is reported as `TimedOut`: its `close()`
+  cannot run before that call returns. Remove it again and it is let go of like a sink that hangs itself.

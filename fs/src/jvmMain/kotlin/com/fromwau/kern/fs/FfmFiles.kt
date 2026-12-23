@@ -91,9 +91,9 @@ internal class FfmFiles private constructor() {
     )
     private val renameCall = libcHandle("rename", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
     private val symlinkCall = libcHandle("symlink", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
-    private val readlinkCall = libcHandle(
-        "readlink",
-        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG),
+    private val readlinkat = libcHandle(
+        "readlinkat",
+        FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG),
         errnoState,
     )
     private val strerror = libcHandle("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT))
@@ -124,16 +124,20 @@ internal class FfmFiles private constructor() {
 
     private fun MemorySegment.errno(): Int = CapturedErrno.of(this)
 
-    /** [name] opened in the folder open as [folder], or at [name] itself for [AT_FDCWD]: the descriptor, or errno. */
+    /**
+     * [name] opened in the folder open as [folder], or at [name] itself for [AT_FDCWD], a file the open makes getting
+     * [mode]: the descriptor, or errno.
+     */
     fun openAt(
         folder: Int,
         name: ByteArray,
         flags: Int,
+        mode: Int = 0,
     ): Opened<Int> = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
         val path = cString(arena, name)
         val fd = retryingInterrupted({ state.errno() }) {
-            (openat.invokeWithArguments(state, folder, path, flags, 0) as Int).toLong()
+            (openat.invokeWithArguments(state, folder, path, flags, mode) as Int).toLong()
         }.toInt()
         if (fd >= 0) Opened.Fd(fd) else Opened.Failed(state.errno())
     }
@@ -164,15 +168,23 @@ internal class FfmFiles private constructor() {
     fun readLinkTarget(
         path: Path,
         bufferBytes: Int = PATH_MAX_BYTES,
+    ): OsString = readLinkAt(AT_FDCWD, path.encodedBytes(), about = path, bufferBytes)
+
+    /** What the symlink [name] in the folder open as [folder] holds, as written, or throws why it cannot be read. */
+    fun readLinkAt(
+        folder: Int,
+        name: ByteArray,
+        about: Path,
+        bufferBytes: Int = PATH_MAX_BYTES,
     ): OsString = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
         val buffer = arena.allocate(bufferBytes.toLong())
-        val link = cString(arena, path.encodedBytes())
-        val length = readlinkCall.invokeWithArguments(state, link, buffer, buffer.byteSize()) as Long
-        if (length < 0L) throw failure(state.errno(), path)
+        val link = cString(arena, name)
+        val length = readlinkat.invokeWithArguments(state, folder, link, buffer, buffer.byteSize()) as Long
+        if (length < 0L) throw failure(state.errno(), about)
         // The target comes without a terminating NUL, and one that fills the buffer may have been cut short.
         if (length >= bufferBytes) {
-            throw OsCallFailure(SystemCause.Other, path, "link target longer than $bufferBytes bytes")
+            throw OsCallFailure(SystemCause.Other, about, "link target longer than $bufferBytes bytes")
         }
         OsString.fromSystemBytes(buffer.asSlice(0, length).toArray(JAVA_BYTE))
     }
@@ -283,11 +295,24 @@ internal class FfmFiles private constructor() {
     }
 
     /** What is at [name] in the folder open as [folder], a link there described as the link, or throws why not. */
-    fun ownInfoAt(
+    fun ownStatusAt(
         folder: Int,
         name: ByteArray,
         about: Path,
-    ): FileInfo = statxOrThrow(folder, name, AtFlag.SYMLINK_NOFOLLOW.bit, about, MemorySegment::toFileInfo)
+    ): EntryStatus = statxOrThrow(folder, name, AtFlag.SYMLINK_NOFOLLOW.bit, about, MemorySegment::entryStatus)
+
+    /** What [name] in the folder open as [folder] leads to, or throws why not. */
+    fun infoThroughAt(
+        folder: Int,
+        name: ByteArray,
+        about: Path,
+    ): FileInfo = statxOrThrow(folder, name, 0, about, MemorySegment::toFileInfo)
+
+    /** What the file open as [fd] is and what tells it from any other, or throws why not; [about] names it in that. */
+    fun statusOf(
+        fd: Int,
+        about: Path,
+    ): EntryStatus = statxOrThrow(fd, ByteArray(0), AtFlag.EMPTY_PATH.bit, about, MemorySegment::entryStatus)
 
     /** What is at [path], a link followed only when [followLinks], or throws why not: NotFound for ENOTDIR too. */
     fun infoAt(
@@ -309,6 +334,12 @@ internal class FfmFiles private constructor() {
         fd: Int,
         about: Path,
     ): FileKey = statxOrThrow(fd, ByteArray(0), AtFlag.EMPTY_PATH.bit, about, MemorySegment::toFileKey)
+
+    /** Whose the file open as [fd] is, or throws why it could not be told; [about] names it in that. */
+    fun ownerOf(
+        fd: Int,
+        about: Path,
+    ): EntryOwner = statxOrThrow(fd, ByteArray(0), AtFlag.EMPTY_PATH.bit, about, MemorySegment::toEntryOwner)
 
     private fun <T> statxOrThrow(
         folder: Int,
@@ -334,8 +365,17 @@ internal class FfmFiles private constructor() {
         path: Path,
         followLinks: Boolean,
         streams: Boolean,
+    ): FileSource = openSourceAt(AT_FDCWD, path.encodedBytes(), path, followLinks, streams)
+
+    /** [openSource] of [name] in the folder open as [folder]; [path] names the file in a failure. */
+    fun openSourceAt(
+        folder: Int,
+        name: ByteArray,
+        path: Path,
+        followLinks: Boolean,
+        streams: Boolean,
     ): FileSource {
-        val fd = openReadable(streams, ReadOpen(path, followLinks))
+        val fd = openReadable(streams, ReadOpen(folder, name, path, followLinks))
         return ChunkedSource(
             READ_CHUNK_BYTES,
             readOnce = { chunk, size -> read(fd, chunk, size, path) },
@@ -344,8 +384,10 @@ internal class FfmFiles private constructor() {
         )
     }
 
-    /** One read open of [path] from the working directory, a link at its last name followed when [followLinks]. */
+    /** One read open of [name] in [folder], the file [path], a link at its last name followed when [followLinks]. */
     private inner class ReadOpen(
+        private val folder: Int,
+        private val name: ByteArray,
         private val path: Path,
         private val followLinks: Boolean,
     ) : DescriptorCalls<Int> {
@@ -353,7 +395,7 @@ internal class FfmFiles private constructor() {
             val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
             val waiting = if (nonBlocking) OpenFlag.NONBLOCK.bit else 0
             val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit or noFollow or waiting
-            return openAt(AT_FDCWD, path.encodedBytes(), flags)
+            return openAt(folder, name, flags)
         }
 
         override fun typeThere(): FileType? = typeOrNull(path, followLinks)
@@ -404,7 +446,8 @@ internal class FfmFiles private constructor() {
         return OsCallFailure(SystemCause.ofErrno(errno), about, reason(errno), errno)
     }
 
-    private fun reason(errno: Int): String {
+    /** The system's own words for [errno]. */
+    fun reason(errno: Int): String {
         val message = strerror.invokeWithArguments(errno) as MemorySegment
         return if (message == MemorySegment.NULL) "errno $errno" else message.reinterpret(Long.MAX_VALUE).getString(0)
     }
@@ -457,6 +500,8 @@ internal inline fun retryingInterrupted(
     }
 }
 
+private fun MemorySegment.entryStatus(): EntryStatus = EntryStatus(toFileInfo(), toFileKey())
+
 private fun MemorySegment.toFileInfo(): FileInfo {
     val mode = get(JAVA_SHORT, StatxField.MODE.offset).toInt() and 0xffff
     val uid = get(JAVA_INT, StatxField.UID.offset).toUInt().toLong()
@@ -468,6 +513,16 @@ private fun MemorySegment.toFileInfo(): FileInfo {
         permissions = Permissions(mode and PERMISSION_BITS),
         ownedByMe = effectiveUserId?.let { it == uid },
         links = get(JAVA_INT, StatxField.NLINK.offset),
+    )
+}
+
+private fun MemorySegment.toEntryOwner(): EntryOwner {
+    val mode = get(JAVA_SHORT, StatxField.MODE.offset).toInt() and 0xffff
+    return EntryOwner(
+        type = fileTypeOfMode(mode),
+        key = toFileKey(),
+        user = get(JAVA_INT, StatxField.UID.offset).toUInt().toLong(),
+        mode = mode and PERMISSION_BITS,
     )
 }
 

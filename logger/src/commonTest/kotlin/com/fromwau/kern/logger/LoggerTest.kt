@@ -2,9 +2,7 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.logger.test.RecordingSink
 import com.fromwau.kern.logger.test.TestSink
-import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
-import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
@@ -191,6 +189,48 @@ class LoggerTest {
     }
 
     @Test
+    fun `an entry keeps the fields it was logged with when the caller changes the map afterwards`() = runTest {
+        val logger = testLogger()
+        val sink = Recorder()
+        val _ = logger.addOrFail(sink)
+        val fields = mutableMapOf<String, Any?>("step" to 1)
+
+        logger.holdUntilConfigured()
+        logger.log("app", LogLevel.INFO, fields = fields) { "held" }
+        fields["step"] = 2
+        logger.log("app", LogLevel.INFO, fields = fields) { "second" }
+        fields.clear()
+        val _ = logger.awaitFlushed()
+
+        assertEquals(listOf<Map<String, Any?>>(mapOf("step" to 1), mapOf("step" to 2)), sink.entries.map { it.fields })
+    }
+
+    @Test
+    fun `a fields map that throws while it is copied is reported and the entry is still logged`() = runTest {
+        val reports = mutableListOf<String>()
+        val logger = testLogger(reports)
+        val sink = Recorder()
+        val _ = logger.addOrFail(sink)
+        val broken = unreadableFields { throw IllegalStateException("changed meanwhile") }
+
+        logger.log("app", LogLevel.INFO, fields = broken) { "kept" }
+        val _ = logger.awaitFlushed()
+
+        val entry = sink.entries.single { it.message == "kept" }
+        assertEquals(mapOf<String, Any?>("fields" to "<fields threw IllegalStateException>"), entry.fields)
+        assertTrue("the fields of an entry tagged \"app\" threw" in reports.single(), reports.toString())
+    }
+
+    @Test
+    fun `a call no sink takes does not read its fields`() {
+        val logger = testLogger()
+        val _ = logger.addOrFail(Recorder(), SinkConfig(level = LogLevel.ERROR))
+        val unread = unreadableFields { throw AssertionError("the fields were read") }
+
+        logger.log("app", LogLevel.INFO, fields = unread) { "filtered" }
+    }
+
+    @Test
     fun `an entry logged with a time keeps it`() = runTest {
         val sink = TestSink()
         val _ = logger.addOrFail(sink)
@@ -212,7 +252,9 @@ class LoggerTest {
         logger.tag("Scanner").w(NotFound(7), "id" to 7) { "no such user" }
         val _ = logger.awaitFlushed()
 
-        val (thrown, typed) = sink.received
+        val received = sink.received
+        val thrown = received[0]
+        val typed = received[1]
         assertEquals(mapOf("count" to 412, "cached" to true, "user" to null), thrown.fields)
         assertSame(cause, thrown.throwable)
         assertEquals(NotFound(7), typed.error)
@@ -229,37 +271,6 @@ class LoggerTest {
         val _ = logger.awaitFlushed()
 
         assertEquals(mapOf("id" to "second"), sink.received.single().fields)
-    }
-
-    @Test
-    fun `logError logs an error result with its error and returns it unchanged`() = runTest {
-        val sink = TestSink()
-        val _ = logger.addOrFail(sink)
-        val failed: Result<String, NotFound> = Err(NotFound(3))
-
-        val returned = failed.logError(logger.tag("Users"), LogLevel.WARN) { "lookup failed" }
-        val _ = logger.awaitFlushed()
-
-        assertSame(failed, returned)
-        val entry = sink.received.single()
-        assertEquals(NotFound(3), entry.error)
-        assertEquals(LogLevel.WARN, entry.level)
-        assertEquals("lookup failed", entry.message)
-    }
-
-    @Test
-    fun `logError on a success logs nothing and builds nothing`() = runTest {
-        val sink = TestSink()
-        val _ = logger.addOrFail(sink)
-        val found: Result<String, NotFound> = Ok("ada")
-        var built = 0
-
-        val returned = found.logError(logger.tag("Users")) { "never ${++built}" }
-        val _ = logger.awaitFlushed()
-
-        assertSame(found, returned)
-        assertEquals(0, built)
-        assertTrue(sink.received.isEmpty())
     }
 
     @Test

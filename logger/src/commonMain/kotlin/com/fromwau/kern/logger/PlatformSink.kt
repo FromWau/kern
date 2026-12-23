@@ -13,8 +13,12 @@ public class PlatformSink(
     override val name: String = "platform",
     override val onFailure: SinkFailure = SinkFailure.Drop(),
     override val capacity: Int = 10_000,
-    override val drop: DropPolicy = DropPolicy.OLDEST,
+    override val drop: DropPolicy = DropPolicy.LeastSevere,
 ) : LogSink {
+    init {
+        if (!hasMadeLogger) makeRoomForLogger()
+    }
+
     private val writer = platformWriter()
 
     override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> = writer.write(entry, config)

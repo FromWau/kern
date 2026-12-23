@@ -16,7 +16,7 @@ import platform.posix.stat
 @OptIn(ExperimentalForeignApi::class, UnsafeNumber::class)
 internal actual fun permissionBits(path: Path): Int? = memScoped {
     val info = alloc<stat>()
-    if (stat(cPath(path), info.ptr) != 0) throw errnoFailure(about = path)
+    if (statusFollowed(path, info) != 0) throw errnoFailure(about = path)
     // The permission bits alone: the rest of a mode says what kind of file it is, which a copy already is.
     info.st_mode.toInt() and PERMISSION_BITS
 }
@@ -55,4 +55,9 @@ internal actual fun copyGroup(
 internal actual fun restrictToOwner(path: Path) = setFilePermissions(path, OWNER_ONLY_FOLDER)
 
 @OptIn(ExperimentalForeignApi::class)
-internal actual fun mayExecuteAt(path: Path): Boolean = memScoped { access(cPath(path), X_OK) } == 0
+internal actual fun mayExecuteAt(path: Path): Boolean = reaching(
+    path,
+    followLast = true,
+    direct = { memScoped { access(cPath(path), X_OK) } },
+    held = { folder, name -> realUserAccessAt(folder, name, X_OK) },
+) == 0

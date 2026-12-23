@@ -10,6 +10,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -21,7 +23,7 @@ internal class Recorder(
     override val name: String = "recorder",
     override val onFailure: SinkFailure = SinkFailure.Drop(),
     override val capacity: Int = 10_000,
-    override val drop: DropPolicy = DropPolicy.OLDEST,
+    override val drop: DropPolicy = DropPolicy.LeastSevere,
     private val failWith: (attempt: Int, entry: LogEntry) -> SinkError? = { _, _ -> null },
     private val onWrite: (LogEntry) -> Unit = {},
 ) : LogSink {
@@ -141,7 +143,7 @@ internal fun testLogger(
     // A close that finds a removed sink still being closed by its worker reports it TimedOut(0), as any slow close.
     // JS and Wasm cannot block here and need not: on their one thread no close is ever found half done.
     val _ = runBlockingOrNull {
-        withTimeoutOrNull(5.seconds) { initial.forEach { sink -> sink.state.first { it == SinkState.Closed } } }
+        withTimeoutOrNull(5.seconds) { initial.forEach { sink -> sink.state.first { it == SinkState.Done.Closed } } }
     }
 }
 
@@ -150,9 +152,13 @@ internal fun Logger.removeAll() {
     val _ = configure { LoggerConfig(emptyList()) }
 }
 
-/** Adds [sink] with [config] at the end of the configured list and returns its handle. */
-internal fun Logger.addOrFail(sink: LogSink, config: SinkConfig = allLevels): InstalledSink {
-    configure { it.copy(sinks = it.sinks + ConfiguredSink(sink, config)) }.assertSuccess()
+/** Adds [sink] with [config] and [transform] at the end of the configured list and returns its handle. */
+internal fun Logger.addOrFail(
+    sink: LogSink,
+    config: SinkConfig = allLevels,
+    transform: ((LogEntry) -> LogEntry?)? = null,
+): InstalledSink {
+    configure { it.copy(sinks = it.sinks + ConfiguredSink(sink, config, transform)) }.assertSuccess()
     return sinks.value.single { it.sink === sink }
 }
 
@@ -190,4 +196,25 @@ internal val refused: SinkError = SinkError.Dropped(Thrown(IllegalStateException
 internal suspend fun Logger.awaitFlushedWithReports() {
     val _ = awaitFlushed()
     val _ = awaitFlushed()
+}
+
+/** A map of fields that cannot be read, as one is that another thread changes meanwhile: each look runs [fail]. */
+internal fun unreadableFields(fail: () -> Nothing): Map<String, Any?> = object : AbstractMap<String, Any?>() {
+    override val entries: Set<Map.Entry<String, Any?>>
+        get() = fail()
+}
+
+/** Counts [count] entries as lost by this sink itself, which leaves it a warning to write. */
+internal fun InstalledSink.lose(count: Long) {
+    val now = now()
+    droppedBySink(Gap(count, now, now))
+}
+
+/**
+ * Says that the worker's coroutine this runs in stopped for good, with an Error, as the coroutine library does where it
+ * finds the heap full while it handles a failure.
+ */
+internal suspend fun sayStopped() {
+    val context = currentCoroutineContext()
+    context[CoroutineExceptionHandler]!!.handleException(context, Error("stopped for a test"))
 }

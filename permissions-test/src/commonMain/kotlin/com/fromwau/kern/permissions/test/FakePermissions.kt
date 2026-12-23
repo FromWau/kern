@@ -47,7 +47,7 @@ public class FakePermissions(
     answers: Map<Permission, List<Result<Granted, NotGranted>>> = emptyMap(),
     private val settings: EmptyResult<SettingsError> = Ok(Unit),
 ) : Permissions {
-    private val answers = answers.mapValues { (_, list) -> list.toList() }
+    private val answers = answers.mapValues { (val list = value) -> list.toList() }
     private val state = MutableStateFlow(
         State(grants = granted.toMap(), answersTaken = emptyMap(), requested = emptyList()),
     )
@@ -91,7 +91,7 @@ public class FakePermissions(
         // Recording the request and its answer in one swap keeps [requested] in the order the answers were taken.
         while (true) {
             val before = state.value
-            val (answer, after) = before.answer(permission)
+            (val answer, val after) = before.answer(permission)
             if (state.compareAndSet(before, after.copy(requested = before.requested + permission))) return answer
         }
     }
@@ -101,15 +101,15 @@ public class FakePermissions(
         return settings
     }
 
-    private fun State.answer(permission: Permission): Pair<Result<Granted, NotGranted>, State> {
+    private fun State.answer(permission: Permission): Answered {
         val held = grants[permission]
-        if (held == Granted.Fully) return Ok(Granted.Fully) to this
+        if (held == Granted.Fully) return Answered(Ok(Granted.Fully), this)
         val script = answers[permission].orEmpty()
-        if (script.isEmpty()) return (held?.let(::Ok) ?: Err(NotGranted.Denied)) to this
+        if (script.isEmpty()) return Answered(held?.let(::Ok) ?: Err(NotGranted.Denied), this)
         val taken = answersTaken[permission] ?: 0
         val answer = script[minOf(taken, script.lastIndex)]
         val grantsAfter = if (answer is Result.Success) grants + (permission to answer.value) else grants
-        return answer to copy(grants = grantsAfter, answersTaken = answersTaken + (permission to (taken + 1)))
+        return Answered(answer, copy(grants = grantsAfter, answersTaken = answersTaken + (permission to (taken + 1))))
     }
 
     private data class State(
@@ -117,4 +117,7 @@ public class FakePermissions(
         val answersTaken: Map<Permission, Int>,
         val requested: List<Permission>,
     )
+
+    /** A request's answer and the state after taking it. */
+    private data class Answered(val answer: Result<Granted, NotGranted>, val after: State)
 }

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
 package com.fromwau.kern.text
 
 // A browser has no platform, so only Node on Windows treats a backslash as a separator.

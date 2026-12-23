@@ -52,10 +52,9 @@ import com.fromwau.kern.fs.win32.kern_fs_MoveFileExW as MoveFileExW
 import com.fromwau.kern.fs.win32.kern_fs_RemoveDirectoryW as RemoveDirectoryW
 import com.fromwau.kern.fs.win32.kern_fs_RenamePosix as RenamePosix
 
-// Unverified on Windows. The link's own reparse data is read rather than where it leads, and a relative target stays
-// relative. A write follows a dangling link through this; one whose target exists it writes through in place.
+// The link's own reparse data is read rather than where it leads, and a relative target stays relative.
 internal actual fun readLinkTarget(path: Path): OsString =
-    OsString(plainSpelling(linkTextOf(reparseDataOf(path), path)))
+    OsString(userSpelling(linkTextOf(reparseDataOf(path), path), ::fullPathOrNull))
 
 /** The target the link's reparse [data], read at [path], holds, as [linkTargetOf] reads it. */
 private fun linkTextOf(
@@ -150,7 +149,6 @@ private fun deletedAtOnce(path: Path): Boolean {
     }
 }
 
-// Unverified on Windows, as is whether it replaces a link at the target as a link.
 internal actual fun moveLink(
     path: Path,
     target: Path,
@@ -252,7 +250,7 @@ internal fun isFolderLink(path: Path): Boolean {
     }
 }
 
-// Unverified on Windows. A link to a folder has to say so when it is made, so the target is looked up from the link's
+// A link to a folder has to say so when it is made, so the target is looked up from the link's
 // folder; one that does not exist yet is made as a link to a file.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun createLink(
@@ -261,8 +259,7 @@ internal actual fun createLink(
 ): Exception? {
     val attributes = GetFileAttributesW(linkedPath(path, target).windowsName())
     val isFolder = attributes != INVALID_FILE_ATTRIBUTES && (attributes and FILE_ATTRIBUTE_DIRECTORY.toUInt()) != 0u
-    // The target is stored as written, and one spelled with `/` would not split there as a link's target.
-    return makeSymlink(path, target.windowsSpelling(), isFolder)
+    return makeSymlink(path, storedLinkTarget(target) { fullPathOrNull(path.windowsSpelling()) }, isFolder)
 }
 
 @InternalKernApi
@@ -307,7 +304,7 @@ internal actual fun realPath(path: Path): Path {
             }
             onOwnDrive ?: throw windowsFailure(error, path)
         }
-        return Path(plainSpelling(final))
+        return Path(plainSpelling(final, ::fullPathOrNull))
     } finally {
         CloseHandle(handle)
     }
@@ -340,3 +337,7 @@ private fun dosDevices(): Map<Char, String> = memScoped {
 
 // GetLogicalDrives' bits, A to Z.
 private const val DRIVE_LETTERS = 26
+
+internal actual val systemTakesDotDotByName: Boolean = true
+
+internal actual val linkAboveRootRefused: Boolean = true

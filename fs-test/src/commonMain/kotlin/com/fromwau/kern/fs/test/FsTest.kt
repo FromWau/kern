@@ -7,6 +7,7 @@ import com.fromwau.kern.fs.canonicalPath
 import com.fromwau.kern.fs.createDirectories
 import com.fromwau.kern.fs.createHardLink
 import com.fromwau.kern.fs.createSymlink
+import com.fromwau.kern.fs.info
 import com.fromwau.kern.fs.of
 import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.fs.permissions
@@ -19,6 +20,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.flatMap
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.time.Instant
@@ -100,7 +102,7 @@ internal fun Path.parentsMade(): FileError? {
 
 /**
  * Makes this path a second name for the file at [target], a hard link, and the missing folders on the way first, as
- * [symlinkTo] makes them. This is unverified on Windows native.
+ * [symlinkTo] makes them.
  *
  * @return [FileError.AlreadyExists] when anything is at this path; [FileError.InvalidName], [FileError.NameTooLong]
  *   or [FileError.NotFound] for this path or [target] when an fs call would refuse it; [FileError.NotFound] naming
@@ -134,8 +136,8 @@ public fun Path.chmod(bits: Int): EmptyResult<FileError> = changed { setFilePerm
  * Makes a FIFO, a named pipe, at this path, with the permissions the umask leaves of `666`, and the missing folders on
  * the way first, as `createDirectories` makes them. The JVM and Node run the `mkfifo` command, so they need one on the
  * `PATH`; Node without one answers [FileError.WriteFailed] with [SystemCause.Unsupported], as WASI, which has no FIFOs,
- * does for every path fs would accept. Windows has no FIFOs either, so on Windows native this is
- * [FileError.WriteFailed] for every path fs would accept.
+ * does for every path fs would accept. Windows has no FIFOs either, so there, native or on Node, this is
+ * [FileError.WriteFailed] with [SystemCause.Unsupported] for every path fs would accept.
  *
  * @return [FileError.AlreadyExists] when anything is at this path; [FileError.InvalidName], [FileError.NameTooLong]
  *   or [FileError.NotFound] for a path an fs call would refuse; [FileError.NotFound] naming this path's folder when a
@@ -147,10 +149,11 @@ public expect fun Path.mkfifo(): EmptyResult<FileError>
 /**
  * Sets when what this path reaches, following symlinks, was last written to [at], as `info().modifiedAt` then reads it,
  * such as to make a copy look older than its source. Linux and Apple keep it to the microsecond and set the access time
- * to it too; the JVM and Windows keep what the file system keeps. Node on Linux and macOS on x64 or arm64 sets it to
- * the nanosecond through `node:ffi`, leaving the access time; without `node:ffi`, on another CPU, or on a Windows host,
- * it keeps about 240 nanoseconds and sets the access time too. The JVM and Android need read access to the file, so
- * there a file of yours with mode `000` is [FileError.WriteFailed].
+ * to it too; the JVM and Windows keep what the file system keeps. Node on x64 or arm64 sets it through `node:ffi`, to
+ * the nanosecond on Linux and macOS and to the 100 nanoseconds Windows keeps on Windows, leaving the access time;
+ * without `node:ffi` or on another CPU it keeps about 240 nanoseconds and sets the access time too. Node's WASI,
+ * untested, keeps it to the second. The JVM and Android need read access to the file, so there a file of yours with
+ * mode `000` is [FileError.WriteFailed].
  *
  * @return [FileError.NotFound] when nothing is at this path, and for an empty path; [FileError.InvalidName] or
  *   [FileError.NameTooLong] for a path an fs call would refuse; or [FileError.WriteFailed], with the cause an fs call
@@ -163,6 +166,8 @@ public fun Path.setModifiedAt(at: Instant): EmptyResult<FileError> = changed { s
 @OptIn(InternalKernApi::class)
 private inline fun Path.changed(change: () -> Unit): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }
+    // Settled before the change: java.nio drops the separator, and would change the file.
+    if (hasTrailingSeparator && info().errorOrNull() is FileError.NotFound) return Err(FileError.NotFound(this))
     return try {
         change()
         Ok(Unit)

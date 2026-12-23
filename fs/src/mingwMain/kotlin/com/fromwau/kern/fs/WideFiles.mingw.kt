@@ -5,9 +5,9 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.text.InternalKernApi
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
@@ -33,18 +33,18 @@ internal fun Path.windowsName(): String {
     val written = windowsSpelling()
     // GetFullPathNameW would trim a trailing dot or space even behind the prefix, which is there to keep them.
     if (isVerbatim()) return written
-    return memScoped { prefixed(written) }
+    return fullPathOrNull(written)?.let(::verbatimOf) ?: written
 }
 
 /** This path as fs's own wide calls take it, for a kern module that makes such a call itself. */
 @InternalKernApi
 public fun Path.systemName(): String = windowsName()
 
-private fun MemScope.prefixed(written: String): String {
+/** What `GetFullPathNameW` makes of [text], or null when it fails or the result does not fit. */
+internal fun fullPathOrNull(text: String): String? = memScoped {
     val buffer = allocArray<WCHARVar>(LONGEST_PATH)
-    val length = GetFullPathNameW(written, LONGEST_PATH.convert(), buffer, null)
-    if (length == 0u || length >= LONGEST_PATH.convert<UInt>()) return written
-    return verbatimOf(buffer.toKStringFromUtf16())
+    val length = GetFullPathNameW(text, LONGEST_PATH.convert(), buffer, null)
+    if (length == 0u || length >= LONGEST_PATH.convert<UInt>()) null else buffer.toKStringFromUtf16()
 }
 
 /** fs's calls by path, made through the wide Windows APIs. */
@@ -53,13 +53,13 @@ internal object WideFileCalls : FileCalls {
 
     override fun list(folder: Path): Collection<Path> = memScoped {
         val found = alloc<WIN32_FIND_DATAW>()
-        val search = FindFirstFileW(folder.windowsName() + "\\*", found.ptr)
+        val search = FindFirstFileW(folder.windowsName().trimEnd('\\') + "\\*", found.ptr)
         if (search == null || search == INVALID_HANDLE_VALUE) throw windowsFailure(lastWindowsError(), folder)
         try {
             buildList {
                 do {
                     val name = OsString(found.cFileName.toKStringFromUtf16())
-                    if (!name.isDotName()) add(folder / name)
+                    if (!name.isDotName()) add(folder.entry(name))
                 } while (FindNextFileW(search, found.ptr) != 0)
                 val error = lastWindowsError()
                 if (error != ERROR_NO_MORE_FILES.convert<UInt>()) throw windowsFailure(error, folder)
@@ -73,7 +73,8 @@ internal object WideFileCalls : FileCalls {
         path: Path,
         mustExist: Boolean,
     ) {
-        val failure = deleteLink(path) ?: return
+        // DeleteFileW refuses a name ending in a separator as invalid, which would hide why a folder there stays.
+        val failure = deleteLink(path.withoutTrailingSeparator()) ?: return
         if (!mustExist && failure.ioCause() == SystemCause.NotFound) return
         throw failure
     }

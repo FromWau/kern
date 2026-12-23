@@ -71,7 +71,7 @@ class AppendingTest {
         val writers = lines.map { file.openAppend().assertSuccess() }
 
         withContext(Dispatchers.Default) {
-            for ((writer, line) in writers.zip(lines)) {
+            for ((val writer = first, val line = second) in writers.zip(lines)) {
                 launch { repeat(2_000) { writer.appendLine(line).assertSuccess() } }
             }
         }
@@ -195,12 +195,16 @@ class AppendingTest {
     fun `a reopen with ownerOnly creates the new log only its owner may read and write`() {
         file.openAppend(Reopen.WhenMoved(), ownerOnly = true).assertSuccess().use {
             it.appendLine("before").assertSuccess()
-            fileCalls.move(file, dir / "app.log.1")
+            if (heldFilesStayPut) {
+                file.moveTo(dir / "app.log.1").assertHeldFileRefused()
+            } else {
+                fileCalls.move(file, dir / "app.log.1")
+            }
             it.appendLine("after").assertSuccess()
         }
 
         file.assertPermissions(0b110_000_000)
-        assertEquals("after\n", file.readRaw())
+        assertEquals(if (heldFilesStayPut) "before\nafter\n" else "after\n", file.readRaw())
     }
 
     @Test

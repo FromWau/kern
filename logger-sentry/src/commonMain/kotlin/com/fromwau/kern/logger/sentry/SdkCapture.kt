@@ -17,8 +17,8 @@ internal fun captureEventWithSdk(sent: SentryEntry) {
 
 private fun Scope.describe(sent: SentryEntry) {
     level = sent.entry.level.toSentryLevel()
-    sent.eventTags.forEach { (key, value) -> setTag(key, value) }
-    sent.eventExtras.forEach { (key, value) -> setExtra(key, value) }
+    sent.eventTags.forEach { (val key, val value) -> setTag(key, value) }
+    sent.eventExtras.forEach { (val key, val value) -> setExtra(key, value) }
     sent.userId?.let { user = User(id = it) }
 }
 
@@ -29,7 +29,7 @@ internal fun addBreadcrumbWithSdk(sent: SentryEntry) {
         message = sent.entry.message,
         category = sent.entry.tag,
     )
-    sent.breadcrumbData.forEach { (key, value) -> breadcrumb.setData(key, value) }
+    sent.breadcrumbData.forEach { (val key, val value) -> breadcrumb.setData(key, value) }
     Sentry.addBreadcrumb(breadcrumb)
 }
 

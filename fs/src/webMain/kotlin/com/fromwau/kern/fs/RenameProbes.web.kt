@@ -12,17 +12,30 @@ import com.fromwau.kern.path.toByteArray
 import com.fromwau.kern.path.toNodeBuffer
 import com.fromwau.kern.text.InternalKernApi
 
-// Only Linux on x64 or arm64 with node:ffi reaches the attributes. Elsewhere none is copied or seen, as on macOS and
-// Windows native.
+// Only Linux on x64 or arm64 with node:ffi reaches the attributes, and Windows with node:ffi the DACL, as Windows
+// native copies it. Elsewhere none is copied or seen, as on macOS.
 internal actual fun copyAttributes(
     from: Path,
     to: Path,
 ): Boolean {
+    nodeWindowsHere()?.let { windows ->
+        return windows.copyDacl(windowsNameOf(from, windows), windowsNameOf(to, windows))
+    }
     val calls = attributeCalls ?: return true
     return copyAttributes(XattrStore(calls, from.toNodeBuffer()), XattrStore(calls, to.toNodeBuffer()))
 }
 
-internal actual fun fileIdentity(path: Path): FileIdentity? = identityFromInfo(path, ::carriesAttributes)
+// Node makes up no owner on Windows, so there it is asked of the file's security descriptor, as Windows native asks it.
+internal actual fun fileIdentity(path: Path): FileIdentity? {
+    val identity = identityFromInfo(path, ::carriesAttributes) ?: return null
+    val windows = nodeWindowsHere() ?: return identity
+    val owned = when (windows.ownedByMe(windowsNameOf(path, windows))) {
+        1 -> true
+        0 -> false
+        else -> null
+    }
+    return identity.copy(ownedByCurrentUser = owned)
+}
 
 private fun carriesAttributes(path: Path): Boolean =
     attributeCalls?.let { XattrStore(it, path.toNodeBuffer()).carriesAttributes() } ?: false

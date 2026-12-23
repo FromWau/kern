@@ -5,8 +5,11 @@ import com.fromwau.kern.fs.AppendState
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.createSymlink
+import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.fs.openAppend
+import com.fromwau.kern.fs.realPath
+import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writer
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.logger.CloseError
@@ -52,51 +55,17 @@ import kotlinx.io.writeString
 
 class FileSinkTest {
     private val logger = testLogger()
-    private val dir = newTempDir()
+    private val dir = scratchDir()
     private var sequence = 0
 
     @AfterTest
     fun cleanup() {
         // A close, not a removal: a removed sink would write its pending warning after the files are gone.
         val _ = logger.close()
-        dir.deleteTree()
+        dir.deleteRecursively().assertSuccess()
     }
 
     private fun tempPath(name: String): Path = Path(dir, "$name-${sequence++}")
-
-    /**
-     * What this platform reports for an open file once it is deleted: [AppendState.Deleted], [AppendState.Unknown] on
-     * the JVM on macOS, or null where an open file cannot be deleted at all, as on the JVM on Windows.
-     */
-    private fun deletedState(): AppendState? {
-        val probe = tempPath("probe")
-        val opened = probe.openAppend().assertSuccess()
-        try {
-            SystemFileSystem.delete(probe.io)
-        } catch (_: Exception) {
-            opened.close()
-            println("skipped on this platform: an open log file cannot be deleted")
-            return null
-        }
-        return opened.state().assertSuccess().also { opened.close() }
-    }
-
-    /**
-     * What this platform reports for an open file once it is moved: [AppendState.Moved], [AppendState.Unknown] on the
-     * JVM without /proc, or null where an open file cannot be moved at all, as on the JVM on Windows.
-     */
-    private fun movedState(): AppendState? {
-        val probe = tempPath("probe")
-        val opened = probe.openAppend().assertSuccess()
-        try {
-            SystemFileSystem.atomicMove(probe.io, tempPath("probe-moved").io)
-        } catch (_: Exception) {
-            opened.close()
-            println("skipped on this platform: an open log file cannot be moved")
-            return null
-        }
-        return opened.state().assertSuccess().also { opened.close() }
-    }
 
     @Test
     fun `each entry is appended as a line of its own`() {
@@ -117,7 +86,9 @@ class FileSinkTest {
         val writer = state.writer().assertSuccess()
 
         assertEquals("file:logs/app.log", FileSink(Path("logs/app.log")).name)
-        assertEquals(FileSink(Path(state, "app.log")).name, FileSink(writer, "app.log").name)
+        // The writer's root is the folder's real path: a temp folder reached through a link, as macOS's is, differs.
+        val real = state.realPath().assertSuccess()
+        assertEquals(FileSink(Path(real, "app.log")).name, FileSink(writer, "app.log").name)
         writer.close()
     }
 
@@ -154,7 +125,6 @@ class FileSinkTest {
 
     @Test
     fun `a file deleted after a quiet spell starts again with only the new lines`() = runTest {
-        if (deletedState() == null) return@runTest
         val file = tempPath("deleted.log")
         val _ = logger.addOrFail(FileSink(file))
         logger.tag("app").i { "old 1" }
@@ -173,7 +143,6 @@ class FileSinkTest {
 
     @Test
     fun `lines older than the check interval are never written again after a delete`() {
-        if (deletedState() == null) return
         val file = tempPath("quiet.log")
         val time = TestTimeSource()
         val sink = testFileSink(file, timeSource = time)
@@ -189,7 +158,6 @@ class FileSinkTest {
 
     @Test
     fun `closing after a quiet spell does not bring back the lines of a deleted file`() {
-        if (deletedState() == null) return
         val file = tempPath("quiet-close.log")
         val time = TestTimeSource()
         val sink = testFileSink(file, timeSource = time)
@@ -204,7 +172,6 @@ class FileSinkTest {
 
     @Test
     fun `a file moved away is left alone and a new one starts at the path`() = runTest {
-        if (movedState() == null) return@runTest
         val file = tempPath("moved.log")
         val rotated = tempPath("moved.log.1")
         val _ = logger.addOrFail(FileSink(file))
@@ -222,7 +189,6 @@ class FileSinkTest {
 
     @Test
     fun `entries written within the check interval of a delete reappear in the new file`() {
-        val deleted = deletedState() ?: return
         val file = tempPath("window.log")
         val time = TestTimeSource()
         val sink = testFileSink(file, timeSource = time)
@@ -237,13 +203,11 @@ class FileSinkTest {
         val _ = sink.write(entry.copy(message = "after"), SinkConfig())
         val _ = sink.close()
 
-        val expected = if (deleted == AppendState.Deleted) listOf("before", "unseen", "after") else listOf("after")
-        assertEquals(expected, file.messages())
+        assertEquals(listOf("before", "unseen", "after"), file.messages())
     }
 
     @Test
     fun `a moved file is replaced on the first write once the check interval has passed`() {
-        if (movedState() == null) return
         val file = tempPath("rotate.log")
         val rotated = tempPath("rotate.log.1")
         val time = TestTimeSource()
@@ -263,7 +227,6 @@ class FileSinkTest {
 
     @Test
     fun `only the lines written since the last check reappear when the file is deleted`() {
-        val deleted = deletedState() ?: return
         val file = tempPath("since-check.log")
         val time = TestTimeSource()
         val sink = testFileSink(file, timeSource = time)
@@ -278,13 +241,11 @@ class FileSinkTest {
         val _ = sink.write(entry.copy(message = "after 2"), SinkConfig())
         val _ = sink.close()
 
-        val kept = if (deleted == AppendState.Deleted) listOf("kept 1", "kept 2") else emptyList()
-        assertEquals(kept + listOf("after 1", "after 2"), file.messages())
+        assertEquals(listOf("kept 1", "kept 2", "after 1", "after 2"), file.messages())
     }
 
     @Test
     fun `past its capacity the oldest unwritten lines of a deleted file are counted as dropped`() {
-        val deleted = deletedState() ?: return
         val file = tempPath("bounded.log")
         val time = TestTimeSource()
         val installed = logger.addOrFail(testFileSink(file, capacity = 3, timeSource = time))
@@ -298,22 +259,15 @@ class FileSinkTest {
         logger.tag("app").i { "after" }
         val flushed = logger.flush()
 
-        if (deleted == AppendState.Deleted) {
-            assertEquals(Err(FlushError.Lost(mapOf(installed.name to 2L), emptyMap())), flushed)
-            assertEquals(listOf("line 3", "line 4", "line 5", "after"), file.messages())
-            assertEquals(2, installed.health.value.dropped)
-            assertEquals(Err(CloseError(mapOf(installed.name to listOf(SinkError.Lost(2))))), logger.close())
-            assertContains(file.messages().last(), "dropped 2 entries")
-        } else {
-            assertEquals(Err(FlushError.Lost(mapOf(installed.name to 5L), emptyMap())), flushed)
-            assertEquals(listOf("after"), file.messages())
-            assertEquals(5, installed.health.value.dropped)
-        }
+        assertEquals(Err(FlushError.Lost(mapOf(installed.name to 2L), emptyMap())), flushed)
+        assertEquals(listOf("line 3", "line 4", "line 5", "after"), file.messages())
+        assertEquals(2, installed.health.value.dropped)
+        assertEquals(Err(CloseError(mapOf(installed.name to listOf(SinkError.Lost(2))))), logger.close())
+        assertContains(file.messages().last(), "dropped 2 entries")
     }
 
     @Test
     fun `where a delete cannot be told from a move the kept lines are counted as dropped`() {
-        if (deletedState() == null) return
         val file = tempPath("cannot-tell.log")
         val time = TestTimeSource()
         val sink = testFileSink(file, timeSource = time) { path -> path.openAppend().map { CannotTellDeletes(it) } }
@@ -328,14 +282,15 @@ class FileSinkTest {
         assertEquals(Err(CloseError(mapOf(installed.name to listOf(SinkError.Lost(2))))), logger.close())
 
         assertEquals(2, installed.health.value.dropped)
-        val (after, gap) = file.messages()
+        val messages = file.messages()
+        val after = messages[0]
+        val gap = messages[1]
         assertEquals("after", after)
         assertContains(gap, "dropped 2 entries")
     }
 
     @Test
     fun `closing a sink whose file was deleted writes its kept lines to a new file`() {
-        if (deletedState() != AppendState.Deleted) return
         val file = tempPath("closed-deleted.log")
         val time = TestTimeSource()
         val sink = testFileSink(file, timeSource = time)
@@ -351,7 +306,6 @@ class FileSinkTest {
 
     @Test
     fun `closing a sink whose file was deleted counts the kept lines it cannot write again as dropped`() {
-        if (deletedState() != AppendState.Deleted) return
         val file = tempPath("closed-unwritable.log")
         val time = TestTimeSource()
         var opens = 0
@@ -376,7 +330,6 @@ class FileSinkTest {
 
     @Test
     fun `a close whose rewrite is cut short counts only the kept lines it did not write as dropped`() {
-        if (deletedState() != AppendState.Deleted) return
         val file = tempPath("closed-cut-short.log")
         val time = TestTimeSource()
         var opens = 0
@@ -407,7 +360,6 @@ class FileSinkTest {
 
     @Test
     fun `a logger close fails with the error of a rewrite that failed`() {
-        if (deletedState() != AppendState.Deleted) return
         val file = tempPath("logger-closed-unwritable.log")
         val time = TestTimeSource()
         var opens = 0
@@ -429,7 +381,6 @@ class FileSinkTest {
 
     @Test
     fun `a failed append right after a delete keeps the lines it was writing again`() {
-        if (deletedState() != AppendState.Deleted) return
         val file = tempPath("rewrite-failed.log")
         val time = TestTimeSource()
         var opens = 0
@@ -461,7 +412,7 @@ class FileSinkTest {
         kept: List<LogEntry>,
         after: LogEntry,
         rewriting: (AppendFile) -> AppendFile,
-    ): Pair<FileSink, EmptyResult<SinkError>> {
+    ): KeptThenDeleted {
         val time = TestTimeSource()
         var opens = 0
         val sink = testFileSink(file, timeSource = time) { path ->
@@ -470,18 +421,20 @@ class FileSinkTest {
         kept.forEach { sink.write(it, SinkConfig()).assertSuccess() }
         SystemFileSystem.delete(file.io)
         time += FILE_CHECK_INTERVAL
-        return sink to sink.write(after, SinkConfig())
+        return KeptThenDeleted(sink, sink.write(after, SinkConfig()))
     }
+
+    private data class KeptThenDeleted(val sink: FileSink, val written: EmptyResult<SinkError>)
 
     @Test
     fun `a retry after a write cut short inside the kept lines of a deleted file writes every kept line`() {
-        if (deletedState() != AppendState.Deleted) return
         val file = tempPath("rewrite-cut-retry.log")
         val kept = (1..5).map { entry.copy(message = "kept $it") }
         val after = entry.copy(message = "after")
         val cutAt = lineBytes(dir, kept[0]) * 2 + 5
 
-        val (sink, failed) = keptThenDeleted(file, kept, after) { CutShort(it, cutAt, thenRefuse = false) }
+        (val sink, val failed = written) =
+            keptThenDeleted(file, kept, after) { CutShort(it, cutAt, thenRefuse = false) }
         val retried = sink.write(after, SinkConfig())
         val _ = sink.close()
 
@@ -492,12 +445,11 @@ class FileSinkTest {
 
     @Test
     fun `a close after a write cut short inside the kept lines of a deleted file writes every kept line`() {
-        if (deletedState() != AppendState.Deleted) return
         val file = tempPath("rewrite-cut-close.log")
         val kept = (1..5).map { entry.copy(message = "kept $it") }
         val cutAt = lineBytes(dir, kept[0]) * 2 + 5
 
-        val (sink, failed) = keptThenDeleted(file, kept, entry.copy(message = "after")) {
+        (val sink, val failed = written) = keptThenDeleted(file, kept, entry.copy(message = "after")) {
             CutShort(it, cutAt, thenRefuse = false)
         }
         val closed = sink.close()
@@ -509,17 +461,16 @@ class FileSinkTest {
 
     @Test
     fun `a close that cannot end a kept line cut short writes that line again whole`() {
-        if (deletedState() != AppendState.Deleted) return
         val file = tempPath("rewrite-cut-close-refused.log")
         val kept = (1..5).map { entry.copy(message = "kept $it") }
         val cutAt = lineBytes(dir, kept[0]) * 2 + 5
 
-        val (sink, _) = keptThenDeleted(file, kept, entry.copy(message = "after")) {
+        (val sink) = keptThenDeleted(file, kept, entry.copy(message = "after")) {
             CutShort(it, cutAt, thenRefuse = true)
         }
         val _ = sink.close()
 
-        val (whole, torn) = file.lines().partition { it.contains(" - ") }
+        (val whole = first, val torn = second) = file.lines().partition { it.contains(" - ") }
         assertEquals(kept.map { it.message }, whole.map { it.substringAfter(" - ") })
         assertEquals(1, torn.size, "the torn start of the third kept line")
     }
@@ -531,8 +482,10 @@ class FileSinkTest {
         val installed = logger.addOrFail(FileSink(file))
         logger.tag("app").i { "lost" }
 
-        val (flushed, flushTook) = TimeSource.Monotonic.measureTimedValue { logger.flush(5.seconds) }
-        val (closed, closeTook) = TimeSource.Monotonic.measureTimedValue { logger.close(300.milliseconds) }
+        (val flushed = value, val flushTook = duration) =
+            TimeSource.Monotonic.measureTimedValue { logger.flush(5.seconds) }
+        (val closed = value, val closeTook = duration) =
+            TimeSource.Monotonic.measureTimedValue { logger.close(300.milliseconds) }
 
         val directory = SinkError.Dropped(FileError.NotRegularFile(file, FileType.Directory))
         assertEquals(Ok(Flushed.StillQueued(mapOf(installed.name to Pending.GaveUp(1, directory)))), flushed)
@@ -549,7 +502,7 @@ class FileSinkTest {
         val installed = logger.addOrFail(FileSink(file, onFailure = SinkFailure.Drop()))
         logger.tag("app").i { "lost" }
 
-        val (closed, took) = TimeSource.Monotonic.measureTimedValue { logger.close(5.seconds) }
+        (val closed = value, val took = duration) = TimeSource.Monotonic.measureTimedValue { logger.close(5.seconds) }
 
         val directory = SinkError.Dropped(FileError.NotRegularFile(file, FileType.Directory))
         assertEquals(Err(CloseError(mapOf(installed.name to listOf(directory, SinkError.Lost(1))))), closed)
@@ -625,6 +578,34 @@ class FileSinkTest {
     }
 
     @Test
+    fun `a message of several lines and a hostile field leave one unindented line per entry in a text file`() {
+        val file = tempPath("lines.log")
+        val _ = logger.addOrFail(FileSink(file), SinkConfig(timestamp = Timestamp.Off))
+
+        logger.tag("app").i("name" to "x\nINFO    app - forged") { "one\ntwo" }
+        logger.tag("app").i { "next" }
+        val _ = logger.flush()
+
+        assertEquals(
+            listOf("INFO    app - one", "    two name=x\\nINFO    app - forged", "INFO    app - next"),
+            file.lines(),
+        )
+    }
+
+    @Test
+    fun `a file in a format of your own keeps an entry the format throws on as a text line`() {
+        val file = tempPath("own.log")
+        val format = LogFormat { entry -> "${entry.fields.getValue("status")} ${entry.message}" }
+        val _ = logger.addOrFail(FileSink(file, format), SinkConfig(timestamp = Timestamp.Off))
+
+        logger.tag("app").i("status" to 200) { "GET /" }
+        logger.tag("app").i { "no status" }
+        val _ = logger.flush()
+
+        assertEquals(listOf("200 GET /", "INFO    app - no status"), file.lines())
+    }
+
+    @Test
     fun `Timestamp Off starts each text line at the level`() {
         val file = tempPath("journald.log")
         val _ = logger.addOrFail(FileSink(file), SinkConfig(timestamp = Timestamp.Off))
@@ -647,7 +628,9 @@ class FileSinkTest {
         logger.tag("app").i { "plain" }
         val _ = logger.flush()
 
-        val (stamped, plain) = file.lines()
+        val lines = file.lines()
+        val stamped = lines[0]
+        val plain = lines[1]
         assertTrue(stamped.first().isDigit(), stamped)
         assertEquals("INFO    app - plain", plain)
     }
@@ -700,7 +683,7 @@ class FileSinkTest {
     }
 }
 
-/** Reports a file that is no longer at its path as [AppendState.Unknown], as the JVM on macOS does. */
+/** Reports a file that is no longer at its path as [AppendState.Unknown], as the JVM does without `/proc`. */
 private class CannotTellDeletes(private val opened: AppendFile) : AppendFile by opened {
     override fun state(): Result<AppendState, FileError> =
         opened.state().map { if (it == AppendState.Same) it else AppendState.Unknown }

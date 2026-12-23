@@ -9,7 +9,11 @@ import com.fromwau.kern.fs.moveTo
 import com.fromwau.kern.fs.switchSymlinkTo
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +27,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.time.Duration.Companion.seconds
 
 /** A move on the way to a watched file, above its folder, is answered by the system's watch. */
@@ -56,6 +61,13 @@ class ChangesAboveTest {
         }
     }
 
+    /** Checks that Windows refused [moved], the rename of a folder above a watch, whose handle it holds open below. */
+    private fun refusedAboveWatch(moved: EmptyResult<FileError>) {
+        val refused = assertIs<FileError.WriteFailed>(assertIs<Result.Error<FileError>>(moved).error)
+        assertEquals(SystemCause.Denied, refused.cause)
+        println("skipped: Windows refuses to rename a folder holding an open handle")
+    }
+
     @Test
     fun `a folder above swapped for another at its path is answered`() {
         val config = dir / "top" / "mid" / "app.toml"
@@ -64,7 +76,9 @@ class ChangesAboveTest {
 
         watching(config) {
             assertEquals(5, receive())
-            (dir / "top").moveTo(dir / "top.old").assertSuccess()
+            val moved = (dir / "top").moveTo(dir / "top.old")
+            if (hostOs == HostOs.Windows) return@watching refusedAboveWatch(moved)
+            moved.assertSuccess()
             (dir / "new").moveTo(dir / "top").assertSuccess()
             var size = receive()
             while (size != 6L) size = receive()
@@ -96,7 +110,9 @@ class ChangesAboveTest {
 
         watching(current / "app.toml") {
             assertEquals(5, receive())
-            (dir / "releases").moveTo(dir / "old").assertSuccess()
+            val moved = (dir / "releases").moveTo(dir / "old")
+            if (hostOs == HostOs.Windows) return@watching refusedAboveWatch(moved)
+            moved.assertSuccess()
             // Well inside the safety re-check, so only an event can answer it.
             assertEquals(null, withTimeout(2.seconds) { receive() })
         }

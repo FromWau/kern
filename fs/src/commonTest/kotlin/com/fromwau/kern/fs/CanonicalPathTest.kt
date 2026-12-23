@@ -1,8 +1,12 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Flavour
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -89,6 +93,20 @@ class CanonicalPathTest {
     }
 
     @Test
+    fun `a file is read and written through a link made while its folder target was missing`() {
+        links.make(dir / "current", Path("release"))
+        createDirectoriesRaw(dir / "release" / "cfg")
+        (dir / "release" / "cfg" / "app.toml").writeRaw("a = 1")
+        val path = dir / "current" / "cfg" / "app.toml"
+
+        assertEquals(Ok("a = 1"), path.readText())
+        assertEquals(Ok(FileType.Regular), path.fileType())
+        assertEquals(Ok(real / "release" / "cfg" / "app.toml"), path.realPath())
+        path.writeText("a = 2").assertSuccess()
+        assertEquals("a = 2", (dir / "release" / "cfg" / "app.toml").readRaw())
+    }
+
+    @Test
     fun `a dangling link to an absolute target is followed there`() {
         if (!anyLinkTargetHere) return println(NO_LINK_OUT)
         links.make(dir / "abs", real / "elsewhere" / "deep")
@@ -111,5 +129,67 @@ class CanonicalPathTest {
         links.make(dir / "second", Path("third"))
 
         assertEquals(Ok(real / "third" / "a.txt"), (dir / "first" / "a.txt").canonicalPath())
+    }
+
+    /** Lookups as Win32 makes them, each `..` taken away by name with the name before it before anything is read. */
+    private fun Path.canonicalPathAsWin32(): Result<Path, FileError.LookupError> =
+        canonicalPath(dotDotByName = true) { it.byNames() }
+
+    @Test
+    fun `a dot dot after a dangling link is taken from its target where the system takes dot dot by name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        createDirectoriesRaw(dir / "sub")
+        links.make(dir / "sub" / "dl", Path("../gone/inner"))
+
+        assertEquals(Ok(real / "gone" / "x"), (dir / "sub" / "dl" / ".." / "x").canonicalPathAsWin32())
+    }
+
+    @Test
+    fun `a dot dot after a regular file is NotFound where the system takes dot dot by name as on Linux`() {
+        val path = (dir / "a.txt").writeRaw("a") / ".." / "x"
+
+        assertEquals(Err(FileError.NotFound(path)), path.canonicalPathAsWin32())
+        if (hostFlavour != Flavour.Windows) assertEquals(Err(FileError.NotFound(path)), path.canonicalPath())
+    }
+
+    @Test
+    fun `a dot dot after a link to a folder is taken from its target by realPath where the system takes it by name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        createDirectoriesRaw(dir / "t" / "inner")
+        (dir / "t" / "x").writeRaw("x")
+        createDirectoriesRaw(dir / "sub")
+        links.make(dir / "sub" / "dl", Path("../t/inner"))
+        val path = dir / "sub" / "dl" / ".." / "x"
+
+        assertEquals(Ok(real / "t" / "x"), path.realPath(dotDotByName = true) { it.byNames() })
+        assertEquals(path.canonicalPathAsWin32(), path.realPath(dotDotByName = true) { it.byNames() })
+        assertEquals(Ok(real / "t" / "x"), path.realPath())
+    }
+
+    @Test
+    fun `a link after a dot dot is followed where the system takes dot dot by name`() {
+        if (!anyLinkTargetHere) return println(NO_LINK_OUT)
+        createDirectoriesRaw(dir / "a")
+        createDirectoriesRaw(dir / "t")
+        links.make(dir / "l", Path("t"))
+
+        assertEquals(Ok(real / "t" / "x"), (dir / "a" / ".." / "l" / "x").canonicalPathAsWin32())
+    }
+
+    @Test
+    fun `a dot dot path under a folder it may not search is Inaccessible by its own name when dot dot goes by name`() {
+        if (!chmodHere) return println(NO_CHMOD)
+        createDirectoriesRaw(dir / "a")
+        val locked = dir / "locked"
+        createDirectoriesRaw(locked / "inner")
+        val path = dir / "a" / ".." / "locked" / "inner"
+
+        locked.whileUnlistable {
+            val byName = path.realPath(dotDotByName = true) { it.byNames() }
+            val plain = path.realPath()
+            // Inaccessible equals by path and cause, whatever exception it carries.
+            assertEquals(Err(FileError.Inaccessible(path, SystemCause.Denied, exception = null)), byName)
+            assertEquals(Err(FileError.Inaccessible(path, SystemCause.Denied, exception = null)), plain)
+        }
     }
 }

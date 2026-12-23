@@ -50,6 +50,8 @@ These hold for every call on a writer. The details at the end of this section co
 - A name shaped like a write's leftover, such as `.notes.md.<id>.tmp`, is `NameProblem.LeftoverName`. Calls that make
   an entry refuse it, so a leftover scan never mistakes your file for a crash's.
 - Calls that read, move away or remove a leftover-shaped name take it. So does an append to one already there.
+- On Windows a name after the first that reads as a drive, as in `sub/c:y`, is `NameProblem.DriveRelative`. Calls that
+  make an entry refuse it, and calls that read, move away or remove one take it.
 - Each refusal of a name or a link target is a `FileError.NameRefused`: `InvalidRelativePath`, `Escapes`,
   `InvalidName` or `NameTooLong`. One `is` check tells a name the writer will not make from a write that failed.
   Nothing was changed.
@@ -189,10 +191,10 @@ data.writeStreamed("exports/events.log") { out ->
 The parts go into the temp, and the file is replaced once the block returns, as
 [Writing](writing.md#write-a-large-file-a-piece-at-a-time) describes for a path. A root replaced while the block runs is
 `FolderReplaced`, or `RestoreFailed` when an `inPlace` file could not be put back, with nothing placed in the new root.
-A private or trusted writer whose root no longer passes its check by then answers `Refused`, with nothing placed. On
-Linux, macOS and iOS a replaced root's write is undone in the folder the root went to. On the JVM, Android, Windows
-and Node.js, which reach a writer's folders by path, it stays there: the temp as a `Leftover.Temp`, and an `inPlace`
-file as written, with its backup a `Leftover.Backup` that `restore` puts back.
+A private or trusted writer whose root no longer passes its check by then answers `Refused`, with nothing placed. A
+replaced root's write is undone in the folder the root went to. On Windows and Node.js, and on the JVM and Android
+without `/proc`, which reach a writer's folders by path, it stays there instead: the temp as a `Leftover.Temp`, and an
+`inPlace` file as written, with its backup a `Leftover.Backup` that `restore` puts back.
 
 ### Append to a log another tool rotates
 
@@ -350,7 +352,7 @@ that is `755`, or narrower as the umask says. Under a private one it is `700`.
 ```kotlin
 val scan = data.leftovers(depth = Int.MAX_VALUE).getOrElse { return warn(it) }
 val oldest = scan.oldestBackups(throughLinks = true)
-for ((file, leftovers) in scan.byFile(throughLinks = true)) {
+for ((val file = key, val leftovers = value) in scan.byFile(throughLinks = true)) {
     val backup = oldest[file]
     if (backup != null) {
         data.restore(backup, throughLinks = true).onError {
@@ -422,6 +424,8 @@ when each one comes.
 **`copyFrom`:**
 
 - `modifiedAt` gives the copy that time, in place of the one `keepAttributes` keeps.
+- `source` is a path, or a `WalkEntry.File` a walk yielded, which is opened where the walk saw it and never through a
+  link put there since. That one can also answer `FolderReplaced` naming the source's folder.
 - `NotFound`, `NotRegularFile` or `Inaccessible` name `source`, and come before anything is touched. After that it
   answers what a write answers.
 
@@ -489,15 +493,14 @@ when each one comes.
 - Windows keeps no such permissions, so there a private writer is a shared one. By default, Windows' own rules on a
   user's profile, which holds `%APPDATA%` and `%LOCALAPPDATA%`, let in only that user, `SYSTEM` and the Administrators,
   so files kern's base directories hold are private there all the same.
-- Linux opens each folder on the way one at a time without following a link, so a folder swapped for a link while a
-  call runs is never entered.
-- The JVM, Android, Windows and Node.js reach each folder by its path and check it just before use, so a folder
-  swapped for a link in that moment is followed.
+- Native Linux, macOS and iOS, and the JVM and Android with `/proc` mounted, hold each folder on the way open and work
+  in it, so a folder swapped for a link while a call runs is never entered.
+- Windows, Node.js and WASI, and the JVM and Android without `/proc`, reach each folder by its path and check it just
+  before use. A folder swapped for a link in that moment is followed, and what the link leads to can be written to or
+  removed from.
 - Linux and Android hold a writer's root open as a path alone, with `O_PATH`, so a root its owner may write and enter
   but not list still works on the JVM and Android.
-- macOS, iOS, Node.js and WASI hold a writer's root open for reading, so there a root its owner may not list cannot
-  get a writer.
-- Windows, native or under Node.js, holds no folder open, since a held folder there could not be removed or renamed,
-  so a root replaced by another folder may go unnoticed.
-- WASI cannot tell a Windows host and holds a writer's root there too: under wasmtime on Windows the root of a living
-  writer, a child writer's included, cannot be renamed or removed until that writer is closed.
+- macOS, iOS and Node.js hold a writer's root open for reading, so there a root its owner may not list cannot get a
+  writer.
+- Windows, native or under Node.js, and WASI hold no folder open, since a held folder on Windows could not be removed
+  or renamed and WASI cannot tell a Windows host, so a root replaced by another folder may go unnoticed.

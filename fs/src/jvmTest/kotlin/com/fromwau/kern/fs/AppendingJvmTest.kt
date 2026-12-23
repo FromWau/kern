@@ -49,7 +49,7 @@ class AppendingJvmTest {
 
     @Test
     fun `a file whose other hard link remains is moved rather than deleted`() {
-        assumeTrue(hasProc(), "no /proc to read the open file's link count through")
+        assumeTrue(hasDescriptors(), "no /proc or /dev/fd to read the open file's link count through")
         val opened = file.openAppend().assertSuccess()
         val _ = rotated.rawHardLinkTo(file)
 
@@ -60,8 +60,8 @@ class AppendingJvmTest {
     }
 
     @Test
-    fun `onReopen is told a deleted log was Deleted where proc shows the open file`() {
-        assumeTrue(hasProc(), "no /proc to read the open file's link count through")
+    fun `onReopen is told a deleted log was Deleted where its descriptor shows the open file`() {
+        assumeTrue(hasDescriptors(), "no /proc or /dev/fd to read the open file's link count through")
         val states = mutableListOf<AppendState>()
         val log = file.openAppend(Reopen.WhenMoved(onReopen = { _, state -> states += state })).assertSuccess()
 
@@ -73,8 +73,8 @@ class AppendingJvmTest {
     }
 
     @Test
-    fun `onReopen is told a moved log was Moved where proc shows the open file`() {
-        assumeTrue(hasProc(), "no /proc to read the open file's link count through")
+    fun `onReopen is told a moved log was Moved where its descriptor shows the open file`() {
+        assumeTrue(hasDescriptors(), "no /proc or /dev/fd to read the open file's link count through")
         val states = mutableListOf<AppendState>()
         val log = file.openAppend(Reopen.WhenMoved(onReopen = { _, state -> states += state })).assertSuccess()
 
@@ -86,7 +86,7 @@ class AppendingJvmTest {
     }
 
     @Test
-    fun `a moved file is Moved where proc shows the open file and Unknown elsewhere`() {
+    fun `a moved file is Moved where its descriptor shows the open file and Unknown elsewhere`() {
         val opened = file.openAppend().assertSuccess()
         val before = opened.state()
 
@@ -95,7 +95,7 @@ class AppendingJvmTest {
         opened.close()
 
         assertEquals(Ok(AppendState.Same), before)
-        assertEquals(Ok(if (hasProc()) AppendState.Moved else AppendState.Unknown), after)
+        assertEquals(Ok(if (hasDescriptors()) AppendState.Moved else AppendState.Unknown), after)
     }
 
     @Test
@@ -107,16 +107,28 @@ class AppendingJvmTest {
         val state = opened.state()
         opened.close()
 
-        assertEquals(Ok(if (hasProc()) AppendState.Moved else AppendState.Unknown), state)
+        assertEquals(Ok(if (hasDescriptors()) AppendState.Moved else AppendState.Unknown), state)
     }
 
     @Test
-    fun `a deleted file is Deleted where proc shows the open file and Unknown elsewhere`() {
+    fun `a deleted file is Deleted where its descriptor shows the open file and Unknown elsewhere`() {
         val opened = file.openAppend().assertSuccess()
 
         Files.delete(Paths.get(file.toString()))
 
-        assertEquals(Ok(if (hasProc()) AppendState.Deleted else AppendState.Unknown), opened.state())
+        assertEquals(Ok(if (hasDescriptors()) AppendState.Deleted else AppendState.Unknown), opened.state())
+        opened.close()
+    }
+
+    @Test
+    fun `a deleted file is Deleted through dev fd where there is no proc`() {
+        assumeTrue(File("/dev/fd").isDirectory, "no /dev/fd to read the open file's link count through")
+        val noProc = Paths.get(dir.toString(), "no-proc")
+        val opened = openAppendFile(file, permissions = null, procFolder = noProc, onOpened = {}).assertSuccess()
+
+        Files.delete(Paths.get(file.toString()))
+
+        assertEquals(Ok(AppendState.Deleted), opened.state())
         opened.close()
     }
 
@@ -153,11 +165,32 @@ class AppendingJvmTest {
     }
 
     @Test
+    fun `another user's log rotated between its look and its open is opened again`() {
+        file.writeRaw("old\n")
+        var rotate = true
+        val steps = OpenSteps(
+            onHeld = {
+                if (rotate) {
+                    rotate = false
+                    fileCalls.move(file, rotated)
+                    file.writeRaw("")
+                }
+            },
+            isMine = { false },
+        )
+
+        val opened = openAppendFile(file, permissions = null, steps = steps, onOpened = {}).assertSuccess()
+        opened.append("new\n".encodeToByteArray()).assertSuccess()
+        opened.close()
+
+        assertEquals("new\n", file.readRaw())
+        assertEquals("old\n", rotated.readRaw())
+    }
+
+    @Test
     fun `a file deleted while it is being opened leaks no handle`() {
-        assumeTrue(hasProc(), "no /proc/self/fd to count open files with")
-        val descriptors = File("/proc/self/fd")
+        assumeTrue(hasProc(), "no /proc/self/fd to read open files in")
         File(file.toString()).writeText("")
-        val before = descriptors.list()!!.size
         var delete = true
 
         val opened = openAppendFile(file, permissions = null) {
@@ -169,7 +202,7 @@ class AppendingJvmTest {
         assertEquals(Ok(Unit), opened.append("after\n".encodeToByteArray()))
         opened.close()
 
-        assertEquals(before, descriptors.list()!!.size, "open file descriptors")
+        assertEquals(emptyList(), heldOpenAtOrBelow(file), "still open")
         assertEquals("after\n", File(file.toString()).readText())
     }
 
@@ -179,11 +212,55 @@ class AppendingJvmTest {
         RandomAccessFile(file.toString(), "rw").use { it.setLength(256L shl 30) }
         val opened = file.openAppend().assertSuccess()
 
-        val (last, took) = measureTimedValue { opened.lastByte() }
+        (val last = value, val took = duration) = measureTimedValue { opened.lastByte() }
         opened.close()
 
         assertEquals(Ok(0.toByte()), last)
         assertTrue(took < 1.seconds, "reading the last byte took $took")
+    }
+
+    @Test
+    fun `an open file's state and last byte look at no descriptor but its own`() {
+        assumeTrue(hasProc(), "no /proc to hold the file through")
+        val looks = mutableListOf<String>()
+        testBeforeDescriptorLook.set { link -> looks.add(Files.readSymbolicLink(link).toString()) }
+        try {
+            val log = file.openAppend(Reopen.WhenMoved()).assertSuccess()
+            for (round in 0..2) {
+                log.append("$round\n".encodeToByteArray()).assertSuccess()
+                assertEquals(Ok('\n'.code.toByte()), log.lastByte())
+                assertEquals(Ok(AppendState.Same), log.state())
+                if (round == 0) moveOpenFile() else Files.delete(Paths.get(file.toString()))
+                log.state().assertSuccess()
+            }
+            log.close()
+        } finally {
+            testBeforeDescriptorLook.set(null)
+        }
+
+        assertEquals(emptyList(), looks.filterNot { it.startsWith("$file") }.distinct())
+    }
+
+    @Test
+    fun `an append file keeps no descriptor once it is closed twice or could not be opened`() {
+        assumeTrue(hasProc(), "no /proc/self/fd to read open files in")
+        val opened = file.openAppend().assertSuccess()
+        opened.close()
+        // Has the numbers the closed file had, which a second close must leave alone.
+        val others = List(4) { Files.newByteChannel(Paths.get(file.toString())) }
+        opened.close()
+        opened.finish().assertError<FileError.Closed>()
+        others.forEach {
+            it.size()
+            it.close()
+        }
+        val finished = file.openAppend().assertSuccess()
+        finished.finish().assertSuccess()
+        finished.close()
+        val _ = openAppendFile(file, permissions = null) { throw java.io.IOException("refused") }
+            .assertError<FileError.WriteFailed>()
+
+        assertEquals(emptyList(), heldOpenAtOrBelow(file), "still open")
     }
 
     @Test
@@ -267,4 +344,6 @@ class AppendingJvmTest {
     }
 
     private fun hasProc(): Boolean = File("/proc/self/fd").isDirectory
+
+    private fun hasDescriptors(): Boolean = hasProc() || File("/dev/fd").isDirectory
 }

@@ -22,13 +22,15 @@ import platform.posix.pthread_mutex_unlock
 
 internal actual fun ChildLock(): ChildLock = PthreadChildLock()
 
+private data class Handles(val mutex: pthread_mutex_t, val changed: pthread_cond_t)
+
 /** A [ChildLock] over a pthread mutex and condition, freed by a cleaner once unreachable. */
 private class PthreadChildLock : ChildLock {
     private val mutex = nativeHeap.alloc<pthread_mutex_t>().also { pthread_mutex_init(it.ptr, null) }
     private val changed = nativeHeap.alloc<pthread_cond_t>().also { pthread_cond_init(it.ptr, null) }
 
     @Suppress("unused")
-    private val cleaner = createCleaner(mutex to changed) { (mutex, changed) ->
+    private val cleaner = createCleaner(Handles(mutex, changed)) { (val mutex, val changed) ->
         pthread_cond_destroy(changed.ptr)
         pthread_mutex_destroy(mutex.ptr)
         nativeHeap.free(changed)

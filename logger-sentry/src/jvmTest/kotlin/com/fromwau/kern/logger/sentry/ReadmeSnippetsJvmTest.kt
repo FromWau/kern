@@ -14,6 +14,7 @@ import com.fromwau.kern.result.onError
 import io.sentry.ScopeType
 import io.sentry.kotlin.multiplatform.Sentry
 import io.sentry.kotlin.multiplatform.SentryEvent
+import io.sentry.kotlin.multiplatform.SentryLevel
 import io.sentry.kotlin.multiplatform.SentryOptions
 import io.sentry.kotlin.multiplatform.protocol.Message
 import io.sentry.kotlin.multiplatform.log.SentryLog
@@ -26,6 +27,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -255,6 +257,42 @@ class ReadmeSnippetsJvmTest {
         assertEquals(listOf("Storage", "saving failed"), fingerprintOf(null))
         assertEquals(emptyList(), fingerprintOf("DiskFull", thrown = true))
         assertEquals(emptyList(), fingerprintOf("DiskFull", tag = null))
+    }
+
+    /** Ends a thread by a throw under the README's handler, which first runs [beforeFlush]. */
+    private fun crash(beforeFlush: (Throwable) -> Unit = {}) {
+        val sentrys = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, thrown ->
+            beforeFlush(thrown)
+            Log.flush(2.seconds).onError { error -> System.err.println("log entries lost: $error") }
+            sentrys?.uncaughtException(thread, thrown)
+        }
+        try {
+            thread { error("boom") }.join()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(sentrys)
+        }
+    }
+
+    @Test
+    fun `a handler that flushes gives Sentry's crash event the last lines`() {
+        grantConsent("https://key@127.0.0.1/1")
+
+        Log.tag("App").i { "last line" }
+        crash()
+
+        val event = events.single()
+        assertEquals(SentryLevel.FATAL, event.level)
+        assertTrue(event.breadcrumbs.any { it.message == "last line" })
+    }
+
+    @Test
+    fun `a handler that logs the exception costs Sentry its own crash event`() {
+        grantConsent("https://key@127.0.0.1/1")
+
+        crash { thrown -> Log.tag("App").e(thrown) { "uncaught exception" } }
+
+        assertEquals(SentryLevel.ERROR, events.single().level)
     }
 
     /** Runs [block] on as many of Dispatchers.IO's threads at once as it allows. */

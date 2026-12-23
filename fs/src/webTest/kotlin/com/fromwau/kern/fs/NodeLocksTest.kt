@@ -23,45 +23,46 @@ class NodeLocksTest {
     private val dir = Path(nodeMakeTempFolder())
     private val lockFile = Path(dir, "app.lock")
     private val ready = Path(dir, "ready")
-    private var holder: JsAny? = null
+    private var holder: ChildProcess? = null
 
     @AfterTest
     fun cleanUp() {
-        holder?.let(::killHolder)
+        holder?.kill("SIGKILL")
+        pythonLocks.free()
         nodeRemoveTree(dir.toString())
     }
 
     @Test
     fun `a lock held by another Node process is LockBusy until that process is killed`() {
         lockFile.tryLock().assertSuccess().close()
-        holder = startHolder(NODE_HOLDER, lockFile, ready)
+        val started = spawnNodeHolder(nodeHolder(), lockFile.toString(), ready.toString())
+        holder = started
         waitForReady()
 
         assertEquals(Err(FileError.LockBusy(lockFile, holderPid = null, waited = Duration.ZERO)), lockFile.tryLock())
 
-        killHolder(checkNotNull(holder))
+        started.kill("SIGKILL")
         lockFile.tryLockAfterHolderEnds().close()
     }
 
     @Test
-    fun `a lock held by a Python fcntl process is LockBusy`() {
-        if (!pythonAvailable()) return println(NO_PYTHON)
+    fun `a lock held by a Python process is LockBusy`() {
+        if (pythonLocks.isMissing) return println(NO_PYTHON)
         lockFile.tryLock().assertSuccess().close()
-        holder = startHolder(PYTHON_HOLDER, lockFile, ready)
-        waitForReady()
+        assertEquals("taken", pythonLocks.take(lockFile.toString()))
 
         assertEquals(Err(FileError.LockBusy(lockFile, holderPid = null, waited = Duration.ZERO)), lockFile.tryLock())
     }
 
     @Test
-    fun `a lock held here keeps a Python fcntl lock out until it is released`() {
-        if (!pythonAvailable()) return println(NO_PYTHON)
+    fun `a lock held here keeps a Python lock out until it is released`() {
+        if (pythonLocks.isMissing) return println(NO_PYTHON)
         val lock = lockFile.tryLock().assertSuccess()
 
-        assertEquals("busy", pythonLocks(lockFile))
+        assertEquals("busy", pythonLocks.take(lockFile.toString()))
 
         lock.close()
-        assertEquals("taken", pythonLocks(lockFile))
+        assertEquals("taken", pythonLocks.take(lockFile.toString()))
     }
 
     @Test
@@ -84,15 +85,15 @@ class NodeLocksTest {
 
         nodeFs.closeSync(nodeFs.openSync(lockFile.toNodeBuffer(), nodeFs.constants.O_RDONLY, 0))
 
-        assertEquals("busy", lockfInAnotherProcess(lockFile.toString()))
+        assertEquals("busy", lockInAnotherProcess(lockFile.toString()))
         lock.close()
-        assertEquals("taken", lockfInAnotherProcess(lockFile.toString()))
+        assertEquals("taken", lockInAnotherProcess(lockFile.toString()))
     }
 
     @Test
-    fun `isProcessRunning is true for pid 1`() {
-        // Run as anyone but root, this is a process the user may not signal, which kill answers with EPERM.
-        assertTrue(isProcessRunning(INIT_PID))
+    fun `isProcessRunning is true for a system process this user may not signal`() {
+        // kill answers EPERM: for init run as anyone but root, for Windows' System, which even an admin may not end.
+        assertTrue(isProcessRunning(if (hostOs == HostOs.Windows) WINDOWS_SYSTEM_PID else INIT_PID))
     }
 
     @Test
@@ -108,7 +109,7 @@ class NodeLocksTest {
     private fun waitForReady() {
         repeat(WAIT_TRIES) {
             if (fileKeyOrNull(ready) != null) return
-            sleepMillis(WAIT_STEP_MILLIS)
+            val _ = sleepMillis(WAIT_STEP_MILLIS)
         }
         error("the holder never took the lock")
     }
@@ -117,18 +118,22 @@ class NodeLocksTest {
         repeat(WAIT_TRIES) {
             val taken = tryLock()
             if (taken is Result.Success) return taken.value
-            sleepMillis(WAIT_STEP_MILLIS)
+            val _ = sleepMillis(WAIT_STEP_MILLIS)
         }
         error("the lock was never freed when its holder was killed")
     }
 }
 
 private const val INIT_PID = 1L
+private const val WINDOWS_SYSTEM_PID = 4L
 private const val NO_OFD_LOCKS = "skipped: only Linux has locks of an open file description"
-private const val NO_PYTHON = "skipped: no python3 to hold an fcntl lock"
+private const val NO_PYTHON = "skipped: no python3 to hold a lock"
 private const val SLEEP_MILLIS = 120L
 private const val WAIT_TRIES = 200
 private const val WAIT_STEP_MILLIS = 50L
+
+/** A Node script that holds the OS lock kern contends with on Linux and macOS, `lockf(F_TLOCK)`, or on Windows. */
+private fun nodeHolder(): String = if (hostOs == HostOs.Windows) NODE_HOLDER_WINDOWS else NODE_HOLDER
 
 private const val NODE_HOLDER = """
     const ffi = process.getBuiltinModule('node:ffi'), fs = process.getBuiltinModule('fs');
@@ -139,58 +144,37 @@ private const val NODE_HOLDER = """
     setTimeout(() => {}, 30000);
 """
 
-private const val PYTHON_HOLDER = """
-import fcntl, sys, time
-f = open(sys.argv[1], 'r+')
-fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-open(sys.argv[2], 'w').write('held')
-time.sleep(30)
+private const val NODE_HOLDER_WINDOWS = """
+    $KERNEL32_LOCKS
+    if (lockWholeFile(process.argv[1])) process.getBuiltinModule('fs').writeFileSync(process.argv[2], 'held');
+    setTimeout(() => {}, 30000);
 """
 
-private const val PYTHON_ONCE = """
-import fcntl, sys
-f = open(sys.argv[1], 'r+')
-try:
-    fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    print('taken', end='')
-except OSError:
-    print('busy', end='')
-"""
+private external interface ChildProcess : JsAny {
+    fun kill(signal: String): Boolean
+}
 
-/** Starts [script] as a child of its own that holds a lock on [file], then writes [ready]; it ends by itself after 30 s. */
-private fun startHolder(
+/** Starts [script] as a child of its own that takes the lock on [file], then writes [ready]; it ends by 30 s. */
+private fun spawnNodeHolder(
     script: String,
-    file: Path,
-    ready: Path,
-): JsAny = spawnHolder(script, script === PYTHON_HOLDER, file.toString(), ready.toString())
-
-private fun spawnHolder(
-    script: String,
-    python: Boolean,
     file: String,
     ready: String,
-): JsAny = js(
-    """(() => {
-        const command = python ? 'python3' : process.execPath;
-        const flag = python ? '-c' : '-e';
-        return process.getBuiltinModule('child_process')
-            .spawn(command, [flag, script, file, ready], { stdio: 'ignore', timeout: 30000 });
-    })()""",
-)
-
-private fun killHolder(child: JsAny): Unit = js("child.kill('SIGKILL')")
-
-private fun pythonAvailable(): Boolean = js(
-    "process.getBuiltinModule('child_process').spawnSync('python3', ['--version'], { timeout: 20000 }).status === 0",
-)
-
-/** "taken" or "busy", as a Python process answers `fcntl.lockf` of [file]. */
-private fun pythonLocks(file: Path): String = runPython(PYTHON_ONCE, file.toString())
-
-private fun runPython(
-    script: String,
-    file: String,
-): String = js(
+): ChildProcess = js(
     """process.getBuiltinModule('child_process')
-        .spawnSync('python3', ['-c', script, file], { encoding: 'utf8', timeout: 20000 }).stdout""",
+        .spawn(process.execPath, ['-e', script, file, ready], { stdio: 'ignore', timeout: 30000 })""",
 )
+
+/** The Python process that `webTest/node/pythonLocks.mjs` started before the tests were loaded. */
+private external interface PythonLocks : JsAny {
+    /** Whether there is no `python3` here. */
+    val isMissing: Boolean
+
+    /** Lets go of the lock it holds, then "taken" once it holds the one on [file], or "busy" where it is refused. */
+    @IgnorableReturnValue
+    fun take(file: String): String
+
+    /** Lets go of the lock it holds, if any. */
+    fun free()
+}
+
+private val pythonLocks: PythonLocks = js("globalThis.kernPythonLocks")

@@ -46,9 +46,9 @@ import kotlinx.coroutines.yield
  * an answer comes whenever it differs from the last one: another [FileInfo], an error where there was info or the
  * reverse, or another error. An error never ends the flow, but for those below that say no watch can go on, so a
  * deleted file is one [FileError.NotFound], and a file made there again is info once more; a lookup racing the delete
- * may answer one last info, with no links left, before it. Changes close together may come as one answer. A write that leaves the info as it was, as a same-size write
- * within one tick of a file system that keeps whole seconds does, gives no answer here; to act on every write, collect
- * a [FileWatcher].
+ * may answer one last info, with no links left, before it. Changes close together may come as one answer. A write
+ * that leaves the info as it was, as a same-size write within one tick of a file system that keeps whole seconds does,
+ * gives no answer here; to act on every write, collect a [FileWatcher].
  *
  * Under [Watch.System] the operating system says when the file changed: inotify on Linux, the JVM included, kqueue on
  * Apple, `ReadDirectoryChangesW` on Windows, and `WatchService` on Android and other JVMs. With inotify and kqueue the
@@ -58,7 +58,8 @@ import kotlinx.coroutines.yield
  * begun, the answer is [FileError.WatchRefused], with the cause and the errno of the call that refused, and the flow
  * goes on, asking the system again as [Watch.System] says; so it does for a root such as a drive that is missing, and
  * on the JVM on macOS, whose `WatchService` polls at a pace you cannot set and is refused each time. Use [Watch.Poll]
- * there, and where the system's watch misses changes, such as on a network file system.
+ * there, and where the system's watch misses changes, such as on a network file system. On Windows a watch holds its
+ * folder open, so while you collect, Windows refuses to rename any folder above it.
  *
  * A symlink is watched in the folder of every link in its chain and in the folder of the file the chain ends at, up
  * to as many links as Linux follows, each folder once however the chain spells it. On Linux every watch in the process
@@ -133,13 +134,19 @@ internal fun Path.changes(
 
         // A change the system told of is answered even when the info looks the same, as a same-size write in the same
         // time tick of a file system with coarse times does.
-        suspend fun look(folders: Set<Path>, told: Boolean = false) {
+        suspend fun look(folders: Set<Path>, wake: Wake? = null) {
             answeredRefusal = null
-            val (trust, now) = withContext(dispatcher) {
-                folders.mapNotNull { folder -> folder.trust()?.let { folder to it } }.toMap() to info()
+            (val trust, val now) = withContext(dispatcher) {
+                TrustAndInfo(
+                    trust = folders.mapNotNull { folder -> folder.trust()?.let { folder to it } }.toMap(),
+                    now = info(),
+                )
             }
-            val trustChanged = trust.any { (folder, current) -> seenTrust[folder].let { it != null && it != current } }
+            val trustChanged = trust.any { (val folder = key, val current = value) ->
+                seenTrust[folder].let { it != null && it != current }
+            }
             seenTrust = seenTrust + trust
+            val told = wake == Wake.Overflow || wake == Wake.Changed
             if (now != last || trustChanged || told) {
                 last = now
                 emit(now)
@@ -170,10 +177,10 @@ internal fun Path.changes(
         }
 
         while (true) {
-            val (chain, folders, identities) = withContext(dispatcher) {
+            (val chain, val folders, val identities) = withContext(dispatcher) {
                 val chain = linkChain()
                 // Read before the watch is set, so a folder put at its path while it is set up is told apart.
-                Triple(chain, watchedFolders(chain), folderIdentities(chain))
+                WatchedPath(chain, watchedFolders(chain), folderIdentities(chain))
             }
             val above = withContext(dispatcher) { foldersAbove(chain, folders.keys) }
 
@@ -219,11 +226,7 @@ internal fun Path.changes(
                 while (wake in WATCH_GOES_ON && unmoved()) {
                     wake = waker.nextThenYield(dispatcher)
                     if (wake != Wake.Refused) retryIn = firstRetry
-                    when (wake) {
-                        Wake.Quiet -> {}
-                        Wake.Changed, Wake.Overflow -> look(folders.keys, told = true)
-                        Wake.Look, Wake.FolderGone, Wake.Refused -> look(folders.keys)
-                    }
+                    if (wake != Wake.Quiet) look(folders.keys, wake)
                 }
                 wake
             }
@@ -366,6 +369,16 @@ internal fun Path.watchedFolders(chain: List<Path>?): Map<Path, Set<OsString>> {
 private data class FolderTrust(
     val permissions: Permissions?,
     val ownedByMe: Boolean?,
+)
+
+/** The trust of each folder that could be looked up, and the file's info, read together. */
+private data class TrustAndInfo(val trust: Map<Path, FolderTrust>, val now: Result<FileInfo, FileError>)
+
+/** The links on the way to the file, the folders watched for it, and their identities, read before the watch is set. */
+private data class WatchedPath(
+    val chain: List<Path>?,
+    val folders: Map<Path, Set<OsString>>,
+    val identities: List<FileKey?>,
 )
 
 /** This folder's [FolderTrust], or null when it cannot be looked up. */

@@ -3,6 +3,8 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.toKernPath
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
@@ -59,9 +61,14 @@ internal fun FileSystemException.typedAt(
  * What looking [this] path up meets on the way, found by java.nio lookups of one name at a time from folders that are
  * no links: [SystemCause.NotFound] where a name with more after it, or written with a trailing slash, is no folder, as
  * `ENOTDIR` says, and [SystemCause.Loop] past [LINKS_FOLLOWED] links, as `ELOOP` says. A link at the last name is
- * followed only when [followLast]. Null where the way holds neither, or a lookup on it fails.
+ * followed only when [followLast]. With [spelledWhole], for a call that names the whole way with no link on it, a way
+ * that reaches [PATH_MAX_BYTES] so is [SystemCause.NameTooLong]. Null where the way holds none of these, or a lookup
+ * on it fails.
  */
-internal fun Path.wayCauseOrNull(followLast: Boolean): SystemCause? {
+internal fun Path.wayCauseOrNull(
+    followLast: Boolean,
+    spelledWhole: Boolean = false,
+): SystemCause? {
     // No call through nioCall here: it would come back to this lookup for a failure of its own.
     val start = try {
         if (isAbsolute) this else Path(".").toNio().toRealPath().toKernPath() / this
@@ -69,11 +76,12 @@ internal fun Path.wayCauseOrNull(followLast: Boolean): SystemCause? {
         return null
     }
     val names = ArrayDeque(start.steps() + folderOnlyEnd(toOsString()))
-    var current = start.ancestors().last()
+    var current = start.root()
     var followed = 0
     while (names.isNotEmpty()) {
-        val next = current / names.removeFirst()
+        val next = current.entry(names.removeFirst())
         val last = names.isEmpty()
+        if (spelledWhole && next.encodedBytes().size >= PATH_MAX_BYTES) return SystemCause.NameTooLong
         val found = try {
             Files.readAttributes(next.toNio(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         } catch (_: Exception) {
@@ -88,8 +96,8 @@ internal fun Path.wayCauseOrNull(followLast: Boolean): SystemCause? {
                     return null
                 }
                 val targetPath = Path(target)
+                current = folderAfterLink(current, targetPath) ?: return null
                 names.addAll(0, targetPath.steps() + folderOnlyEnd(target))
-                if (targetPath.isAbsolute) current = targetPath.ancestors().last()
             }
             !last && !found.isDirectory -> return SystemCause.NotFound
             else -> current = next
@@ -133,6 +141,7 @@ internal fun nioCreateFolder(
 
 // The unix view's mode, unlike the posix view's permissions, holds the setuid, setgid and sticky bits too.
 private const val UNIX_MODE = "unix:mode"
+private const val UNIX_GROUP = "unix:gid"
 
 internal fun nioPermissionBits(path: JavaPath): Int = Files.getAttribute(path, UNIX_MODE) as Int and PERMISSION_BITS
 
@@ -146,20 +155,32 @@ internal fun nioSetPermissions(
 // Files.isExecutable asks access(2) where there are posix permissions.
 internal fun nioMayExecute(path: JavaPath): Boolean = Files.isExecutable(path)
 
+internal fun nioGroupOf(path: JavaPath): Int = Files.getAttribute(path, UNIX_GROUP) as Int
+
+internal fun nioSetGroupOf(
+    path: JavaPath,
+    group: Int,
+) {
+    Files.setAttribute(path, UNIX_GROUP, group)
+}
+
 /** Gives [to] the group [from] has, answering whether it could. */
 internal fun nioCopyGroup(
     from: JavaPath,
     to: JavaPath,
 ): Boolean = try {
-    val group = Files.getAttribute(from, "unix:gid")
-    if (Files.getAttribute(to, "unix:gid") != group) Files.setAttribute(to, "unix:gid", group)
+    val group = nioGroupOf(from)
+    if (nioGroupOf(to) != group) nioSetGroupOf(to, group)
     true
 } catch (_: Exception) {
     false
 }
 
-internal fun nioKeyAt(path: JavaPath): PathKey = try {
-    PathKey.Found(Files.readAttributes(path, "unix:dev,ino").fileKey())
+internal fun nioKeyAt(
+    path: JavaPath,
+    followLinks: Boolean = true,
+): PathKey = try {
+    PathKey.Found(Files.readAttributes(path, "unix:dev,ino", *linkOptions(followLinks)).fileKey())
 } catch (_: NoSuchFileException) {
     PathKey.Missing
 }
@@ -171,10 +192,19 @@ internal fun Map<String, Any?>.fileKey(): FileKey = FileKey(device = get("dev") 
 internal fun nioFileInfo(
     path: JavaPath,
     followLinks: Boolean,
-): FileInfo {
-    val attributes = Files.readAttributes(path, "unix:*", *linkOptions(followLinks))
+): FileInfo = nioStatus(path, followLinks).info
+
+// Not all of the view: that looks up the names of the owner and the group, which costs far more than the status.
+private const val UNIX_STATUS = "unix:mode,size,lastModifiedTime,ctime,uid,nlink,dev,ino"
+
+/** [nioFileInfo], with what tells what is at [path] from any other. */
+internal fun nioStatus(
+    path: JavaPath,
+    followLinks: Boolean,
+): EntryStatus {
+    val attributes = Files.readAttributes(path, UNIX_STATUS, *linkOptions(followLinks))
     val mode = attributes["mode"] as Int
-    return FileInfo(
+    val info = FileInfo(
         type = fileTypeOfMode(mode),
         size = attributes["size"] as Long,
         modifiedAt = (attributes["lastModifiedTime"] as FileTime).toKotlinInstant(),
@@ -183,6 +213,18 @@ internal fun nioFileInfo(
         ownedByMe = (attributes["uid"] as Int).toUInt().toLong() == effectiveUserId,
         links = attributes["nlink"] as Int,
     )
+    return EntryStatus(info, attributes.fileKey())
+}
+
+/** Whose the entry at [path] is, a link there followed only when [followLinks]. */
+internal fun nioOwner(
+    path: JavaPath,
+    followLinks: Boolean,
+): EntryOwner {
+    val attributes = Files.readAttributes(path, UNIX_STATUS, *linkOptions(followLinks))
+    val mode = attributes["mode"] as Int
+    val user = (attributes["uid"] as Int).toUInt().toLong()
+    return EntryOwner(fileTypeOfMode(mode), attributes.fileKey(), user, mode and PERMISSION_BITS)
 }
 
 private fun FileTime.toKotlinInstant(): Instant = toInstant().let { Instant.fromEpochSeconds(it.epochSecond, it.nano) }

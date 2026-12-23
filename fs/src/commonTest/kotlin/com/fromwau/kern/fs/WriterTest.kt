@@ -1,12 +1,14 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.path.OsString
-import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.LeftoverKind
+import com.fromwau.kern.fs.test.chmod
 import com.fromwau.kern.fs.test.hardLinkTo
 import com.fromwau.kern.fs.test.leaveLeftover
 import com.fromwau.kern.fs.test.setModifiedAt
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.path.Flavour
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -22,7 +24,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Instant
-import com.fromwau.kern.path.Path
 
 class WriterTest {
     private val dir = newTempDir()
@@ -31,6 +32,8 @@ class WriterTest {
     private val writer = rootPath.writer().assertSuccess()
     private val root = rootPath.realPath().assertSuccess()
     private val outsideReal = outside.realPath().assertSuccess()
+
+    private fun windows(text: String): Path = Path(text, Flavour.Windows)
 
     @AfterTest
     fun cleanUp() {
@@ -122,6 +125,20 @@ class WriterTest {
         assertEquals((dir / "made" / "data").realPath().assertSuccess(), made.root)
         (dir / "made").assertPermissions(shared)
         (dir / "made" / "data").assertPermissions(0b111_000_000)
+        made.close()
+    }
+
+    @Test
+    fun `writer on a dangling link reaches the target it made where the link cannot be followed to a folder`() {
+        val link = (dir / "link").also { it.createSymlink(Path("made/data")).assertSuccess() }
+        // Windows makes a link to a missing target as a link to a file, and refuses to follow it to a folder.
+        val refusingTheLink = { path: Path ->
+            if (path == link) Err(FileError.Inaccessible(link, SystemCause.Denied, null)) else path.realPath()
+        }
+
+        val made = link.newWriter(rootRule = null, create = true, realPathOf = refusingTheLink).assertSuccess()
+
+        assertEquals((dir / "made" / "data").realPath().assertSuccess(), made.root)
         made.close()
     }
 
@@ -813,14 +830,21 @@ class WriterTest {
             stageRoot = stage.root
             (stage.root / "up").createSymlink(Path("..")).assertSuccess()
             (stage.root / "out").createSymlink(outside).assertSuccess()
-            Triple(stage.writeText("f", "x"), stage.writeText("up/g", "y"), stage.writeText("out/h", "z"))
+            StageWrites(
+                inside = stage.writeText("f", "x"),
+                up = stage.writeText("up/g", "y"),
+                out = stage.writeText("out/h", "z"),
+            )
         }
 
         val stage = checkNotNull(stageRoot)
         val placed = root / "s"
         val up = Err(FileError.Escapes(placed / "up" / "g", boundary = placed, resolved = root))
         val out = Err(FileError.Escapes(placed / "out" / "h", boundary = placed, resolved = outsideReal))
-        assertEquals(Ok(Triple(Ok(WriteWay.Renamed), up, out)), built.map { (f, g, h) -> Triple(f.way(), g, h) })
+        val writes = built.assertSuccess()
+        assertEquals(Ok(WriteWay.Renamed), writes.inside.way())
+        assertEquals(up, writes.up)
+        assertEquals(out, writes.out)
         assertEquals(root, stage.parentOrNull())
         assertEquals("x", (rootPath / "s" / "f").readRaw())
         assertFalse(followedExists(rootPath / "g"))
@@ -962,13 +986,15 @@ class WriterTest {
     fun `a build whose folder is replaced is FolderReplaced and leaves its stage where the folder went`() {
         if (!locksHere) return println(NO_LOCKS)
         val moved = dir / "moved"
+        var held = false
 
         val built = writer.createDirectoryAtomically("pkg") { stage ->
             stage.writeText("a.txt", "a").assertSuccess()
-            fileCalls.move(rootPath, moved)
-            createDirectoriesRaw(rootPath)
+            held = !moveHeldFolder(rootPath, moved)
+            if (!held) createDirectoriesRaw(rootPath)
         }
 
+        if (held) return println(HELD_FOLDER_STAYS)
         assertEquals(Err(FileError.FolderReplaced(root)), built)
         assertEquals(emptyList(), fileCalls.list(rootPath))
         val staged = moved.leftoversIn().assertSuccess().found.single()
@@ -1090,13 +1116,67 @@ class WriterTest {
             "aboveBoundary" to false,
         )
 
-        val checked = targets.mapValues { (_, target) -> linkedNamesBelow(root, root / "sub", target) != null }
-        val followed = targets.mapValues { (label, target) ->
+        val checked = targets.mapValues { (val target = value) -> linkedNamesBelow(root, root / "sub", target) != null }
+        val followed = targets.mapValues { (val label = key, val target = value) ->
             (rootPath / "sub" / label).createSymlink(target).assertSuccess()
             writer.readText("sub/$label").let { it !is Result.Error || it.error !is FileError.Escapes }
         }
         assertEquals(expected, checked)
         assertEquals(expected, followed)
+    }
+
+    // Parsed Windows paths alone: nothing here reaches the system.
+    @Test
+    fun `a Windows link target rooted on no drive is judged from the root of the drive its link is on`() {
+        val root = windows("D:\\r")
+        val sub = windows("D:\\r\\s")
+        fun below(target: String): List<String>? =
+            linkedNamesBelow(root, sub, windows(target))?.map { it.toString() }
+
+        val expected = mapOf(
+            "\\foo" to null,
+            "/foo" to null,
+            "\\rr\\x" to null,
+            "\\r\\..\\r\\x" to null,
+            "\\" to null,
+            "\\r\\x" to listOf("x"),
+            "\\r" to emptyList(),
+            "D:\\r\\x" to listOf("x"),
+            "E:\\r\\x" to null,
+            "..\\x" to listOf("x"),
+            "..\\..\\x" to null,
+            "D:x" to null,
+            "C:x" to null,
+        )
+        assertEquals(expected, expected.mapValues { (val target = key) -> below(target) })
+        val share = windows("\\\\h\\s\\r")
+        assertEquals(listOf(OsString("x")), linkedNamesBelow(share, share, windows("\\r\\x")))
+        assertEquals(null, linkedNamesBelow(share, share, windows("\\x")))
+    }
+
+    @Test
+    fun `a Windows link target in the spelling of an NT path never lies below a drive or a share`() {
+        for (root in listOf("D:\\", "\\\\h\\s\\").map(::windows)) {
+            assertEquals(null, linkedNamesBelow(root, root, windows("\\??\\D:\\r\\x")), "$root")
+            assertEquals(listOf(OsString("r")), linkedNamesBelow(root, root, windows("\\r")), "$root")
+        }
+    }
+
+    @Test
+    fun `a walk reads a rooted Windows link target from the boundary and refuses a drive relative one`() {
+        val boundary = windows("D:\\r")
+        fun read(target: String): String? = linkSteps(boundary, windows("D:\\r\\s"), windows(target))
+            ?.let { "${it.names.joinToString("/")} from the ${if (it.fromBoundary) "boundary" else "folder"}" }
+
+        val expected = mapOf(
+            "\\r\\x" to "x from the boundary",
+            "D:\\r\\x" to "x from the boundary",
+            "..\\x" to "../x from the folder",
+            "\\foo" to null,
+            "C:foo" to null,
+            "D:foo" to null,
+        )
+        assertEquals(expected, expected.mapValues { (val target = key) -> read(target) })
     }
 
     @Test
@@ -1227,10 +1307,18 @@ class WriterTest {
     fun `openAppend with Reopen WhenMoved goes on in the new file at the name`() {
         writer.openAppend("app.log", Reopen.WhenMoved()).assertSuccess().use { log ->
             log.appendLine("first").assertSuccess()
-            writer.move("app.log", "app.log.1").assertSuccess()
+            if (heldFilesStayPut) {
+                writer.move("app.log", "app.log.1").assertHeldFileRefused()
+            } else {
+                writer.move("app.log", "app.log.1").assertSuccess()
+            }
             log.appendLine("second").assertSuccess()
         }
 
+        if (heldFilesStayPut) {
+            assertFalse(followedExists(rootPath / "app.log.1"))
+            return assertEquals("first\nsecond\n", (rootPath / "app.log").readRaw())
+        }
         assertEquals("first\n", (rootPath / "app.log.1").readRaw())
         assertEquals("second\n", (rootPath / "app.log").readRaw())
     }
@@ -1466,3 +1554,10 @@ class WriterTest {
         assertEquals("new", copy.readRaw())
     }
 }
+
+/** A stage's writes inside it, through a link above it and through a link out of the root. */
+private class StageWrites(
+    val inside: Result<Written, FileError>,
+    val up: Result<Written, FileError>,
+    val out: Result<Written, FileError>,
+)

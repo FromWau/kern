@@ -86,8 +86,8 @@ class SinkFailureTest {
     }
 
     @Test
-    fun `a full queue drops the oldest waiting entries and counts them`() = runTest {
-        val (sink, installed, open) = gatedSink(DropPolicy.OLDEST)
+    fun `a full queue under Oldest drops the oldest waiting entries and counts them`() = runTest {
+        (val sink, val installed, val open) = gatedSink(DropPolicy.Oldest)
 
         listOf("b", "c", "d", "e").forEach { logger.tag("app").i { it } }
         assertEquals(2, installed.health.value.dropped)
@@ -99,8 +99,8 @@ class SinkFailureTest {
     }
 
     @Test
-    fun `a full queue under NEWEST drops the arriving entries and counts them`() = runTest {
-        val (sink, installed, open) = gatedSink(DropPolicy.NEWEST)
+    fun `a full queue under Newest drops the arriving entries and counts them`() = runTest {
+        (val sink, val installed, val open) = gatedSink(DropPolicy.Newest)
 
         listOf("b", "c", "d", "e").forEach { logger.tag("app").i { it } }
         assertEquals(2, installed.health.value.dropped)
@@ -332,7 +332,9 @@ class SinkFailureTest {
         logger.tag("app").e { "c" }
         val _ = logger.awaitFlushed()
 
-        val (gap, written) = sink.entries
+        val entries = sink.entries
+        val gap = entries[0]
+        val written = entries[1]
         assertEquals(INTERNAL_TAG, gap.tag)
         assertEquals(LogLevel.WARN, gap.level)
         assertContains(gap.message, "dropped 2 entries")
@@ -412,7 +414,9 @@ class SinkFailureTest {
             logger.removeOrFail(sink)
             eventually(2.seconds) { installed.isDone }
 
-            val (batch, gapEntry) = sink.givenUp
+            val givenUp = sink.givenUp
+            val batch = givenUp[0]
+            val gapEntry = givenUp[1]
             assertEquals(listOf("never written"), batch.map { it.message })
             assertEquals(INTERNAL_TAG, gapEntry.single().tag)
             assertEquals(listOf(SinkState.Draining, SinkState.Draining), statesAtGivenUp.value)
@@ -427,7 +431,7 @@ class SinkFailureTest {
      * A sink with room for two that refuses everything until opened, with "a" already taken by its worker and
      * waiting for a retry.
      */
-    private suspend fun gatedSink(drop: DropPolicy): Triple<Recorder, InstalledSink, () -> Unit> {
+    private suspend fun gatedSink(drop: DropPolicy): GatedSink {
         val open = atomic(false)
         val sink = Recorder(
             onFailure = SinkFailure.Retry(backoff = 5.milliseconds),
@@ -438,6 +442,8 @@ class SinkFailureTest {
         val installed = logger.addOrFail(sink)
         logger.tag("app").i { "a" }
         eventually { sink.attempts >= 1 }
-        return Triple(sink, installed) { open.value = true }
+        return GatedSink(sink, installed) { open.value = true }
     }
+
+    private data class GatedSink(val sink: Recorder, val installed: InstalledSink, val open: () -> Unit)
 }

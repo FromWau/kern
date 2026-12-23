@@ -1,5 +1,11 @@
 package com.fromwau.kern.logger
 
-import kotlinx.coroutines.runBlocking
+import kotlin.time.TimeMark
 
-internal actual fun <T> runBlockingOrNull(block: suspend () -> T): T? = runBlocking { block() }
+internal actual fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: () -> Boolean) {
+    while (!isDone() && limit.hasNotPassedNow()) thread.park(-limit.elapsedNow())
+}
+
+internal actual fun keepInterrupt(thrown: Throwable): Unit = Unit
+
+internal actual fun threadMayWait(): Boolean = true

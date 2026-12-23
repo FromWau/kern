@@ -9,6 +9,7 @@ import kotlin.time.TimeSource
 fun Command.events(): List<ChildEvent> = SystemStarter.start(this).assertSuccess().drain()
 
 /** Takes events until the child has none left. */
+@IgnorableReturnValue
 fun Child.drain(): List<ChildEvent> = generateSequence { next() }.toList()
 
 /** Everything written to [stream], joined. */

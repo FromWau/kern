@@ -93,10 +93,11 @@ class CheckoutTest {
 
 `assertSuccess()` comes from [`kern:result-test`](../result/README.md#testing).
 
-A `TestSink` takes every sink's defaults: a `capacity` of 10,000, `DropPolicy.OLDEST` and `SinkFailure.Drop()`.
+A `TestSink` takes every sink's defaults: a `capacity` of 10,000, `DropPolicy.LeastSevere` and `SinkFailure.Drop()`.
 
 Its level is the one its `ConfiguredSink` gives it. `ConfiguredSink(sink)` alone takes `INFO` and above, so pass
-`SinkConfig(LogLevel.VERBOSE)` to see every entry.
+`SinkConfig(LogLevel.VERBOSE)` to see every entry. A [level per tag](../logger/README.md#a-level-per-tag) works as for
+any sink.
 
 | member               | what it gives you                                                                       |
 |----------------------|-----------------------------------------------------------------------------------------|
@@ -113,6 +114,10 @@ test and names the sink and the timeout:
 TestSink "test" got no entry within 1s
 ```
 
+The logger's flows, such as `logger.sinks` and a sink's `health` and `state`, get their values from real threads. In
+`runTest`, wait for one with `first { }`, as in `installed.state.first { it is SinkState.Done }`. `advanceUntilIdle()`
+does not wait for them.
+
 `entries` never ends by itself, so take what you expect from it:
 
 ```kotlin
@@ -126,7 +131,8 @@ of them in one logger.
 
 ### Details: a flood
 
-Under a flood a `TestSink` drops like any sink. Once 10,000 entries wait for it, each new one pushes out the oldest.
+Under a flood a `TestSink` drops like any sink. Once 10,000 entries wait for it, each new one pushes out the oldest
+of the least severe.
 Its name is its only parameter, so its capacity cannot be raised.
 
 The drop shows when the logger closes. `close()` returns a `CloseError` with `Lost(count)` under the sink's name.
@@ -174,8 +180,8 @@ drives it. Wrap your sink in a `RecordingSink` and add that to the logger instea
   returned.
 - The wrapper takes its name, `onFailure`, `capacity` and `drop` from your sink. Its `close()` closes yours, so the
   logger treats it as it treats your sink.
-- A batching sink such as `FileSink` still gets queued entries several at a time. Each entry of such a write is
-  recorded as a `SinkCall` of its own, with the write's result.
+- A batching sink such as `FileSink` or a `SuspendingSink` still gets queued entries several at a time. Each entry of
+  such a write is recorded as a `SinkCall` of its own, with the write's result.
 
 This test checks that an upload the server refuses once is tried again under `SinkFailure.Retry`. The `UploadSink`
 here takes a fake server and its `onFailure` as parameters, unlike the one in
@@ -205,9 +211,9 @@ fun `a refused upload is tried again`() = runTest {
 Each attempt is its own call, so a retried entry shows up once for every try. `awaitCall()`, `calls` and
 `received` work as `awaitEntry()`, `entries` and `received` do on a `TestSink`.
 
-A write that throws is recorded as `Err(SinkError.Dropped(Thrown(e)))`. That is how the logger reports a throw. The
-exception goes on to the logger, so your sink's failure shows in the logger's health exactly as it would without
-the wrapper.
+A write that throws is recorded as `Err(SinkError.Dropped(Thrown(e)))`, and a call of a `SuspendingSink` that took too
+long as `Err(SinkError.Dropped(SendTimedOut(timeout)))`. That is how the logger reports them. The exception goes on to
+the logger, so your sink's failure shows in the logger's health exactly as it would without the wrapper.
 
 ### Timings to wait for
 
@@ -243,7 +249,9 @@ fun `a dropped upload is announced`() = runTest {
     logger.tag("app").i { "refused" }
     logger.tag("app").i { "accepted" }
 
-    val (refused, warning, accepted) = List(3) { sink.awaitCall(timeout = 3.seconds) }
+    val refused = sink.awaitCall(timeout = 3.seconds)
+    val warning = sink.awaitCall(timeout = 3.seconds)
+    val accepted = sink.awaitCall(timeout = 3.seconds)
     assertEquals("refused", refused.entry.message)
     assertEquals("kern.logger", warning.entry.tag)
     assertEquals(1L, warning.entry.fields["dropped"])

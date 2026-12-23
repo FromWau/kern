@@ -7,6 +7,7 @@ import com.fromwau.kern.path.toJavaPathOrNull
 import com.fromwau.kern.result.getOrNull
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
+import java.nio.file.LinkOption
 import java.nio.file.Paths
 import java.nio.file.attribute.BasicFileAttributes
 
@@ -15,6 +16,18 @@ import java.nio.file.attribute.BasicFileAttributes
  * `user.dir`, decoded text that loses each byte the JDK's charset cannot spell.
  */
 internal fun Path.toNio(): java.nio.file.Path = resolvedFromWorkingDirectory(toNioAsGiven())
+
+/**
+ * [toNio] for removing what is at this path. java.nio drops a trailing separator, which names a folder, so a path
+ * ending in one is NotFound, as for `ENOTDIR`, unless a folder itself is there: a link to one is not.
+ */
+internal fun Path.toNioAsNamed(): java.nio.file.Path {
+    val nio = toNio()
+    if (hasTrailingSeparator && !Files.isDirectory(nio, LinkOption.NOFOLLOW_LINKS)) {
+        throw OsCallFailure(SystemCause.NotFound, this, "Not a directory")
+    }
+    return nio
+}
 
 /** This path as java.nio names it, a relative one kept relative, as a link stores its target. */
 internal fun Path.toNioAsGiven(): java.nio.file.Path =
@@ -39,10 +52,7 @@ internal fun probePathByNio(path: Path): PathProbe = try {
     val attributes = nioCall(path, followLast = true) {
         Files.readAttributes(path.toNio(), BasicFileAttributes::class.java)
     }
-    val type = attributes.fileType()
-    // java.nio drops a trailing slash, which only a folder answers: stat(2) refuses anything else with ENOTDIR.
-    if (path.hasTrailingSeparator && type != FileType.Directory) return PathProbe.Absent
-    presentProbe(type, attributes.size())
+    presentProbe(attributes.fileType(), attributes.size())
 } catch (e: Exception) {
     e.asProbe()
 }

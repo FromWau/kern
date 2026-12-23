@@ -68,7 +68,7 @@ class PollerLifecycleTest {
     @Test
     fun `the poller thread runs while a pair is open and is gone with its last end`() = runBlocking<Unit> {
         val before = socketDescriptors()
-        val (left, right) = UnixSocket.pair().assertSuccess()
+        (val left = one, val right = other) = UnixSocket.pair().assertSuccess()
         eventually { pollerThreads() == 1 }
 
         left.close()
@@ -93,12 +93,12 @@ class PollerLifecycleTest {
 
     @Test
     fun `a socket opened after the poller closed gets a poller of its own`() = runBlocking<Unit> {
-        UnixSocket.pair().assertSuccess().let { (left, right) ->
-            left.close()
-            right.close()
+        UnixSocket.pair().assertSuccess().let { (val one, val other) ->
+            one.close()
+            other.close()
         }
 
-        val (left, right) = UnixSocket.pair().assertSuccess()
+        (val left = one, val right = other) = UnixSocket.pair().assertSuccess()
         left.use {
             right.use {
                 left.write("again\n".encodeToByteArray()).assertSuccess()

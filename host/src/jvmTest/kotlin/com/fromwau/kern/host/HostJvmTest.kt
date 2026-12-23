@@ -13,7 +13,7 @@ class HostJvmTest {
         listOf(
             nativeUnavailable(HostOs.Linux, "amd64"),
             nativeUnavailable(HostOs.Linux, "aarch64"),
-            nativeUnavailable(HostOs.MacOs, "aarch64"),
+            nativeUnavailable(HostOs.Apple.MacOs, "aarch64"),
             nativeUnavailable(HostOs.Linux, "riscv64"),
         ),
     )

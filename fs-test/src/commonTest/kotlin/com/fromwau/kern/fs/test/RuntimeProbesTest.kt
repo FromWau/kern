@@ -3,11 +3,11 @@ package com.fromwau.kern.fs.test
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-// The probes decide which tests run; a probe broken to false would turn every test it guards into a pass.
+// The probes and host decisions choose which tests run; one wrongly false would turn every test it guards into a pass.
 class RuntimeProbesTest {
     @Test
-    fun `every probe answers true off WASI and false on WASI`() {
-        val offWasi = !onWasi
+    fun `every probe answers true off WASI and as its runtime does on WASI`() {
+        val offWasi = !underWasi
         assertEquals(offWasi, chmodHere, "chmodHere")
         assertEquals(offWasi, anyLinkTargetHere, "anyLinkTargetHere")
     }

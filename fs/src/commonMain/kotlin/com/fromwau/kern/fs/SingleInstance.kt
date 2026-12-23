@@ -4,6 +4,7 @@ import com.fromwau.kern.dirs.AppDirs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -87,7 +88,7 @@ internal fun AppDirs.singleInstanceAttempt(
             lock.close()
             return written
         }
-        Ok(InstanceLock(folder.root / lockName, folder.root / pidFileName(name), lock))
+        Ok(InstanceLock(folder.root / lockName, folder.root.entry(OsString(pidFileName(name))), lock))
     }
 }
 
@@ -170,7 +171,7 @@ private fun lockFileName(name: String): String = ".$name.lock"
 private fun pidFileName(name: String): String = "$name.pid"
 
 @PublishedApi
-internal fun AppDirs.pidFileOf(name: String): Path = state / pidFileName(name)
+internal fun AppDirs.pidFileOf(name: String): Path = state.entry(OsString(pidFileName(name)))
 
 /**
  * A lock [singleInstance] holds on [lockFile], with this process's pid in [pidFile], both named by the real path of the

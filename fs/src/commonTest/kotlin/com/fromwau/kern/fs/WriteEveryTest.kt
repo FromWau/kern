@@ -13,20 +13,20 @@ class WriteEveryTest {
 
     @Test
     fun `short writes go on from where the last one stopped until every byte is in`() {
-        val asked = mutableListOf<Pair<Int, Int>>()
+        val asked = mutableListOf<WriteAsked>()
 
         val unwritten = writeEvery(
             5,
             path,
             writeOnce = { offset, left ->
-                asked += offset to left
+                asked += WriteAsked(offset, left)
                 2L
             },
             failed = { null },
         )
 
         assertNull(unwritten)
-        assertEquals(listOf(0 to 5, 2 to 3, 4 to 1), asked)
+        assertEquals(listOf(WriteAsked(0, 5), WriteAsked(2, 3), WriteAsked(4, 1)), asked)
     }
 
     @Test
@@ -77,3 +77,5 @@ class WriteEveryTest {
         assertNull(writeEvery(0, path, writeOnce = { _, _ -> error("asked to write nothing") }, failed = { null }))
     }
 }
+
+private data class WriteAsked(val offset: Int, val left: Int)

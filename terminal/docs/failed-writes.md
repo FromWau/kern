@@ -78,7 +78,7 @@ that overrides only `writeResult()` reports at most the stream that one names.
 - **A non-blocking stdout.** On native, a process sharing the pipe, such as Node, can make it non-blocking. A write
   it cannot take yet is then `Refused(WouldBlock)`, as POSIX `write` reports it, and the bytes after the ones that
   fit are not written; kern does not wait, as neither Rust nor C's stdio does. Under Node the write waits for the
-  reader instead, so every byte arrives and there is no `WouldBlock`.
+  reader instead, so every byte arrives and there is no `WouldBlock`. A WASI module under Node is not tested here.
 - **wasmtime and a non-blocking stdout.** When the parent hands wasmtime a pipe it made non-blocking (`O_NONBLOCK`)
   and the reader falls behind until the pipe is full, wasmtime answers the write with `EIO`, so kern reports
   `Refused(InputOutput)` after the bytes that fit. kern does not wait on it: `EIO` is a real I/O error in POSIX, not a

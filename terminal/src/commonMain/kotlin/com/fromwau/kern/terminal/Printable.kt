@@ -9,8 +9,9 @@ import com.fromwau.kern.text.encodeUtf8
  * lag or lead glibc's by a Unicode version; past it only noncharacters count.
  */
 internal fun Int.isPrintable(): Boolean = when {
-    this < 0x20 || this == 0x7F -> false
-    this in 0x80..0x9F -> false
+    // First, as nearly all text is ASCII and needs no lookup.
+    this < 0x7F -> this >= 0x20
+    this <= 0x9F -> false
     this == 0x2028 || this == 0x2029 -> false
     this in 0xD800..0xDFFF -> false
     this in 0xFDD0..0xFDEF || (this and 0xFFFE) == 0xFFFE -> false
@@ -43,19 +44,24 @@ private fun Int.utf8(): ByteArray = buildString { appendPoint(this@utf8) }.encod
 /** This text's code points; a lone surrogate stands for itself. */
 internal fun String.codePointList(): List<Int> {
     val points = ArrayList<Int>(length)
+    forEachPoint { points += it }
+    return points
+}
+
+/** Calls [action] with each of this text's code points in order; a lone surrogate stands for itself. */
+internal inline fun String.forEachPoint(action: (Int) -> Unit) {
     var index = 0
     while (index < length) {
         val high = this[index]
-        val low = getOrNull(index + 1)
-        if (high.isHighSurrogate() && low != null && low.isLowSurrogate()) {
-            points += 0x10000 + ((high.code - 0xD800) shl 10) + (low.code - 0xDC00)
+        val low = if (index + 1 < length) this[index + 1] else Char.MIN_VALUE
+        if (high.isHighSurrogate() && low.isLowSurrogate()) {
+            action(0x10000 + ((high.code - 0xD800) shl 10) + (low.code - 0xDC00))
             index += 2
         } else {
-            points += high.code
+            action(high.code)
             index += 1
         }
     }
-    return points
 }
 
 internal fun StringBuilder.appendPoint(point: Int) {

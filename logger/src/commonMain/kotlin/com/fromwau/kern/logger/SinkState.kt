@@ -1,16 +1,22 @@
 package com.fromwau.kern.logger
 
 /** Where an [InstalledSink] is in its life, as [InstalledSink.state] shows it. */
-public enum class SinkState {
+public sealed interface SinkState {
     /** In its logger's config, taking entries. */
-    Active,
+    public data object Active : SinkState
 
-    /** Removed from the config, still writing what it had queued; added back now, it is Active again. */
-    Draining,
+    /**
+     * Removed from the config, still writing what it had queued. Added back now, it is Active again, unless its last
+     * close has begun: then the sink gets a new handle.
+     */
+    public data object Draining : SinkState
 
-    /** Removed, done writing and closed for good; adding the sink back gives it a new handle. */
-    Closed,
+    /** Removed for good: adding the sink back gives it a new handle. */
+    public sealed interface Done : SinkState {
+        /** Done writing and closed. */
+        public data object Closed : Done
 
-    /** Removed, and one write ran five seconds without returning, so the logger let go of it; what it held is lost. */
-    Abandoned,
+        /** One call into it ran for five seconds or more, so the logger let go of it; what it held is lost. */
+        public data object Abandoned : Done
+    }
 }

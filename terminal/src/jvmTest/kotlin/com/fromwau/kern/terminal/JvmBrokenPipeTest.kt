@@ -1,5 +1,7 @@
 package com.fromwau.kern.terminal
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.toEscapedString
 import com.fromwau.kern.result.errorOrNull
@@ -68,18 +70,25 @@ object JvmCopyRecordsChild {
     }
 }
 
-/** The program [JvmBrokenPipeTest] starts to write raw bytes: [RAW_BYTES] through `out(bytes)`, then as a name. */
+/** The program [JvmBrokenPipeTest] starts to write raw bytes: [RAW_BYTES] through `out(bytes)`, then [NAME_BYTES]. */
 object JvmRawBytesChild {
     @JvmStatic
     fun main(args: Array<String>) {
         val terminal = defaultTerminal()
         terminal.out(RAW_BYTES)
-        terminal.out(OsString.fromEncodedBytesOrNull(RAW_BYTES) ?: error("not a name here"))
+        terminal.out(OsString.fromEncodedBytesOrNull(NAME_BYTES) ?: error("not a name here"))
     }
 }
 
 /** `caf`, then 0xE9, which is no UTF-8 on its own, then a NUL: the bytes `find -print0` writes for such a name. */
 private val RAW_BYTES = byteArrayOf('c'.code.toByte(), 'a'.code.toByte(), 'f'.code.toByte(), 0xE9.toByte(), 0)
+
+/** A name that is no UTF-8 with its NUL: [RAW_BYTES], or on Windows, whose names are WTF-8, `caf`, a lone surrogate. */
+private val NAME_BYTES = if (hostOs == HostOs.Windows) {
+    byteArrayOf('c'.code.toByte(), 'a'.code.toByte(), 'f'.code.toByte(), 0xED.toByte(), 0xA0.toByte(), 0x80.toByte(), 0)
+} else {
+    RAW_BYTES
+}
 
 class JvmBrokenPipeTest {
     @Test
@@ -94,7 +103,7 @@ class JvmBrokenPipeTest {
             if (!process.waitFor(30, TimeUnit.SECONDS)) fail("the child did not exit")
 
             assertEquals(0, process.exitValue(), process.errorStream.bufferedReader().readText())
-            assertContentEquals(RAW_BYTES + RAW_BYTES, output)
+            assertContentEquals(RAW_BYTES + NAME_BYTES, output)
         } finally {
             process.destroyForcibly()
         }
@@ -104,7 +113,7 @@ class JvmBrokenPipeTest {
     fun `find -print0 output read as NUL records comes name by name with its exact bytes`() {
         val child = javaCommand(JvmNulRecordsChild::class).joinToString(" ") { it.shellQuoted() }
         val input = "printf 'a b\\000caf\\351\\000new\\nline\\000\\000last'"
-        val process = ProcessBuilder("sh", "-c", "$input | timeout -s KILL 60 $child").start()
+        val process = startPiped(input, child)
         try {
             val output = process.inputStream.bufferedReader().readText()
             if (!process.waitFor(90, TimeUnit.SECONDS)) fail("the child did not exit")
@@ -123,20 +132,21 @@ class JvmBrokenPipeTest {
     @Test
     fun `records written back with their separator copy the input byte for byte as head -z does`() {
         val child = javaCommand(JvmCopyRecordsChild::class).joinToString(" ") { it.shellQuoted() }
-        for ((input, bytes) in listOf("printf 'a\\000b'" to "a\u0000b", "printf 'a\\000b\\000'" to "a\u0000b\u0000")) {
-            val headZ = ProcessBuilder("sh", "-c", "$input | head -z").start()
-            val process = ProcessBuilder("sh", "-c", "$input | timeout -s KILL 60 $child").start()
+        // The bytes GNU `head -z` gives, written out as macOS's head has no -z.
+        val headZOutputs = mapOf(
+            "printf 'a\\000b'" to "a\u0000b",
+            "printf 'a\\000b\\000'" to "a\u0000b\u0000",
+        )
+        for ((val input = key, val bytes = value) in headZOutputs) {
+            val process = startPiped(input, child)
             try {
-                val expected = headZ.inputStream.readAllBytes()
                 val output = process.inputStream.readAllBytes()
                 if (!process.waitFor(90, TimeUnit.SECONDS)) fail("the child did not exit")
 
                 assertEquals(0, process.exitValue(), process.errorStream.bufferedReader().readText())
                 assertContentEquals(bytes.encodeToByteArray(), output, input)
-                assertContentEquals(expected, output, input)
             } finally {
                 process.destroyForcibly()
-                headZ.destroyForcibly()
             }
         }
     }
@@ -144,7 +154,7 @@ class JvmBrokenPipeTest {
     @Test
     fun `the first line of an input that never ends comes and the program ends as head -n 1 does`() {
         val child = javaCommand(JvmFirstLineChild::class).joinToString(" ") { it.shellQuoted() }
-        val process = ProcessBuilder("sh", "-c", "yes | timeout -s KILL 60 $child").start()
+        val process = startPiped("yes", child)
         try {
             val output = process.inputStream.bufferedReader().readText()
             if (!process.waitFor(90, TimeUnit.SECONDS)) fail("the child did not exit")
@@ -176,10 +186,31 @@ class JvmBrokenPipeTest {
             assertEquals("line", first)
             assertEquals(0, process.exitValue(), stderrFile.readText())
             // The last line: a JVM option picked up from the environment may print a line first.
-            assertEquals("Unknown Out Broken pipe java.io.IOException", stderrFile.readLines().lastOrNull())
+            val message = if (hostOs == HostOs.Windows) "The pipe is being closed" else "Broken pipe"
+            assertEquals("Unknown Out $message java.io.IOException", stderrFile.readLines().lastOrNull())
         } finally {
             process.destroyForcibly()
             stderrFile.delete()
         }
+    }
+
+    /**
+     * Starts `input | child` in a shell. After 60 s it is killed with every process it started, so a read of its output
+     * ends: killing the shell alone leaves the child holding the pipe. No `timeout`, which macOS lacks.
+     */
+    private fun startPiped(
+        input: String,
+        child: String,
+    ): Process {
+        val process = ProcessBuilder("sh", "-c", "$input | $child").start()
+        val watchdog = Thread {
+            if (!process.waitFor(60, TimeUnit.SECONDS)) {
+                process.descendants().forEach { it.destroyForcibly() }
+                process.destroyForcibly()
+            }
+        }
+        watchdog.isDaemon = true
+        watchdog.start()
+        return process
     }
 }

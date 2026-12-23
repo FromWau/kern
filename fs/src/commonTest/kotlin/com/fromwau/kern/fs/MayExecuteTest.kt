@@ -78,16 +78,20 @@ class MayExecuteTest {
         assertEquals(Ok(false), runnable.mayExecute(), "$runnable")
     }
 
-    /** A regular file on a mount listed `noexec` in `/proc/self/mounts`, with a mode that lets everyone run it. */
+    /**
+     * A regular file on a device mounted `noexec` in `/proc/self/mounts`, with a mode that lets everyone run it. Pseudo
+     * file systems such as `/proc` and `/sys` have no device and are left out, as their listings are long to stat.
+     */
     private fun runnableLookingFileOnNoexecMount(): Path? {
         val mounts = Path("/proc/self/mounts").readText(maxBytes = 1_048_576).getOrNull() ?: return null
         val noexec = mounts
             .lineSequence()
             .map { it.split(' ') }
-            .filter { fields -> fields.size > 3 && "noexec" in fields[3].split(',') && '\\' !in fields[1] }
+            .filter { fields -> fields.size > 3 && fields[0].startsWith("/dev/") }
+            .filter { fields -> "noexec" in fields[3].split(',') && '\\' !in fields[1] }
             .map { fields -> Path(fields[1]) }
         return noexec
-            .flatMap { mount -> mount.list().getOrNull().orEmpty() }
+            .flatMap { mount -> mount.list().getOrNull().orEmpty().take(ENTRIES_LOOKED_AT) }
             .firstOrNull { entry ->
                 val info = entry.info().getOrNull()
                 info?.type == FileType.Regular && (info.permissions?.bits ?: 0) and ALL_EXECUTE == ALL_EXECUTE
@@ -96,5 +100,6 @@ class MayExecuteTest {
 
     private companion object {
         const val ALL_EXECUTE = 0b001_001_001
+        const val ENTRIES_LOOKED_AT = 100
     }
 }

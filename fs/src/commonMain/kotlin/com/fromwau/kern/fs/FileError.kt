@@ -408,9 +408,10 @@ public sealed interface FileError : ResultError {
     }
 
     /**
-     * The folder a [Writer] was made for is no longer at [path], its real path: it was moved or deleted, or another
-     * folder or a link stands there now. Nothing was done, unless a write was under way: what it leaves is in the
-     * folder the root went to, as [Writer.writeStreamed] describes.
+     * The folder at [path] is not the one it was. For a [WalkEntry.File], the folder the walk saw it in was moved or is
+     * a link by now, and nothing was read. For a [Writer], the folder it was made for is no longer at [path], its real
+     * path: it was moved or deleted, or another folder or a link stands there now. Nothing was done, unless a write was
+     * under way: what it leaves is in the folder the root went to, as [Writer.writeStreamed] describes.
      */
     public data class FolderReplaced(override val path: Path) : FileError {
         override fun toString(): String = printed("FolderReplaced", "path" to path)
@@ -677,9 +678,10 @@ public enum class NameProblem {
     LinksToItself,
 
     /**
-     * A symlink target such as `C:notes.txt`, relative to a drive's current folder, which Windows stores as the
-     * absolute path that folder gives when the link is made rather than as given. Refused on Windows only; elsewhere
-     * it is one plain name.
+     * On Windows, a name or a symlink target that reads as relative to a drive's current folder, such as `C:notes.txt`
+     * or `c:`; elsewhere it is one plain name. As a name, which [nameProblem] and [relativePathProblem] refuse, it
+     * would leave the folder it is joined to. As a link's target, refused under WASI on a Windows host too, Windows
+     * would store the absolute path that folder gives when the link is made rather than the one given.
      */
     DriveRelative,
 }
@@ -726,9 +728,8 @@ public enum class AtomicRefusal {
 /**
  * What is at a path. A FIFO, a device or a socket is told apart where the platform says what it is: Linux, Apple, and
  * the JVM on a file system with unix attributes. Android reads the same attribute, which has not been tested on a
- * device. Windows native, unverified there, calls a device such as `NUL` or `COM1` a [CharacterDevice] and a named
- * pipe a [Fifo], and looking one up opens it, so looking up a named pipe connects to its server. Elsewhere each of
- * them is [Other].
+ * device. Windows native calls a device such as `NUL` a [CharacterDevice] and a named pipe a [Fifo], and looking one
+ * up opens it, so looking up a named pipe connects to its server. Elsewhere each of them is [Other].
  */
 public enum class FileType {
     Regular,
@@ -820,13 +821,12 @@ internal class NativeUnavailableFailure(
 ) : IOException("kern cannot call the system's C library here: $why")
 
 /**
- * What [this] failure at [path] says went wrong, or [SystemCause.Loop] where it names no cause and looking [path] up
- * follows symlinks round: the JVM reports a loop at the last name or in a folder above it as a bare
- * FileSystemException.
+ * What [this] failure at [path] says went wrong, or where it names no cause what [linkFailure] finds: the JVM reports a
+ * loop at the last name or in a folder above it, and on Windows a link above the root, as a bare FileSystemException.
  */
 internal fun Throwable?.causeAt(path: Path): SystemCause {
     val cause = this?.ioCause() ?: SystemCause.Other
-    return if (cause == SystemCause.Other && path.linksGoRound()) SystemCause.Loop else cause
+    return if (cause == SystemCause.Other) path.linkFailure() ?: cause else cause
 }
 
 /**
@@ -839,10 +839,19 @@ internal fun writeFailed(
     at: FailedAt? = null,
 ): FileError.WriteFileError {
     if (failure is LinkNotPutBack) return restoreFailed(path, failure.failure, backup = null)
+    if (failure is LinkTargetRefused) return failure.refusal
     return failure.unsupportedAt(path)
         ?: failure.notUtf8At(path)
         ?: FileError.WriteFailed(path, failure.causeAt(at?.path ?: path), failure, at.unlessAt(path))
 }
+
+/**
+ * The system stored another target than the one asked for a new link, which kern then removed again: [refusal] says
+ * why the target was refused.
+ */
+internal class LinkTargetRefused(
+    val refusal: FileError.InvalidName,
+) : IOException(refusal.toString())
 
 /**
  * A move removed the link to a folder at its target to replace it, as Windows native has to, then failed, and putting
@@ -874,7 +883,7 @@ internal fun restoreFailed(
     failure: Exception,
     backup: Path?,
 ): FileError.RestoreFailed {
-    val (located, at) = failure.located()
+    (val located = failure, val at) = failure.located()
     return FileError.RestoreFailed(path, located.ioCause(), located, backup, at.unlessAt(path))
 }
 
@@ -909,9 +918,12 @@ internal inline fun <T> failingAt(
     throw LocatedFailure(at, e)
 }
 
+/** A [failure] and the spot it was made on when [failingAt] named one. */
+internal data class Located(val failure: Exception, val at: FailedAt?)
+
 /** The failure this exception stands for, and the spot it was made on when [failingAt] named one. */
-internal fun Exception.located(): Pair<Exception, FailedAt?> =
-    if (this is LocatedFailure) failure to at else this to null
+internal fun Exception.located(): Located =
+    if (this is LocatedFailure) Located(failure, at) else Located(this, null)
 
 /** The cause [failure] stands for, read from its type alone, as every fs call that reports one types it. */
 @InternalKernApi
@@ -961,7 +973,7 @@ internal inline fun writeEvery(
  * A failed call kern made to the OS itself on [path], typed from the error code that call set, in [words]; [errno] is
  * that code where it was the C library's errno, and [cause] the platform's own exception where kern typed that one.
  */
-internal class OsCallFailure(
+internal open class OsCallFailure(
     val ioCause: SystemCause,
     val path: Path,
     val words: String,

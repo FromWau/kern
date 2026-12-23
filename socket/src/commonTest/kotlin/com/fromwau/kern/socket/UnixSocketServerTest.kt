@@ -244,7 +244,7 @@ class UnixSocketServerTest {
     @Test
     fun `what the peer wrote before it hung up is read whole though our own bytes were left unread`() =
         runBlocking<Unit> {
-            val (client, peer) = connectedPair()
+            (val client, val peer) = connectedPair()
             // The peer never reads, so it closes with these in its queue, and Linux then resets our end.
             val flood = async(Dispatchers.IO) { writeUntilRefused(client) }
 
@@ -261,7 +261,7 @@ class UnixSocketServerTest {
 
     @Test
     fun `a peer that writes and hangs up is read to its last line and then is closed`() = runBlocking<Unit> {
-        val (client, peer) = connectedPair()
+        (val client, val peer) = connectedPair()
 
         peer.write("bye\n".encodeToByteArray()).assertSuccess()
         peer.close()
@@ -272,7 +272,7 @@ class UnixSocketServerTest {
 
     @Test
     fun `cancelling a read waiting on a quiet peer returns at once and hangs up on the peer`() = runBlocking<Unit> {
-        val (client, peer) = connectedPair()
+        (val client, val peer) = connectedPair()
         val reader = launch(Dispatchers.IO) { val _ = client.readLine() }
         delay(WAITING)
 
@@ -352,12 +352,14 @@ class UnixSocketServerTest {
         assertEquals(Err(SocketError.Closed), withTimeout(SETTLE) { second.readLine() })
     }
 
+    private data class Connected(val client: UnixSocket, val peer: UnixSocket)
+
     /** A client connected to a server of this test's own, and the server's end of it. */
-    private suspend fun connectedPair(): Pair<UnixSocket, UnixSocket> {
+    private suspend fun connectedPair(): Connected {
         val server = UnixSocketServer.listen(path).assertSuccess().also(opened::add)
         val client = UnixSocket.connect(path).assertSuccess().also(opened::add)
         val peer = withTimeout(SETTLE) { server.accept() }.assertSuccess().also(opened::add)
-        return client to peer
+        return Connected(client, peer)
     }
 
     private suspend fun writeUntilRefused(socket: UnixSocket): SocketError {

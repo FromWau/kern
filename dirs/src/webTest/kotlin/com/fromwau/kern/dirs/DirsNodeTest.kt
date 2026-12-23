@@ -1,7 +1,12 @@
+@file:OptIn(InternalKernApi::class, ExperimentalWasmJsInterop::class)
+
 package com.fromwau.kern.dirs
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.isSuccess
+import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -15,11 +20,12 @@ class DirsNodeTest {
     }
 
     @Test
-    fun `a folder of this user with mode 0700 is private and with 0755 is not`() {
+    fun `a folder of this user with mode 0700 is private where users have ids and with 0755 is not`() {
         val folder = nodeMakeTempFolder()
         try {
             nodeChmod(folder, 0b111_000_000)
-            assertTrue(isPrivateFolder(Path(folder)))
+            // Windows has no user id to match the owner against, so isPrivateFolder cannot tell and answers false.
+            assertEquals(hostOs != HostOs.Windows, isPrivateFolder(Path(folder)))
             nodeChmod(folder, 0b111_101_101)
             assertFalse(isPrivateFolder(Path(folder)))
         } finally {

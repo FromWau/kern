@@ -2,9 +2,9 @@ package com.fromwau.kern.fs
 
 /**
  * The target that the first [length] bytes of a Windows symlink's or junction's reparse data name: the substitute
- * name, as stored when relative and in its Win32 spelling otherwise. Null for any other kind of reparse point, or data
- * too short for its names. Plain byte arithmetic, so it is tested on every target although only Windows native reads
- * such data.
+ * name, as stored when relative and behind the verbatim prefix otherwise. Null for any other kind of reparse point, or
+ * data too short for its names. Plain byte arithmetic, so it is tested on every target although only Windows native
+ * reads such data.
  */
 internal fun linkTargetOf(
     data: ByteArray,
@@ -19,22 +19,12 @@ internal fun linkTargetOf(
     if (start + bytes > length) return null
     val substitute = CharArray(bytes / 2) { data.uShortAt(start + it * 2).toChar() }.concatToString()
     val relative = tag == LinkTag.Symlink && data.uIntAt(ReparseField.SymlinkFlags.at) and SYMLINK_FLAG_RELATIVE != 0u
-    return if (relative) substitute else inWin32Spelling(substitute)
+    return if (relative) substitute else verbatimSpelling(substitute)
 }
 
-/**
- * The Win32 spelling of the NT path [nt]: `\??\C:\x` reads `C:\x`, `\??\UNC\server\share` reads `\\server\share`, any
- * other `\??\x` reads `\\?\x`, and a path without the `\??\` prefix is kept as is.
- */
-private fun inWin32Spelling(nt: String): String {
-    if (!nt.startsWith(NT_PREFIX)) return nt
-    val rest = nt.removePrefix(NT_PREFIX)
-    return when {
-        rest.startsWith(NT_UNC_FOLDER) -> "\\\\" + rest.removePrefix(NT_UNC_FOLDER)
-        rest.length >= 2 && rest[1] == ':' -> rest
-        else -> VERBATIM_PREFIX + rest
-    }
-}
+/** The NT path [nt] as Rust reads a link: its `\??\` prefix becomes the verbatim `\\?\`; any other path is kept. */
+private fun verbatimSpelling(nt: String): String =
+    if (nt.startsWith(NT_PREFIX)) VERBATIM_PREFIX + nt.removePrefix(NT_PREFIX) else nt
 
 /** Whether the reparse [data] is a junction's. */
 internal fun isJunctionData(data: ByteArray): Boolean =
@@ -76,4 +66,3 @@ private const val REPARSE_HEADER_BYTES = 16
 private const val SYMLINK_FLAG_RELATIVE = 1u
 
 private const val NT_PREFIX = "\\??\\"
-private const val NT_UNC_FOLDER = "UNC\\"

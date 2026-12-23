@@ -66,7 +66,7 @@ fun AppDirs.install(
     cache.writer().bind().use { packages ->
         packages.createDirectoryAtomically("$name/$version") { stage ->
             // A name such as ../evil is InvalidRelativePath, written nowhere, and the stage then goes.
-            for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
+            for ((val file = key, val bytes = value) in files) stage.writeBytes(file, bytes).bind()
         }.bind()
     }
 }
@@ -88,7 +88,7 @@ fun AppDirs.installLeavingOut(
 ): EmptyResult<FileError> = result {
     cache.writer().bind().use { packages ->
         packages.createDirectoryAtomically("$name/$version") { stage ->
-            for ((file, bytes) in files) {
+            for ((val file = key, val bytes = value) in files) {
                 stage.writeBytes(file, bytes).onError { failure ->
                     if (failure is FileError.NameRefused) {
                         println("left out $file: $failure")
@@ -113,7 +113,7 @@ fun AppDirs.installLeavingOut(
 fun AppDirs.installHooks(hooks: Map<String, String>): EmptyResult<FileError> = result {
     data.writer().bind().use { tools ->
         tools.createDirectoryAtomically("tool") { stage ->
-            for ((name, script) in hooks) {
+            for ((val name = key, val script = value) in hooks) {
                 stage.writeText("hooks/$name", script, executable = true)
                     .onError { println("hooks/$name not written: $it") }
                     .bind()
@@ -141,7 +141,7 @@ suspend fun AppDirs.installLocked(
         (cache / "packages").writer().bind().use { packages ->
             locks.awaitLock("$name/$version.lock", wait = 30.seconds) {
                 packages.createDirectoryAtomically("$name/$version") { stage ->
-                    for ((file, bytes) in files) stage.writeBytes(file, bytes).bind()
+                    for ((val file = key, val bytes = value) in files) stage.writeBytes(file, bytes).bind()
                 }.orElse { failure ->
                     val installed = failure is FileError.AlreadyExists && failure.type == FileType.Directory
                     if (installed) Ok(Unit) else Err(failure)
@@ -257,6 +257,10 @@ You do not need this part on a first read. Come back when a folder, move or link
 - A folder replaces only an empty folder, where the OS allows it.
 - A folder moved onto anything else is `NotADirectory` naming `target` with what is there: `Regular` for a file,
   `Symlink` for any symlink.
+- A symlink to a folder named with a trailing separator, `link/`, is `WriteFailed` with `SystemCause.NotFound`, both
+  as the source of a move to where a folder could go and as the `target` of a folder. No folder is made then.
+- A file or a symlink moved to `name/` where no folder is fails the same way. Where `name/` cannot be looked up, or a
+  level above it is no folder, that is the error.
 - A failure making `target`'s folders is what `createDirectories()` returns.
 - A missing source is `NotFound` before any folder is made.
 - A source or `target` whose last name is `.` or `..` is `InvalidName` with `DotName`, as POSIX `rename` refuses it.
@@ -265,14 +269,17 @@ You do not need this part on a first read. Come back when a folder, move or link
 **Removing and listing:**
 
 - `delete()` of a path nothing is at is `NotFound`.
+- `delete()` and `deleteRecursively()` of a symlink to a folder named with a trailing separator, `link/`, are
+  `WriteFailed` with `SystemCause.NotFound`. The link and the folder it leads to stay as they are, unlike with
+  `rm -rf link/`, which empties the folder.
 - `deleteRecursively()` counts what is already gone as removed, so a missing path is `Ok`, while an empty path is
   still `NotFound`.
 - `deleteRecursively()` stops at the first entry it cannot remove and returns that failure. That can leave part of
   the tree behind.
-- On Linux, macOS, iOS and the JVM, `deleteRecursively()` holds each folder open and removes its entries by name in
-  it, as `rm -rf` does. A folder swapped for a symlink meanwhile never leads it into the link's target, and a tree
-  deeper than `PATH_MAX` is removed too. On Android, Windows and Node.js it reaches each folder by its path, so
-  neither holds there.
+- On Linux, macOS, iOS, the JVM and Android, `deleteRecursively()` holds each folder open and removes its entries by
+  name in it, as `rm -rf` does. A folder swapped for a symlink meanwhile never leads it into the link's target, and a
+  tree deeper than `PATH_MAX` is removed too. On Windows and Node.js, and on Android without `/proc`, it reaches each
+  folder by its path, so neither holds there.
 - A folder with entries that it may not list is `Inaccessible`.
 - A path whose last name is `.` or `..`, such as `dir / "sub" / ".."`, is `InvalidName` with `DotName` for both
   `delete()` and `deleteRecursively()`, as POSIX `rmdir` and `rm` refuse it. Nothing is removed, so a user-typed `..`
@@ -283,8 +290,12 @@ You do not need this part on a first read. Come back when a folder, move or link
 
 **Symlinks:**
 
-- `createSymlink` stores `target` as given, a missing one included. On Windows a drive-relative `target` such as
-  `C:notes.txt` is `InvalidName` with `DriveRelative`, since Windows would store it as absolute.
+- `createSymlink` stores `target` as given, a missing one included, but Windows stores each `/` as `\`, so `sub/b.txt`
+  reads back as `sub\b.txt`. Windows native also stores an absolute `target` of 260 units or more behind `\\?\`.
+  One rooted on no drive, such as `\name`, that long once the drive of the link is put before it is stored so on that
+  drive.
+- On Windows a drive-relative `target` such as `C:notes.txt` is `InvalidName` with `DriveRelative`, since Windows
+  would store it as absolute.
 - Anything at `link` is `AlreadyExists`.
 - It creates no folder, so a missing one is `WriteFailed` with the cause `NotFound`.
 - `readSymlink()` gives what a link holds, as written. Anything else is `NotASymlink` naming what is there.

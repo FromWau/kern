@@ -6,6 +6,7 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.cutToPrint
 import com.fromwau.kern.path.encodedBytes
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.path.hostFlavour
 import com.fromwau.kern.path.isRefusedAsNotWtf8
@@ -18,9 +19,10 @@ import com.fromwau.kern.text.oneNameProblem
  * What keeps this string from being one name in a folder, such as a file name a user typed, or null when it can be
  * one. The empty string is [NameProblem.Empty], while a name of spaces is one name, as POSIX has it. `/` is
  * [NameProblem.Separator] on every platform, and `\` on Windows only, where it separates names. Half of a surrogate
- * pair on its own is [NameProblem.UnpairedSurrogate]. A name longer than 255 bytes in UTF-8 is [NameProblem.TooLong],
- * once every other check has passed. Last, a name shaped like a copy a write leaves beside its file, such as
- * `.notes.md.<id>.tmp`, is [NameProblem.LeftoverName]. Only the string is inspected: nothing is looked up.
+ * pair on its own is [NameProblem.UnpairedSurrogate]. A name longer than 255 bytes in UTF-8 is [NameProblem.TooLong].
+ * On Windows a name that reads as a drive, such as `c:` or `c:y`, is [NameProblem.DriveRelative], since `dir / name`
+ * would leave `dir`. Last, a name shaped like a copy a write leaves beside its file, such as `.notes.md.<id>.tmp`, is
+ * [NameProblem.LeftoverName]. Only the string is inspected: nothing is looked up.
  *
  * ```kotlin
  * name.nameProblem()?.let { return println("not a file name: $it") }
@@ -39,14 +41,28 @@ public fun String.nameProblem(staged: Boolean = false): NameProblem? =
  * [NameProblem.UnpairedSurrogate], since such a name is not text to begin with. On Windows, units that are not WTF-8,
  * as a record read from a byte stream may hold, are [NameProblem.NotWtf8].
  */
-public fun OsString.nameProblem(staged: Boolean = false): NameProblem? = plainNameProblem()
+public fun OsString.nameProblem(staged: Boolean = false): NameProblem? = nameProblem(staged, hostFlavour)
+
+/** [nameProblem] by the rules of [flavour]. */
+internal fun OsString.nameProblem(
+    staged: Boolean,
+    flavour: Flavour,
+): NameProblem? = plainNameProblem(flavour)
+    ?: NameProblem.DriveRelative.takeIf { readsAsDrive(flavour) }
     ?: NameProblem.TooLongToStage.takeIf { staged && isTooLongToStage() }
     ?: NameProblem.LeftoverName.takeIf { isLeftoverName() }
+
+/** Whether this one name reads as a drive under [flavour], as `c:y` does on Windows, so a join leaves the folder. */
+private fun OsString.readsAsDrive(flavour: Flavour): Boolean =
+    flavour == Flavour.Windows && !(Path("", flavour) / this).startsInWorkingDirectory
 
 /** Whether this name leaves no room for the link or claim a stage makes beside it, as [MAX_STAGED_NAME_BYTES] says. */
 internal fun OsString.isTooLongToStage(): Boolean = byteSize() > MAX_STAGED_NAME_BYTES
 
-/** [nameProblem] without [NameProblem.LeftoverName], for a name that is looked at or removed rather than made. */
+/**
+ * [nameProblem] without [NameProblem.DriveRelative] and [NameProblem.LeftoverName], for a name that is looked at or
+ * removed rather than made.
+ */
 internal fun OsString.plainNameProblem(flavour: Flavour = hostFlavour): NameProblem? {
     val units = encodedBytes()
     return when {
@@ -61,7 +77,7 @@ internal fun OsString.plainNameProblem(flavour: Flavour = hostFlavour): NameProb
     }
 }
 
-/** [String.nameProblem] without [NameProblem.LeftoverName]. */
+/** [String.nameProblem] without [NameProblem.DriveRelative] and [NameProblem.LeftoverName]. */
 internal fun String.plainNameProblem(): NameProblem? = unpairedSurrogateOrNull() ?: OsString(this).plainNameProblem()
 
 /**
@@ -90,9 +106,10 @@ private fun Byte.isSeparator(flavour: Flavour = hostFlavour): Boolean =
  * those are part of a name. Any other string is split at each `/`, and the first name [nameProblem] refuses is
  * [RelativePathProblem.BadName], so `a/../b` is `..` as [NameProblem.DotDot], `a//b` and `bin/` hold an empty name,
  * [NameProblem.Empty], and a `\` inside a name is [NameProblem.Separator] on Windows. The empty string is one empty
- * name, `BadName(0, "", Empty)`, a name longer than 255 bytes in UTF-8 is [NameProblem.TooLong], and a name shaped like
- * a write's leftover is [NameProblem.LeftoverName]: [Writer] calls that make an entry refuse it, while those that read
- * or remove one take it.
+ * name, `BadName(0, "", Empty)`, and a name longer than 255 bytes in UTF-8 is [NameProblem.TooLong]. A drive after the
+ * start, as in `sub/c:y`, is [NameProblem.DriveRelative] on Windows, and a name shaped like a write's leftover is
+ * [NameProblem.LeftoverName]: [Writer] calls that make an entry refuse both, while those that read or remove one take
+ * them.
  *
  * @param staged judges the last name as `nameProblem(staged = true)` does, so a path for one of the calls
  *   [MAX_STAGED_NAME_BYTES] lists is [NameProblem.TooLongToStage] when its last name is past it.
@@ -170,7 +187,7 @@ internal fun OsString.namesCutToPrint(): String = namesBetweenSlashes().joinToSt
 
 /** This path's root as written, its separators as they are and each name in it, such as a UNC share, [cutToPrint]. */
 private fun Path.rootCutToPrint(): String {
-    val units = ancestors().last().encodedBytes()
+    val units = root().encodedBytes()
     return buildString {
         var start = 0
         for (end in 0..units.size) {
@@ -227,10 +244,16 @@ internal fun Path.byNames(): Path {
             !hasRoot -> kept += PARENT_DIR
         }
     }
-    val start = ancestors().last()
+    val start = root()
     if (kept.isEmpty() && start.components().isEmpty()) return Path(".")
-    return kept.fold(start) { path, name -> path / name }
+    return kept.fold(start) { path, name -> path.entry(name) }
 }
 
-/** This relative path as a [Writer] takes a name: its names joined by `/`. */
-internal fun Path.writerName(): OsString = steps().joinedBySlashes()
+/**
+ * This relative path as a [Writer] takes a name: its names joined by `/`, without the leading `.` a path has before a
+ * first name that reads as a drive, so a refusal tells of that name.
+ */
+internal fun Path.writerName(): OsString = steps().dropWhile { it == CURRENT_DIR }.joinedBySlashes()
+
+/** This name, as [writerName] gives it, as the relative path it came from. */
+internal fun OsString.asRelativePath(flavour: Flavour = hostFlavour): Path = Path("", flavour).entry(this)

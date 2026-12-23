@@ -33,6 +33,8 @@ public sealed interface SentryError : ResultError {
  * - [breadcrumbs]: the trail of what happened, attached to the next event.
  * - [logs]: Sentry Logs, sent only when your app sets `options.logs.enabled = true`.
  *
+ * The sink's [SinkConfig.level] and [SinkConfig.tags] decide before that which entries it gets at all.
+ *
  * ```kotlin
  * Sentry.init { options ->
  *     options.dsn = "https://<key>@<org>.ingest.sentry.io/<project>"
@@ -72,7 +74,7 @@ public class SentrySink(
     public val user: String? = null,
     override val onFailure: SinkFailure = SinkFailure.Drop(backoff = Duration.ZERO),
     override val capacity: Int = 10_000,
-    override val drop: DropPolicy = DropPolicy.OLDEST,
+    override val drop: DropPolicy = DropPolicy.LeastSevere,
 ) : LogSink {
     @OptIn(InternalKernApi::class)
     override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> {

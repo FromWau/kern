@@ -13,14 +13,10 @@ class NodeLockPlatformTest {
     }
 
     @Test
-    fun `a Node on Linux or macOS defers to the node ffi check`() {
+    fun `a Node on Linux, macOS or Windows defers to the node ffi check`() {
         val injected = NativeUnavailable.FfiDenied
         assertEquals(injected, nodeLockUnavailable(HostOs.Linux) { injected })
-        assertEquals(injected, nodeLockUnavailable(HostOs.MacOs) { injected })
-    }
-
-    @Test
-    fun `a Node on Windows takes no lock`() {
-        assertEquals(NativeUnavailable.NodeOnWindows, nodeLockUnavailable(HostOs.Windows))
+        assertEquals(injected, nodeLockUnavailable(HostOs.Apple.MacOs) { injected })
+        assertEquals(injected, nodeLockUnavailable(HostOs.Windows) { injected })
     }
 }

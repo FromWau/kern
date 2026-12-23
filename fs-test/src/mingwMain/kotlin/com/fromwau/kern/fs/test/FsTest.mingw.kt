@@ -14,5 +14,6 @@ import kotlinx.cinterop.ExperimentalForeignApi
 public actual fun Path.mkfifo(): EmptyResult<FileError> {
     pathError()?.let { return Err(it) }
     parentsMade()?.let { return Err(it) }
-    return Err(FileError.WriteFailed(this, SystemCause.Other, UnsupportedOperationException("Windows has no FIFOs")))
+    val noFifos = UnsupportedOperationException("Windows has no FIFOs")
+    return Err(FileError.WriteFailed(this, SystemCause.Unsupported, noFifos))
 }

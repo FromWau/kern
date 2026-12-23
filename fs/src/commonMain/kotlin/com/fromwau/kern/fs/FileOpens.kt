@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
@@ -9,11 +10,10 @@ import kotlin.time.Instant
 
 /**
  * Opens the file at [path], following symlinks, for reading, throwing what the platform said when it will not open.
- * Anything at [path] but a regular file is refused with [NotRegularFileFailure], without waiting on a FIFO. Windows
- * native refuses it by looking it up before the open, so only a FIFO put there in between is waited on. With
+ * Anything at [path] but a regular file is refused with [NotRegularFileFailure], without waiting on a FIFO. With
  * [followLinks] false, a symlink at [path]'s last name is refused rather than followed, except on Windows native. With
  * [streams], a FIFO or a character device is opened too, waiting for a FIFO's writer; on Windows native a named pipe is
- * opened as its client, which does not wait, both by the lookup and by the open.
+ * opened as its client, which does not wait.
  */
 internal expect fun openFileSource(
     path: Path,
@@ -103,7 +103,7 @@ internal interface FileSink : RawSink {
     /** Sets the file's own permission bits to [bits]; a platform with none does nothing. */
     fun setPermissions(bits: Int)
 
-    /** What the open file is, as [Path.info] describes it, read from the file itself but on the JVM and Android. */
+    /** What the open file is, as [Path.info] describes it, read from the file itself where the platform can. */
     fun info(): FileInfo
 }
 
@@ -121,12 +121,25 @@ internal expect fun createHeldFile(
 /** An open kern refused because what is at the path is no regular file but a [type]. */
 internal class NotRegularFileFailure(val type: FileType) : IOException("not a regular file but a $type")
 
+/** Another file or a link took the name [path] between two looks at it, as a rotated log's does. */
+internal class ReplacedMeanwhile(
+    path: Path,
+    being: String = "opened",
+) : OsCallFailure(SystemCause.Other, path, "replaced while it was being $being")
+
+/** How often an open is tried in all while its file is replaced each time. */
+internal const val OPEN_ATTEMPTS = 4
+
+/** Whether an open that follows no link failed this way for what was put at the name since it was looked at. */
+internal fun Throwable?.isReplacedMeanwhile(): Boolean =
+    this is ReplacedMeanwhile || this?.ioCause() == SystemCause.Loop
+
 /**
  * What a write of [path] that failed this way answers: the refused open's own error, or [FileError.WriteFailed] naming
  * where it was refused when [failingAt] marked that.
  */
 internal fun Exception.writeError(path: Path): FileError.WriteFileError {
-    val (failure, at) = located()
+    (val failure, val at) = located()
     return (failure as? NotRegularFileFailure)?.let { FileError.NotRegularFile(path, it.type) }
         ?: writeFailed(path, failure, at)
 }

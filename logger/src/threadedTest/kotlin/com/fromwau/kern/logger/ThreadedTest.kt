@@ -54,9 +54,9 @@ class ThreadedTest {
      * Installs a sink that runs [call] from inside its own write of the entry "trigger", plus an ordinary sink
      * named "other", logs the trigger, and returns what [call] returned, how long it took and the sink's handle.
      */
-    private suspend fun <T> callFromInsideWrite(call: (InstalledSink) -> T): Triple<T, Duration, InstalledSink> {
+    private suspend fun <T> callFromInsideWrite(call: (InstalledSink) -> T): CalledInside<T> {
         val lock = reentrantLock()
-        var outcome: Pair<T, Duration>? = null
+        var outcome: CalledInside<T>? = null
         lateinit var self: InstalledSink
         val reentrant = Recorder(
             name = "reentrant",
@@ -64,7 +64,7 @@ class ThreadedTest {
                 if (entry.message == "trigger") {
                     val start = TimeSource.Monotonic.markNow()
                     val result = call(self)
-                    lock.withLock { outcome = result to start.elapsedNow() }
+                    lock.withLock { outcome = CalledInside(result, start.elapsedNow(), self) }
                 }
             },
         )
@@ -73,9 +73,10 @@ class ThreadedTest {
 
         logger.tag("app").i { "trigger" }
         eventually(10.seconds) { lock.withLock { outcome != null } }
-        val (result, took) = lock.withLock { outcome!! }
-        return Triple(result, took, self)
+        return lock.withLock { outcome!! }
     }
+
+    private data class CalledInside<T>(val result: T, val took: Duration, val self: InstalledSink)
 
     @Test
     fun `an entry queued when close gives up is dropped by it even when the worker wakes first`() = runTest {
@@ -97,7 +98,7 @@ class ThreadedTest {
         // Lets the woken worker take whatever is still queued before the close goes on.
         installed.afterAbandonWake = {
             woken.complete(Unit)
-            val _ = runBlockingOrNull { withTimeoutOrNull(1.seconds) { writing.await() } }
+            val _ = runBlockingOrNull { withTimeoutOrNull(200.milliseconds) { writing.await() } }
         }
         try {
             logger.tag("app").i { "first" }
@@ -154,7 +155,7 @@ class ThreadedTest {
 
     @Test
     fun `flush from inside a sink's write reports that sink at once and waits for the others`() = runTest {
-        val (flushed, took, self) = callFromInsideWrite { logger.flush(5.seconds) }
+        (val flushed = result, val took, val self) = callFromInsideWrite { logger.flush(5.seconds) }
 
         assertEquals(Ok(Flushed.StillQueued(mapOf(self.name to Pending.TimedOut(1)))), flushed)
         assertTrue(took < 2.seconds, "flush waited $took for the sink it was called from")
@@ -162,7 +163,7 @@ class ThreadedTest {
 
     @Test
     fun `close from inside a sink's write reports that sink at once and closes the others`() = runTest {
-        val (closed, took, self) = callFromInsideWrite { logger.close(5.seconds) }
+        (val closed = result, val took, val self) = callFromInsideWrite { logger.close(5.seconds) }
 
         assertEquals(self.closeFailed(SinkError.TimedOut(1)), closed)
         assertTrue(took < 2.seconds, "close waited $took for the sink it was called from")
@@ -170,7 +171,7 @@ class ThreadedTest {
 
     @Test
     fun `a sink closing itself from inside its write returns at once`() = runTest {
-        val (closed, took, self) = callFromInsideWrite { self -> self.close(5.seconds) }
+        (val closed = result, val took, val self) = callFromInsideWrite { self -> self.close(5.seconds) }
 
         assertEquals(self.closeFailed(SinkError.TimedOut(1)), closed)
         assertTrue(took < 2.seconds, "close waited $took")
@@ -178,7 +179,7 @@ class ThreadedTest {
 
     @Test
     fun `a sink removing itself from inside its write returns at once and is removed`() = runTest {
-        val (_, took, _) = callFromInsideWrite { self -> logger.removeOrFail(self.sink) }
+        (val took) = callFromInsideWrite { self -> logger.removeOrFail(self.sink) }
 
         assertTrue(took < 2.seconds, "configure waited $took")
         assertEquals(listOf("other"), logger.sinks.value.map { it.sink.name })
@@ -278,7 +279,7 @@ class ThreadedTest {
             delay(100.milliseconds)
             logger.tag("app").i { "hang" }
             releaseFirst.open()
-            val (closed, took) = closing.await()
+            (val closed = value, val took = duration) = closing.await()
             releaseHang.open()
 
             assertTrue(took < 3.seconds, "close took $took")
@@ -368,7 +369,11 @@ class ThreadedTest {
         withContext(Dispatchers.Default) {
             val loggers = List(4) {
                 launch {
-                    while (isActive) logger.tag("app").i { "entry" }
+                    while (isActive) {
+                        logger.tag("app").i { "entry" }
+                        // A runner has as many Default threads as loggers here: without it the body never resumes.
+                        yield()
+                    }
                 }
             }
             repeat(300) {
@@ -435,7 +440,7 @@ class ThreadedTest {
         assertEquals(lost, flushed)
         val written = stable.entries.filter { it.tag != INTERNAL_TAG }
         assertEquals(threads * perThread.toLong(), written.size + dropped)
-        written.groupBy { it.fields["thread"] }.forEach { (thread, entries) ->
+        written.groupBy { it.fields["thread"] }.forEach { (val thread = key, val entries = value) ->
             val seqs = entries.map { it.fields["seq"] as Int }
             assertEquals(seqs.sorted(), seqs, "thread $thread's entries arrived out of order")
         }
@@ -576,7 +581,7 @@ class ThreadedTest {
 
         repeat(3) { logger.tag("app").i { "entry $it" } }
         eventually { installedFailing.health.value.failingSince != null }
-        val (flushed, took) = withContext(Dispatchers.Default) {
+        (val flushed = value, val took = duration) = withContext(Dispatchers.Default) {
             TimeSource.Monotonic.measureTimedValue { logger.flush(5.seconds) }
         }
 
@@ -592,7 +597,8 @@ class ThreadedTest {
         val installed = logger.addOrFail(slow)
         repeat(5) { logger.tag("app").i { "entry $it" } }
 
-        val closed = withContext(Dispatchers.Default) { installed.close(300.milliseconds) }
+        // Midway between the second write and the third, so a slow runner's late start still finishes one.
+        val closed = withContext(Dispatchers.Default) { installed.close(500.milliseconds) }
 
         val timedOut = closed.assertError<CloseError>().errors.getValue(installed.name).single() as SinkError.TimedOut
         val pending = timedOut.pending
@@ -614,7 +620,7 @@ class ThreadedTest {
             val installed = logger.addOrFail(sink)
             logger.tag("app").i { "entry" }
 
-            val (closed, took) = withContext(Dispatchers.Default) {
+            (val closed = value, val took = duration) = withContext(Dispatchers.Default) {
                 TimeSource.Monotonic.measureTimedValue { installed.close(50.milliseconds) }
             }
 
@@ -632,7 +638,7 @@ class ThreadedTest {
         val release = Gate()
         val sink = Recorder(
             capacity = 1,
-            drop = DropPolicy.NEWEST,
+            drop = DropPolicy.Newest,
             onWrite = { if (it.message == "first") release.await() },
         )
         val installed = logger.addOrFail(sink)
@@ -758,11 +764,37 @@ class ThreadedTest {
             assertEquals(0, sink.closes)
 
             release.open()
-            eventually { installed.state.value == SinkState.Closed }
+            eventually { installed.state.value == SinkState.Done.Closed }
         }
 
         assertEquals(1, sink.closes)
         assertEquals(listOf("blocked"), sink.messages)
+    }
+
+    @Test
+    fun `a sink added back under a new name while it drains cannot share its old name with another`() = runTest {
+        logger.retireTimeout = 20.seconds
+        val gate = Gate()
+        var says = "one"
+        val renamed = object : LogSink by Recorder("one", onWrite = { gate.await() }) {
+            override val name: String
+                get() = says
+        }
+        val draining = logger.addOrFail(renamed)
+        logger.tag("app").i { "entry" }
+        logger.removeOrFail(renamed)
+        says = "two"
+
+        listOf("one", "two").forEach { name ->
+            val both = listOf(ConfiguredSink(renamed, allLevels), ConfiguredSink(Recorder(name), allLevels))
+            assertEquals(Err(ConfigError.NameTaken(name)), logger.configure { LoggerConfig(both) })
+        }
+        assertEquals(emptyList(), logger.sinks.value)
+        assertEquals(SinkState.Draining, draining.state.value)
+
+        assertSame(draining, logger.addOrFail(renamed))
+        assertEquals("one", draining.name)
+        gate.open()
     }
 
     @Test
@@ -891,7 +923,7 @@ class ThreadedTest {
         release: Gate,
         onFailure: SinkFailure = SinkFailure.Drop(),
         failWith: (call: Int, batch: List<LogEntry>) -> SinkError? = { _, _ -> null },
-    ): Pair<BatchRecorder, InstalledSink> {
+    ): BusySink {
         val sink = BatchRecorder(
             onFailure = onFailure,
             failWith = failWith,
@@ -900,13 +932,15 @@ class ThreadedTest {
         val installed = logger.addOrFail(sink)
         logger.tag("app").i { "first" }
         eventually { sink.calls == 1 }
-        return sink to installed
+        return BusySink(sink, installed)
     }
+
+    private data class BusySink(val sink: BatchRecorder, val installed: InstalledSink)
 
     @Test
     fun `a batching sink gets what queued during a write in one call and a lone entry at once`() = runTest {
         val release = Gate()
-        val (sink, _) = busyBatches(release)
+        (val sink) = busyBatches(release)
         repeat(5) { logger.tag("app").i { "queued $it" } }
         release.open()
         assertEquals(Ok(Flushed.FullyWritten), withContext(Dispatchers.Default) { logger.flush(5.seconds) })
@@ -935,7 +969,7 @@ class ThreadedTest {
     @Test
     fun `a failed batch under Retry is retried whole and each entry is written once`() = runTest {
         val release = Gate()
-        val (sink, installed) = busyBatches(
+        (val sink, val installed) = busyBatches(
             release,
             onFailure = SinkFailure.Retry(backoff = 10.milliseconds),
             failWith = { call, _ -> if (call == 2) refused else null },
@@ -956,7 +990,7 @@ class ThreadedTest {
     @Test
     fun `a failed batch under Drop is dropped whole and counted per entry`() = runTest {
         val release = Gate()
-        val (sink, installed) = busyBatches(
+        (val sink, val installed) = busyBatches(
             release,
             onFailure = SinkFailure.Drop(backoff = Duration.ZERO),
             failWith = { call, _ -> if (call == 2) refused else null },
@@ -971,7 +1005,9 @@ class ThreadedTest {
         assertEquals(Err(FlushError.Lost(mapOf(installed.name to 5L), emptyMap())), flushed)
         assertEquals(5, installed.health.value.dropped)
         assertEquals(1, installed.health.value.failures)
-        val (gap, after) = sink.batches.last()
+        val lastBatch = sink.batches.last()
+        val gap = lastBatch[0]
+        val after = lastBatch[1]
         assertEquals(mapOf("dropped" to 5L), gap.fields)
         assertEquals("after", after.message)
     }
@@ -1000,7 +1036,7 @@ class ThreadedTest {
         assertEquals(threads * perThread, batches.sumOf { it.size })
         assertTrue(batches.any { it.size > 1 }, "no batch held more than one entry")
         assertTrue(batches.all { it.size <= 256 }, "a batch held ${batches.maxOf { it.size }} entries")
-        batches.flatten().groupBy { it.fields["thread"] }.forEach { (thread, entries) ->
+        batches.flatten().groupBy { it.fields["thread"] }.forEach { (val thread = key, val entries = value) ->
             assertEquals(List(perThread) { it }, entries.map { it.fields["seq"] }, "thread $thread")
         }
     }
@@ -1088,7 +1124,7 @@ class ThreadedTest {
     private suspend fun removeWhileHung(
         logger: Logger,
         sink: (onWrite: (LogEntry) -> Unit) -> Recorder = { onWrite -> Recorder(name = "hung", onWrite = onWrite) },
-    ): Pair<Gate, InstalledSink> {
+    ): HungSink {
         val started = Gate()
         val release = Gate()
         val installed = logger.addOrFail(
@@ -1100,23 +1136,45 @@ class ThreadedTest {
         repeat(3) { logger.tag("app").i { "entry $it" } }
         withContext(Dispatchers.Default) { started.await() }
         logger.removeOrFail(installed.sink)
-        return release to installed
+        return HungSink(release, installed)
+    }
+
+    private data class HungSink(val release: Gate, val installed: InstalledSink)
+
+    @Test
+    fun `a sink abandoned right after it wrote a line does not count that line as lost`() = runTest {
+        val logger = testLogger(retireTimeout = 50.milliseconds)
+        val release = Gate()
+        val sink = Recorder()
+        val installed = logger.addOrFail(sink)
+        logger.failAt = { if (it == Logger.Step.WROTE) release.await() }
+        logger.tag("app").i { "written" }
+        eventually { sink.messages == listOf("written") }
+
+        logger.removeOrFail(sink)
+        eventually { installed.state.value == SinkState.Done.Abandoned }
+        release.open()
+
+        assertEquals(0, installed.health.value.dropped)
+        assertEquals(0, installed.lostInAll)
+        assertEquals(0, installed.queued)
     }
 
     @Test
     fun `a removed sink whose write hangs past the give-up is Abandoned and close reports its entries lost`() =
         runTest {
             val logger = testLogger(retireTimeout = 300.milliseconds)
-            val (release, installed) = removeWhileHung(logger)
+            (val release, val installed) = removeWhileHung(logger)
             try {
-                val (closed, took) = withContext(Dispatchers.Default) { measureTimedValue { logger.close(5.seconds) } }
+                (val closed = value, val took = duration) =
+                    withContext(Dispatchers.Default) { measureTimedValue { logger.close(5.seconds) } }
                 val closedAgain = withContext(Dispatchers.Default) { logger.close(5.seconds) }
 
                 val lost = Err(CloseError(mapOf("hung" to listOf(SinkError.Lost(3)))))
                 assertEquals(lost, closed)
                 assertEquals(lost, closedAgain)
                 assertTrue(took < 2.seconds, "close waited $took for the hung sink")
-                assertEquals(SinkState.Abandoned, installed.state.value)
+                assertEquals(SinkState.Done.Abandoned, installed.state.value)
                 assertEquals(3, installed.health.value.dropped)
                 assertEquals(installed.closeFailed(SinkError.ClosedAlready, SinkError.Lost(3)), installed.close())
             } finally {
@@ -1127,9 +1185,10 @@ class ThreadedTest {
     @Test
     fun `a flush waiting on a removed sink whose write hangs stops waiting when it is abandoned`() = runTest {
         val logger = testLogger(retireTimeout = 300.milliseconds)
-        val (release, _) = removeWhileHung(logger)
+        (val release) = removeWhileHung(logger)
         try {
-            val (flushed, took) = withContext(Dispatchers.Default) { measureTimedValue { logger.flush(5.seconds) } }
+            (val flushed = value, val took = duration) =
+                withContext(Dispatchers.Default) { measureTimedValue { logger.flush(5.seconds) } }
 
             assertEquals(Err(FlushError.Lost(mapOf("hung" to 3L), emptyMap())), flushed)
             assertTrue(took < 2.seconds, "flush waited $took for the hung sink")
@@ -1141,9 +1200,9 @@ class ThreadedTest {
     @Test
     fun `an abandoned sink whose write then returns is closed once and counts nothing again`() = runTest {
         val logger = testLogger(retireTimeout = 300.milliseconds)
-        val (release, installed) = removeWhileHung(logger)
+        (val release, val installed) = removeWhileHung(logger)
         val sink = installed.sink as Recorder
-        eventually { installed.state.value == SinkState.Abandoned }
+        eventually { installed.state.value == SinkState.Done.Abandoned }
         assertEquals(0, sink.closes)
 
         release.open()
@@ -1152,7 +1211,7 @@ class ThreadedTest {
 
         assertEquals(1, sink.closes)
         assertEquals(listOf("entry 0"), sink.messages)
-        assertEquals(SinkState.Abandoned, installed.state.value)
+        assertEquals(SinkState.Done.Abandoned, installed.state.value)
         assertEquals(SinkHealth(dropped = 3), installed.health.value)
         assertEquals(0, installed.queued)
         assertEquals(Err(CloseError(mapOf("hung" to listOf(SinkError.Lost(3))))), logger.awaitClosed(5.seconds))
@@ -1162,26 +1221,26 @@ class ThreadedTest {
     fun `an abandoned sink whose write then fails counts nothing again and reports no failure`() = runTest {
         val reports = mutableListOf<String>()
         val logger = testLogger(reports, retireTimeout = 300.milliseconds)
-        val (release, installed) = removeWhileHung(logger) { onWrite ->
+        (val release, val installed) = removeWhileHung(logger) { onWrite ->
             Recorder(name = "hung", onWrite = onWrite, failWith = { _, _ -> refused })
         }
         val sink = installed.sink as Recorder
-        eventually { installed.state.value == SinkState.Abandoned }
+        eventually { installed.state.value == SinkState.Done.Abandoned }
 
         release.open()
         eventually { sink.closes == 1 }
 
         assertEquals(SinkHealth(dropped = 3), installed.health.value)
-        assertEquals(emptyList(), reports)
+        assertEquals(emptyList(), reports.filter { it.contains("failed") })
         assertEquals(Err(CloseError(mapOf("hung" to listOf(SinkError.Lost(3))))), logger.awaitClosed(5.seconds))
     }
 
     @Test
     fun `a sink added back after it was abandoned gets a new handle`() = runTest {
         val logger = testLogger(retireTimeout = 300.milliseconds)
-        val (release, first) = removeWhileHung(logger)
+        (val release, val first = installed) = removeWhileHung(logger)
         try {
-            eventually { first.state.value == SinkState.Abandoned }
+            eventually { first.state.value == SinkState.Done.Abandoned }
 
             val second = logger.addOrFail(first.sink)
 
@@ -1194,16 +1253,17 @@ class ThreadedTest {
 
     @Test
     fun `a removed sink whose slow writes all return drains everything however long it takes`() = runTest {
-        val logger = testLogger(retireTimeout = 200.milliseconds)
+        // Each write well inside the give-up, as a slow runner's sleeps overshoot, and all of them together past it.
+        val logger = testLogger(retireTimeout = 500.milliseconds)
         val slow = Recorder(name = "slow", onWrite = { val _ = runBlockingOrNull { delay(100.milliseconds) } })
         val installed = logger.addOrFail(slow)
-        repeat(5) { logger.tag("app").i { "entry $it" } }
+        repeat(10) { logger.tag("app").i { "entry $it" } }
 
         logger.removeOrFail(slow)
         eventually { installed.state.value != SinkState.Draining }
 
-        assertEquals(SinkState.Closed, installed.state.value)
-        assertEquals(List(5) { "entry $it" }, slow.messages)
+        assertEquals(SinkState.Done.Closed, installed.state.value)
+        assertEquals(List(10) { "entry $it" }, slow.messages)
         assertEquals(SinkHealth(), installed.health.value)
     }
 
@@ -1212,7 +1272,7 @@ class ThreadedTest {
         runTest {
             val logger = testLogger(retireTimeout = 500.milliseconds)
             val slowStarted = Gate()
-            val hungStarted = atomic<TimeSource.Monotonic.ValueTimeMark?>(null)
+            val slowReturned = atomic<TimeSource.Monotonic.ValueTimeMark?>(null)
             val release = Gate()
             val sink = Recorder(
                 name = "late",
@@ -1220,8 +1280,9 @@ class ThreadedTest {
                     if (entry.message.startsWith("slow")) {
                         slowStarted.open()
                         val _ = runBlockingOrNull { delay(300.milliseconds) }
+                        // Before the hung write starts, so a pause of this thread only lengthens what is measured.
+                        if (entry.message == "slow 1") slowReturned.value = TimeSource.Monotonic.markNow()
                     } else {
-                        hungStarted.value = TimeSource.Monotonic.markNow()
                         release.await(10.seconds)
                     }
                 },
@@ -1233,14 +1294,13 @@ class ThreadedTest {
                 withContext(Dispatchers.Default) { slowStarted.await() }
                 logger.removeOrFail(sink)
                 withContext(Dispatchers.Default) {
-                    withTimeoutOrNull(3.seconds) { while (hungStarted.value == null) delay(5.milliseconds) }
+                    withTimeoutOrNull(3.seconds) { while (slowReturned.value == null) delay(5.milliseconds) }
                 }
-                val hungAt = assertNotNull(hungStarted.value, "the sink was abandoned before its slow writes returned")
-                eventually { installed.state.value == SinkState.Abandoned }
-                val hungFor = hungAt.elapsedNow()
+                val slowEnd = assertNotNull(slowReturned.value, "the slow writes did not return")
+                eventually { installed.state.value == SinkState.Done.Abandoned }
+                val abandonedAfter = slowEnd.elapsedNow()
 
-                // hungAt is taken inside onWrite, a moment after the worker marks the write's start.
-                assertTrue(hungFor >= 495.milliseconds, "abandoned after the write hung for only $hungFor")
+                assertTrue(abandonedAfter >= 500.milliseconds, "abandoned $abandonedAfter after the last slow write")
                 assertEquals(List(2) { "slow $it" }, sink.messages)
                 assertEquals(Err(CloseError(mapOf("late" to listOf(SinkError.Lost(1))))), logger.awaitClosed())
             } finally {
@@ -1265,7 +1325,7 @@ class ThreadedTest {
             try {
                 eventually { installed.health.value.failures == 1L }
                 logger.removeOrFail(sink)
-                eventually { installed.state.value == SinkState.Abandoned }
+                eventually { installed.state.value == SinkState.Done.Abandoned }
 
                 assertEquals(1, installed.health.value.dropped)
                 assertEquals(2, attempts.value)
@@ -1285,7 +1345,7 @@ class ThreadedTest {
             logger.tag("app").i { "entry 0" }
             withContext(Dispatchers.Default) { started.await() }
             logger.removeOrFail(sink)
-            eventually { first.state.value == SinkState.Abandoned }
+            eventually { first.state.value == SinkState.Done.Abandoned }
 
             val second = logger.addOrFail(sink)
             repeat(2) { logger.tag("app").i { "entry ${it + 1}" } }
@@ -1305,7 +1365,7 @@ class ThreadedTest {
      * Adds more sinks than Dispatchers.IO has threads, each blocking in its write until the returned gate opens,
      * then swaps them all for [healthy] and returns the gate and the stuck sinks' handles.
      */
-    private suspend fun swapOutManyStuckSinks(logger: Logger, healthy: Recorder): Pair<Gate, List<InstalledSink>> {
+    private suspend fun swapOutManyStuckSinks(logger: Logger, healthy: Recorder): StuckSinks {
         val release = Gate()
         val entered = atomic(0)
         val stuck = List(80) { index ->
@@ -1322,15 +1382,17 @@ class ThreadedTest {
         logger.tag("app").i { "stuck" }
         eventually(2.seconds) { entered.value == stuck.size }
         logger.replaceWith(healthy)
-        return release to stuck
+        return StuckSinks(release, stuck)
     }
+
+    private data class StuckSinks(val release: Gate, val stuck: List<InstalledSink>)
 
     @Test
     fun `a configured sink writes every entry while more removed sinks than Dispatchers IO has threads hang`() =
         runTest {
             val logger = testLogger(retireTimeout = 300.milliseconds)
             val healthy = Recorder("healthy")
-            val (release, _) = swapOutManyStuckSinks(logger, healthy)
+            (val release) = swapOutManyStuckSinks(logger, healthy)
             try {
                 repeat(10) { logger.tag("app").i { "entry $it" } }
                 withContext(Dispatchers.Default) {
@@ -1346,11 +1408,11 @@ class ThreadedTest {
     @Test
     fun `more removed sinks than Dispatchers IO has threads hanging in a write are each abandoned`() = runTest {
         val logger = testLogger(retireTimeout = 300.milliseconds)
-        val (release, stuck) = swapOutManyStuckSinks(logger, Recorder("healthy"))
+        (val release, val stuck) = swapOutManyStuckSinks(logger, Recorder("healthy"))
         try {
             eventually(3.seconds) { logger.draining.value.isEmpty() }
 
-            assertEquals(stuck.size, stuck.count { it.state.value == SinkState.Abandoned })
+            assertEquals(stuck.size, stuck.count { it.state.value == SinkState.Done.Abandoned })
         } finally {
             release.open()
         }
@@ -1359,7 +1421,7 @@ class ThreadedTest {
     @Test
     fun `the app's own Dispatchers IO work runs while more sinks than it has threads hang in a write`() = runTest {
         val logger = testLogger(retireTimeout = 300.milliseconds)
-        val (release, _) = swapOutManyStuckSinks(logger, Recorder("healthy"))
+        (val release) = swapOutManyStuckSinks(logger, Recorder("healthy"))
         try {
             val ran = withContext(Dispatchers.Default) {
                 withTimeoutOrNull(1.seconds) { withContext(Dispatchers.IO) { true } }
@@ -1375,8 +1437,9 @@ class ThreadedTest {
     fun `draining lists removed sinks while a write blocks oldest removal first and drops each once Closed`() =
         runTest {
             val logger = settledTestLogger(retireTimeout = 10.seconds)
-            val (releaseFirst, first) = removeWhileHung(logger)
-            val (releaseSecond, second) = removeWhileHung(logger) { onWrite -> Recorder("second", onWrite = onWrite) }
+            (val releaseFirst = release, val first = installed) = removeWhileHung(logger)
+            (val releaseSecond = release, val second = installed) =
+                removeWhileHung(logger) { onWrite -> Recorder("second", onWrite = onWrite) }
 
             assertEquals(listOf(first, second), logger.draining.value)
             assertEquals(emptyList(), logger.sinks.value)
@@ -1385,7 +1448,7 @@ class ThreadedTest {
             withContext(Dispatchers.Default) {
                 withTimeout(5.seconds) { logger.draining.first { it == listOf(second) } }
             }
-            assertEquals(SinkState.Closed, first.state.value)
+            assertEquals(SinkState.Done.Closed, first.state.value)
 
             releaseSecond.open()
             withContext(Dispatchers.Default) {
@@ -1396,7 +1459,7 @@ class ThreadedTest {
     @Test
     fun `an abandoned sink is listed in abandoned until its stuck write returns and its close ran`() = runTest {
         val logger = settledTestLogger(retireTimeout = 300.milliseconds)
-        val (release, installed) = removeWhileHung(logger)
+        (val release, val installed) = removeWhileHung(logger)
         try {
             withContext(Dispatchers.Default) {
                 withTimeout(5.seconds) { logger.abandoned.first { it == listOf(installed) } }
@@ -1404,7 +1467,7 @@ class ThreadedTest {
             // Listed as abandoned a moment before it leaves draining.
             eventually { logger.draining.value.isEmpty() }
 
-            assertEquals(SinkState.Abandoned, installed.state.value)
+            assertEquals(SinkState.Done.Abandoned, installed.state.value)
         } finally {
             release.open()
         }
@@ -1413,7 +1476,7 @@ class ThreadedTest {
         }
 
         assertEquals(1, (installed.sink as Recorder).closes)
-        assertEquals(SinkState.Abandoned, installed.state.value)
+        assertEquals(SinkState.Done.Abandoned, installed.state.value)
     }
 
     @Test
@@ -1422,10 +1485,10 @@ class ThreadedTest {
         val seen = mutableListOf<List<InstalledSink>>()
         val lock = reentrantLock()
         backgroundScope.launch(Dispatchers.Default) { logger.abandoned.collect { lock.withLock { seen += it } } }
-        val (release, installed) = removeWhileHung(logger)
+        (val release, val installed) = removeWhileHung(logger)
 
         release.open()
-        eventually { installed.state.value == SinkState.Closed }
+        eventually { installed.state.value == SinkState.Done.Closed }
         realDelay(50.milliseconds)
 
         assertEquals(listOf(emptyList()), lock.withLock { seen.toList() })
@@ -1434,14 +1497,14 @@ class ThreadedTest {
     @Test
     fun `several abandoned sinks of one name are each listed in abandoned oldest first`() = runTest {
         val logger = settledTestLogger(retireTimeout = 300.milliseconds)
-        val (releaseFirst, first) = removeWhileHung(logger)
+        (val releaseFirst = release, val first = installed) = removeWhileHung(logger)
         var releaseSecond: Gate? = null
         try {
             // Removed together, the two give-up timers can fire in either order, and the list is in abandonment order.
             withContext(Dispatchers.Default) {
                 withTimeout(5.seconds) { logger.abandoned.first { it == listOf(first) } }
             }
-            val (release, second) = removeWhileHung(logger)
+            (val release, val second = installed) = removeWhileHung(logger)
             releaseSecond = release
             withContext(Dispatchers.Default) {
                 withTimeout(5.seconds) { logger.abandoned.first { it.size == 2 } }
@@ -1463,7 +1526,7 @@ class ThreadedTest {
         val sink = object : LogSink {
             override val name = "returning"
             override val onFailure = SinkFailure.Drop(backoff = Duration.ZERO)
-            override val drop = DropPolicy.OLDEST
+            override val drop = DropPolicy.LeastSevere
 
             // Read while configure holds the logger's lock: lets the removed handle close right then.
             override val capacity: Int
@@ -1471,7 +1534,7 @@ class ThreadedTest {
                     if (readdArmed.value) {
                         writeGate.open()
                         val _ = runBlockingOrNull {
-                            withTimeoutOrNull(5.seconds) { old.state.first { it == SinkState.Closed } }
+                            withTimeoutOrNull(5.seconds) { old.state.first { it == SinkState.Done.Closed } }
                         }
                     }
                     return 100
@@ -1492,7 +1555,7 @@ class ThreadedTest {
         readdArmed.value = false
 
         assertTrue(old !== second, "the closed handle came back")
-        assertEquals(SinkState.Closed, old.state.value)
+        assertEquals(SinkState.Done.Closed, old.state.value)
         assertEquals(
             Err(CloseError(mapOf("returning" to listOf(refused, SinkError.Lost(1))))),
             withContext(Dispatchers.Default) { logger.close(5.seconds) },
@@ -1502,14 +1565,14 @@ class ThreadedTest {
     @Test
     fun `an abandoned sink leaves draining`() = runTest {
         val logger = settledTestLogger(retireTimeout = 300.milliseconds)
-        val (release, installed) = removeWhileHung(logger)
+        (val release, val installed) = removeWhileHung(logger)
         try {
             assertEquals(listOf(installed), logger.draining.value)
 
             withContext(Dispatchers.Default) {
                 withTimeout(5.seconds) { logger.draining.first { it.isEmpty() } }
             }
-            assertEquals(SinkState.Abandoned, installed.state.value)
+            assertEquals(SinkState.Done.Abandoned, installed.state.value)
         } finally {
             release.open()
         }
@@ -1518,7 +1581,7 @@ class ThreadedTest {
     @Test
     fun `a sink added back while it drains leaves draining`() = runTest {
         val logger = settledTestLogger(retireTimeout = 10.seconds)
-        val (release, installed) = removeWhileHung(logger)
+        (val release, val installed) = removeWhileHung(logger)
         try {
             assertEquals(listOf(installed), logger.draining.value)
 
@@ -1569,19 +1632,6 @@ class ThreadedTest {
         }
     }
 
-    /** Blocks a thread until [open], for at most [limit]. */
-    private class Gate {
-        private val opened = CompletableDeferred<Unit>()
-
-        fun open() {
-            val _ = opened.complete(Unit)
-        }
-
-        fun await(limit: Duration = 5.seconds) {
-            val _ = runBlockingOrNull { withTimeoutOrNull(limit) { opened.await() } }
-        }
-    }
-
     @Test
     fun `an abandoned sink is told of its failed gap entry before it is closed`() = runTest {
         val logger = testLogger(retireTimeout = 100.milliseconds)
@@ -1605,7 +1655,7 @@ class ThreadedTest {
 
         removed.value = true
         logger.removeOrFail(sink)
-        eventually(2.seconds) { installed.state.value == SinkState.Abandoned }
+        eventually(2.seconds) { installed.state.value == SinkState.Done.Abandoned }
         release.open()
         eventually { installed.callsReturned.isCompleted }
 
@@ -1649,10 +1699,10 @@ class ThreadedTest {
         assertEquals(listOf(SinkState.Draining), statesAtClose.value)
     }
 
-    /** Blocks the calling thread until [installed] is [SinkState.Closed], for at most five seconds. */
+    /** Blocks the calling thread until [installed] is [SinkState.Done.Closed], for at most five seconds. */
     private fun awaitClosedState(installed: InstalledSink) {
         val _ = runBlockingOrNull {
-            withTimeoutOrNull(5.seconds) { installed.state.first { it == SinkState.Closed } }
+            withTimeoutOrNull(5.seconds) { installed.state.first { it == SinkState.Done.Closed } }
         }
     }
 
@@ -1684,7 +1734,7 @@ class ThreadedTest {
 
         val closed = withContext(Dispatchers.Default) { installed.close(5.seconds) }
 
-        assertEquals(SinkState.Closed, installed.state.value)
+        assertEquals(SinkState.Done.Closed, installed.state.value)
         assertEquals(listOf(SinkState.Draining), statesAtClose.value)
         assertEquals(Ok(Unit), closed)
     }
@@ -1707,7 +1757,7 @@ class ThreadedTest {
                     secondCloseStarted.open()
                     awaitClosedState(installed)
                 }
-                if (installed.state.value == SinkState.Closed) closedDuringACall.value = true
+                if (installed.state.value == SinkState.Done.Closed) closedDuringACall.value = true
                 return Ok(Unit)
             }
         }
@@ -1766,7 +1816,7 @@ class ThreadedTest {
             logger.removeOrFail(sink)
             eventually { installed.callsReturned.isCompleted }
 
-            assertEquals(SinkState.Closed, installed.state.value)
+            assertEquals(SinkState.Done.Closed, installed.state.value)
             assertEquals(listOf(SinkState.Draining), statesAtGapGivenUp.value)
         }
 

@@ -10,8 +10,8 @@ import kotlin.wasm.unsafe.withScopedMemoryAllocator
 
 /**
  * Writes 256 KiB in 4 KiB writes to standard output, or to standard error when given any argument, and reports on the
- * other stream: `full` once the first 64 KiB, what a Linux pipe holds, went through, then `written`, or the first
- * write that failed.
+ * other stream: `started`, then `wrote` and the bytes so far after each write, then `written`, or the first write that
+ * failed.
  */
 public fun main() {
     val terminal = defaultTerminal()
@@ -19,6 +19,7 @@ public fun main() {
     val write: (String) -> Unit = if (stream == Stream.Err) terminal::err else terminal::out
     val report: (String) -> Unit = if (stream == Stream.Err) terminal::out else terminal::err
     val chunk = "y".repeat(CHUNK - 1) + "\n"
+    report("started\n")
     repeat(CHUNKS) { index ->
         write(chunk)
         val failure = terminal.writeResult(stream).errorOrNull()
@@ -26,7 +27,7 @@ public fun main() {
             report("$failure\n")
             return
         }
-        if ((index + 1) * CHUNK == PIPE_CAPACITY) report("full\n")
+        report("wrote ${(index + 1) * CHUNK}\n")
     }
     report("written\n")
 }
@@ -42,4 +43,3 @@ private external fun argsSizesGet(count: Int, bufferSize: Int): Int
 
 private const val CHUNK = 4096
 private const val CHUNKS = 64
-private const val PIPE_CAPACITY = 64 * 1024

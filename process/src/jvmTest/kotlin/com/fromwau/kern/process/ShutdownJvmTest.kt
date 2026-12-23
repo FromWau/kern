@@ -1,5 +1,7 @@
 package com.fromwau.kern.process
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.test.support.javaCommand
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -36,6 +38,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `SIGHUP exits 129`() {
+        if (hostOs == HostOs.Windows) return println(NO_SIGHUP)
         val child = Child.start("handle")
         child.signal("HUP")
 
@@ -49,11 +52,11 @@ class ShutdownJvmTest {
         val child = Child.start("block")
         child.signal("TERM")
         child.awaitLine("handling Terminate")
-        child.signal("HUP")
+        child.signal(secondRequest.signal)
 
         val exit = child.finish()
         assertTrue("rest of the handler" !in exit.lines, exit.toString())
-        assertEquals(129, exit.code, exit.toString())
+        assertEquals(secondRequest.code, exit.code, exit.toString())
     }
 
     @Test
@@ -97,6 +100,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `a hangup ignored at start stays ignored while a terminate is handled`() {
+        if (hostOs == HostOs.Windows) return println(NO_SIGHUP)
         val child = Child.start("handle", ignoredAtStart = "HUP")
         child.signal("HUP")
         child.signal("TERM")
@@ -112,6 +116,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `an interrupt ignored at start stays ignored while a terminate is handled`() {
+        if (hostOs == HostOs.Windows) return println(NO_IGNORED_CTRL_C)
         val child = Child.start("handle", ignoredAtStart = "INT")
         child.signal("INT")
         child.signal("TERM")
@@ -123,6 +128,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `a terminate ignored at start stays ignored while an interrupt is handled`() {
+        if (hostOs == HostOs.Windows) return println(NO_IGNORED_TERMINATE)
         val child = Child.start("handle", ignoredAtStart = "TERM")
         child.signal("TERM")
         child.signal("INT")
@@ -134,6 +140,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `SIGQUIT is no request and the JVM prints its thread dump and keeps running`() {
+        if (hostOs == HostOs.Windows) return println("skipped: Windows has no SIGQUIT")
         val child = Child.start("handle")
         child.signal("QUIT")
         child.awaitLine("a thread dump") { it.startsWith("Full thread dump") }
@@ -146,6 +153,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `SIGPIPE is no request and the JVM catches it and keeps running`() {
+        if (hostOs == HostOs.Windows) return println("skipped: Windows has no SIGPIPE")
         val child = Child.start("handle")
         child.signal("PIPE")
         child.signal("TERM")
@@ -167,6 +175,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `a stop records a hangup`() {
+        if (hostOs == HostOs.Windows) return println(NO_SIGHUP)
         val child = Child.start("stop")
         child.signal("HUP")
 
@@ -177,6 +186,7 @@ class ShutdownJvmTest {
 
     @Test
     fun `a stop leaves an interrupt ignored at start ignored`() {
+        if (hostOs == HostOs.Windows) return println(NO_IGNORED_CTRL_C)
         val child = Child.start("stop", ignoredAtStart = "INT")
         child.signal("INT")
         child.signal("TERM")
@@ -186,8 +196,25 @@ class ShutdownJvmTest {
         assertEquals(listOf("job finished after Terminate"), exit.lines.drop(1), exit.toString())
     }
 
+    /** A request as it reaches the JVM: by [signal], handled as [request], ending the process with [code]. */
+    private data class Delivered(val signal: String, val request: ShutdownRequest, val code: Int)
+
+    // Under -Xrs a Windows JVM reserves INT and TERM; it has no SIGHUP to reserve.
+    private val reservedUnderXrs = if (hostOs == HostOs.Windows) {
+        "Reserved(requests=[Interrupt, Terminate])"
+    } else {
+        "Reserved(requests=[Interrupt, Terminate, Hangup])"
+    }
+
     private fun handled(exit: Child.Exit): List<String> =
         exit.lines.filter { it.startsWith("handled") }.map { it.substringBefore(" on ") }
+
+    /** A request that follows a TERM and ends the process with a code of its own; Windows has no SIGHUP. */
+    private val secondRequest = if (hostOs == HostOs.Windows) {
+        Delivered("INT", ShutdownRequest.Interrupt, 130)
+    } else {
+        Delivered("HUP", ShutdownRequest.Hangup, 129)
+    }
 
     @Test
     fun `main returning while the handler runs still exits 143 once the handler is done`() {
@@ -224,10 +251,10 @@ class ShutdownJvmTest {
         val child = Child.start("block exit 0")
         child.signal("TERM")
         child.awaitLine("handling Terminate")
-        child.signal("HUP")
+        child.signal(secondRequest.signal)
 
         val exit = child.finish()
-        assertEquals(129, exit.code, exit.toString())
+        assertEquals(secondRequest.code, exit.code, exit.toString())
     }
 
     @Test
@@ -416,11 +443,11 @@ class ShutdownJvmTest {
         val child = Child.start("stop, slow job")
         child.signal("TERM")
         child.awaitLine("stop requested")
-        child.signal("HUP")
+        child.signal(secondRequest.signal)
 
         val exit = child.finish()
         assertTrue("rest of the job" !in exit.lines, exit.toString())
-        assertEquals(129, exit.code, exit.toString())
+        assertEquals(secondRequest.code, exit.code, exit.toString())
     }
 
     @Test
@@ -443,7 +470,7 @@ class ShutdownJvmTest {
     fun `a Reserved install leaves no shutdown hook behind`() {
         val exit = Child.start("reserved, hook", jvmOptions = listOf("-Xrs"), awaitReady = false).finish()
 
-        assertEquals(listOf("Reserved(requests=[Interrupt, Terminate, Hangup])", "no hook"), exit.lines, exit.toString())
+        assertEquals(listOf(reservedUnderXrs, "no hook"), exit.lines, exit.toString())
     }
 
     @Test
@@ -457,12 +484,13 @@ class ShutdownJvmTest {
     fun `under -Xrs the JVM keeps every request for itself`() {
         val exit = Child.start("reserved", jvmOptions = listOf("-Xrs"), awaitReady = false).finish()
 
-        assertEquals(listOf("Reserved(requests=[Interrupt, Terminate, Hangup])"), exit.lines, exit.toString())
+        assertEquals(listOf(reservedUnderXrs), exit.lines, exit.toString())
     }
 }
 
 internal class Child(private val process: Process, private val stderrFile: File) {
     private val stdout = process.inputStream.bufferedReader()
+    private val stdin = process.outputStream.bufferedWriter()
     private val seen = mutableListOf<String>()
     private val killed = AtomicBoolean(false)
 
@@ -493,6 +521,12 @@ internal class Child(private val process: Process, private val stderrFile: File)
     }
 
     fun signal(name: String) {
+        if (hostOs == HostOs.Windows) {
+            // No kill reaches a Windows JVM: the child raises the signal on itself, which reaches the same handler.
+            stdin.write("raise $name\n")
+            stdin.flush()
+            return
+        }
         val kill = ProcessBuilder("kill", "-s", name, process.pid().toString()).inheritIO().start()
         check(kill.waitFor() == 0) { "kill -s $name failed" }
     }
@@ -532,3 +566,12 @@ internal class Child(private val process: Process, private val stderrFile: File)
         }
     }
 }
+
+// The JVM on Windows raises SIGTERM for a console close, a logoff and a shutdown, so no hangup can reach it.
+private const val NO_SIGHUP = "skipped: the JVM on Windows has no SIGHUP"
+
+// Its TERM is a console close, a logoff or a shutdown, none of which a Windows process can switch off.
+private const val NO_IGNORED_TERMINATE = "skipped: a terminate cannot be ignored on Windows"
+
+// Windows keeps a Ctrl-C switched off in the console, which raise bypasses; ShutdownMingwTest sends a real one.
+private const val NO_IGNORED_CTRL_C = "skipped: a Ctrl-C switched off at start lives in the Windows console"

@@ -3,6 +3,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.entry
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -108,15 +109,9 @@ internal class WriterSession(
                 val written = level.readLinkTarget(next)
                 val target = Path(written)
                 link = FollowedLink(linkedPath(level.pathOf(next), target), toFile = isLast && last != LastName.Folder)
-                val rest = if (target.isAbsolute) {
-                    val below = target.namesBelowOrNull(writer.boundary)
-                        ?: return Err(escapes(asked, link))
-                    stack.subList(1, stack.size).clear()
-                    below
-                } else {
-                    target.steps()
-                }
-                names.addAll(0, rest + folderOnlyEnd(written))
+                val rest = linkSteps(writer.boundary, level.path, target) ?: return Err(escapes(asked, link))
+                if (rest.fromBoundary) stack.subList(1, stack.size).clear()
+                names.addAll(0, rest.names + folderOnlyEnd(written))
             }
             Ok(Spot(stack.last(), CURRENT_DIR))
         } catch (e: Exception) {
@@ -133,7 +128,7 @@ internal class WriterSession(
         return when (val walked = walk(name, LastName.Entry, makeFolders = false, unmade = unmade)) {
             is Result.Success -> {
                 val names = unmade + walked.value.name
-                Ok(names.fold(walked.value.level.path) { path, each -> path / each })
+                Ok(names.fold(walked.value.level.path) { path, each -> path.entry(each) })
             }
             is Result.Error -> walked
         }
@@ -228,21 +223,45 @@ private sealed interface Step {
     class Failed(val error: FileError) : Step
 }
 
+/** The [names] a link's target steps through, read [fromBoundary], or else from the folder the link is in. */
+internal class LinkSteps(
+    val names: List<OsString>,
+    val fromBoundary: Boolean,
+)
+
+private val NT_PREFIX = OsString("??")
+
+/**
+ * How [target], the target of a link in the folder [from], goes on below [boundary]: from [boundary] when it starts at
+ * a root, which on Windows is the one of [from] for `\x`, and from [from] when it is relative. Null when it starts at a
+ * root and is not below [boundary], and for a target read from a drive's working directory, as `C:x`.
+ */
+internal fun linkSteps(
+    boundary: Path,
+    from: Path,
+    target: Path,
+): LinkSteps? {
+    val names = target.steps()
+    if (target.startsInWorkingDirectory) return LinkSteps(names, fromBoundary = false)
+    // Windows calls may take `\??\E:\x` as a path on drive E, and no name there can hold a `?`.
+    if (!target.isAbsolute && names.firstOrNull() == NT_PREFIX) return null
+    val top = boundary.steps()
+    val below = rootAfterLink(from.root(), target) == boundary.root() && names.take(top.size) == top
+    return if (below) LinkSteps(names.drop(top.size), fromBoundary = true) else null
+}
+
 /**
  * Where [target], a link's target read from the folder [from], leads by its names alone, as the names below
- * [boundary]; null when it steps above [boundary] at any point or is an absolute path not below it, as a walk refuses
- * such a link when it follows one.
+ * [boundary]; null when it steps above [boundary] at any point or [linkSteps] refuses it, as a walk refuses such a link
+ * when it follows one.
  */
 internal fun linkedNamesBelow(
     boundary: Path,
     from: Path,
     target: Path,
 ): List<OsString>? {
-    val names = if (target.isAbsolute) {
-        target.namesBelowOrNull(boundary)
-    } else {
-        from.namesBelowOrNull(boundary)?.plus(target.steps())
-    }
+    val rest = linkSteps(boundary, from, target) ?: return null
+    val names = if (rest.fromBoundary) rest.names else from.namesBelowOrNull(boundary)?.plus(rest.names)
     val below = mutableListOf<OsString>()
     for (name in names ?: return null) {
         when {

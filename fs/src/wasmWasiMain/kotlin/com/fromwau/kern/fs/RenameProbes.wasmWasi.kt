@@ -25,9 +25,11 @@ internal actual fun fileIdentity(path: Path): FileIdentity? = try {
     null
 }
 
+internal actual fun fileKeyAt(path: Path): FileKey? = statAt(path, follow = true).fileKey()
+
 @InternalKernApi
 public actual fun fileKeyOrNull(path: Path): FileKey? = try {
-    statAt(path, follow = true).fileKey()
+    fileKeyAt(path)
 } catch (_: OsCallFailure) {
     null
 }
@@ -48,9 +50,13 @@ internal actual fun syncDirectory(directory: Path): Exception? {
     }
     val errno = fdSync(fd)
     closeQuietly(fd)
-    // wasmtime's preview1 fd_sync takes only a file's descriptor: a folder cannot be synced there, as on Windows.
-    return if (errno == SUCCESS || errno == Errno.EBADF.wasi) null else wasiFailure(directory, errno)
+    return if (folderSyncDone(errno)) null else wasiFailure(directory, errno)
 }
+
+/** Whether a folder's `fd_sync` answering [errno] leaves nothing to report: synced, or one this runtime cannot sync. */
+internal fun folderSyncDone(errno: Int): Boolean =
+    // wasmtime's preview1 fd_sync takes only a file's descriptor; Node's on Windows answers EPERM for a folder.
+    errno == SUCCESS || errno == Errno.EBADF.wasi || errno == Errno.EPERM.wasi
 
 internal actual fun renameOver(
     from: Path,

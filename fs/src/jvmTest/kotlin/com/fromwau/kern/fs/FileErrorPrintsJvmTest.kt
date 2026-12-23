@@ -54,7 +54,7 @@ private fun topLevelNames(printed: String): Set<String> {
     val names = mutableSetOf<String>()
     var depth = 0
     var start = -1
-    for ((index, char) in printed.withIndex()) {
+    for ((val index, val char = value) in printed.withIndex()) {
         when (char) {
             '(', '[' -> depth++
             ')', ']' -> depth--
@@ -81,8 +81,8 @@ private fun sample(type: Class<*>): Any? = when {
     type == Long::class.javaPrimitiveType -> 1L
     type == Int::class.javaPrimitiveType -> 1
     type == Boolean::class.javaPrimitiveType -> true
-    type == java.lang.Long::class.java -> 1L
-    type == java.lang.Integer::class.java -> 1
+    type == Long::class.javaObjectType -> 1L
+    type == Int::class.javaObjectType -> 1
     type.isEnum -> type.enumConstants.first()
     type.permittedSubclasses != null -> sample(concreteBelow(type).first())
     else -> type.declaredFields.firstOrNull { it.name == "INSTANCE" && Modifier.isStatic(it.modifiers) }?.get(null)

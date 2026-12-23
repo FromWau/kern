@@ -31,7 +31,10 @@ jobs:
       - uses: ./.github/actions/setup-build
         with:
           warm-up: 'true'
-          warm-up-args: -Pkern.linuxArm64Target=true -PkmpDeviceTests=true
+          # The libc matrix's init script adds the JUnit launcher it runs the JVM tests with.
+          warm-up-args: >-
+            -Pkern.linuxArm64Target=true -PkmpDeviceTests=true
+            -I .github/libc-matrix/jvm-test-launch.init.gradle.kts
 
   warm-up-arm64:
     name: Download the dependencies (arm64)
@@ -81,6 +84,40 @@ jobs:
         if: ${{ failure() && !env.ACT }}
         with:
           name: reports-linux-x64-jvm
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 14
+
+  # The build stays on JDK 25, and jvmTestOnTarget runs the tests on the oldest JDK a consumer may have: this job runs
+  # them on the newest.
+  jvm-newest-x64:
+    name: JVM on the newest JDK (x64)
+    needs: warm-up-x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      # Before setup-build, which points Gradle at every JDK installed by then and makes 25 the default.
+      - uses: actions/setup-java@v6
+        id: newest
+        with:
+          distribution: temurin
+          java-version: latest
+          set-default: false
+      - uses: ./.github/actions/setup-build
+        with:
+          musl: 'true'
+      # Each test JVM prints its own version. Without auto-download a JDK setup-java did not install fails the build.
+      - env:
+          NEWEST: ${{ steps.newest.outputs.version }}
+        run: >-
+          ./gradlew jvmTest :fs:jvmTestWithoutTempFolder
+          -Pkern.testJdk="${NEWEST%%.*}" -Porg.gradle.java.installations.auto-download=false --continue
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-linux-x64-jvm-newest
           path: |
             **/build/reports/tests/
             **/build/test-results/

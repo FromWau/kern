@@ -4,10 +4,13 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.fromSystemBytes
 
-/** What decides whether a write may replace a file with a renamed copy without losing anything. */
+/**
+ * What decides whether a write may replace a file with a renamed copy without losing anything; [ownedByCurrentUser]
+ * is null where the platform does not say who owns the file, as Node on Windows without `node:ffi`.
+ */
 internal data class FileIdentity(
     val linkCount: Long,
-    val ownedByCurrentUser: Boolean,
+    val ownedByCurrentUser: Boolean?,
     val carriesAttributes: Boolean = false,
 ) {
     val hasOtherLinks: Boolean get() = linkCount > 1
@@ -73,12 +76,15 @@ private const val NUL: Byte = 0
 /** Whether these attribute names hold one besides `security.*`, which SELinux puts on every file. */
 internal fun List<OsString>.holdsMoreThanSecurityLabels(): Boolean = any { !it.startsWithText("security.") }
 
-/** [path]'s link count and whether this process's user owns it, following symlinks; null when it cannot be read. */
+/**
+ * [path]'s link count and whether this process's user owns it, following symlinks; null when the link count cannot be
+ * read.
+ */
 internal expect fun fileIdentity(path: Path): FileIdentity?
 
 /**
  * [fileIdentity] read from [fileInfoAt], with [carriesAttributes] asked of [path] once that was read; null where the
- * lookup failed or the platform does not say the link count or the owner.
+ * lookup failed or the platform does not say the link count.
  */
 internal fun identityFromInfo(
     path: Path,
@@ -89,12 +95,18 @@ internal fun identityFromInfo(
     } catch (_: Exception) {
         return null
     }
-    return FileIdentity(
-        linkCount = info.links?.toLong() ?: return null,
-        ownedByCurrentUser = info.ownedByMe ?: return null,
-        carriesAttributes = carriesAttributes(path),
-    )
+    return identityOf(info) { carriesAttributes(path) }
 }
+
+/** The [FileIdentity] [info] tells, with [carriesAttributes] asked once that is known; null without a link count. */
+internal fun identityOf(
+    info: FileInfo,
+    carriesAttributes: () -> Boolean = { false },
+): FileIdentity? = FileIdentity(
+    linkCount = info.links?.toLong() ?: return null,
+    ownedByCurrentUser = info.ownedByMe,
+    carriesAttributes = carriesAttributes(),
+)
 
 /** Whether [first] and [second] reach one file, following symlinks; false when either cannot be looked up. */
 internal expect fun isSameFile(

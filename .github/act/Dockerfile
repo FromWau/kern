@@ -32,7 +32,7 @@ RUN curl -fsSL -o /tmp/clt.zip "https://dl.google.com/android/repository/command
  && rm -rf /opt/android-sdk/.temp /root/.android
 
 FROM ${UBUNTU}
-# tzdata: kotlinx-datetime reads /usr/share/zoneinfo; zstd: actions/cache compresses with it; sudo: steps that call sudo, as on the hosted VM.
+# tzdata: the C library reads zones from /usr/share/zoneinfo; zstd: actions/cache compresses with it; sudo: steps that call sudo, as on the hosted VM.
 # libatomic1: the Node.js build Kotlin/JS downloads links against it, as the hosted image provides.
 # musl-tools: musl-gcc builds kern:exec's spawn helper, which the workflows install on the hosted runner.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \

@@ -20,10 +20,9 @@ package com.fromwau.kern.terminal
  *   or a line break in the input starts a line that reads like your own.
  */
 public fun String.escapeControls(keepLayout: Boolean = false): String {
-    val points = codePointList()
-    if (points.none { it.isEscaped(keepLayout) }) return this
+    if (!hasEscaped(keepLayout)) return this
     return buildString {
-        for (point in points) {
+        this@escapeControls.forEachPoint { point ->
             when {
                 point == '\\'.code -> append("\\\\")
                 point.isEscaped(keepLayout) -> point.escapeInto(this)
@@ -31,6 +30,11 @@ public fun String.escapeControls(keepLayout: Boolean = false): String {
             }
         }
     }
+}
+
+private fun String.hasEscaped(keepLayout: Boolean): Boolean {
+    forEachPoint { if (it.isEscaped(keepLayout)) return true }
+    return false
 }
 
 private fun Int.isEscaped(keepLayout: Boolean): Boolean =

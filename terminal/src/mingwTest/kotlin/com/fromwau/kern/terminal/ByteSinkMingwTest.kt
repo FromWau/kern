@@ -46,16 +46,19 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalForeignApi::class)
 class ByteSinkMingwTest {
-    /** A pipe opened in [mode], its write end as a C stream: the read end's descriptor and the stream. */
-    private fun pipe(mode: Int): Pair<Int, CPointer<FILE>> = memScoped {
+    /** A pipe's read end as a descriptor and its write end as a C stream. */
+    private data class StreamPipe(val reader: Int, val writer: CPointer<FILE>)
+
+    /** A pipe opened in [mode], its write end as a C stream. */
+    private fun pipe(mode: Int): StreamPipe = memScoped {
         val ends = allocArray<IntVar>(2)
         check(_pipe(ends, 4096u, mode) == 0)
-        ends[0] to checkNotNull(fdopen(ends[1], if (mode == O_BINARY) "wb" else "w"))
+        StreamPipe(ends[0], checkNotNull(fdopen(ends[1], if (mode == O_BINARY) "wb" else "w")))
     }
 
     @Test
     fun `a pipe is written the bytes as they are through its C stream`() {
-        val (reader, writer) = pipe(O_BINARY)
+        (val reader, val writer) = pipe(O_BINARY)
         try {
             val handle = _get_osfhandle(fileno(writer)).toCPointer<CPointed>()
             val sink = byteSink(handle, writer, Stream.Out)
@@ -70,7 +73,7 @@ class ByteSinkMingwTest {
 
     @Test
     fun `a stream in binary mode writes a newline as LF alone`() {
-        val (reader, writer) = pipe(O_TEXT)
+        (val reader, val writer) = pipe(O_TEXT)
         try {
             StdioSink(binary(writer), Stream.Out).write("a\nb\n".encodeToByteArray())
             fclose(writer)

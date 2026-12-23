@@ -1,4 +1,4 @@
-// Adds libcMatrixJvmTest to every module: it builds the module's JVM tests and writes how to run them without Gradle,
+// Adds libcMatrixJvmTest to every module with JVM tests: it builds them and writes how to run them without Gradle,
 // so a container holding only a JDK runs them as the module's own jvmTest task would.
 
 abstract class WriteJvmTestLaunch : DefaultTask() {
@@ -46,16 +46,21 @@ abstract class WriteJvmTestLaunch : DefaultTask() {
     private fun quoted(arg: String): String = "\"" + arg.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }
 
-gradle.lifecycle.beforeProject {
+// Only kern's library modules, whose tests run on JUnit through kotlin-test: elsewhere the launcher has no JUnit
+// version to align with. After evaluation, so the configuration exists before any task does: CI's warm-up applies this
+// script too, so its resolution downloads the launcher for the libc matrix job.
+gradle.lifecycle.afterProject {
+    if (!plugins.hasPlugin("kern-module")) return@afterProject
+    val testRuntime = configurations.findByName("jvmTestRuntimeClasspath") ?: return@afterProject
+    // Resolved with the tests' own classpath, so the launcher gets the JUnit Platform version the tests run on.
+    val launcher = configurations.create("libcMatrixLauncher") {
+        isCanBeConsumed = false
+        extendsFrom(testRuntime)
+    }
+    dependencies.add(launcher.name, "org.junit.platform:junit-platform-console")
     tasks.register<WriteJvmTestLaunch>("libcMatrixJvmTest") {
         description = "Builds the JVM tests and writes the java command that runs them in the libc matrix."
         val jvmTest = tasks.named<Test>("jvmTest")
-        // Resolved with the tests' own classpath, so the launcher gets the JUnit Platform version the tests run on.
-        val launcher = configurations.create("libcMatrixLauncher") {
-            isCanBeConsumed = false
-            extendsFrom(configurations.getByName("jvmTestRuntimeClasspath"))
-        }
-        dependencies.add(launcher.name, "org.junit.platform:junit-platform-console")
         classpath.from(jvmTest.map { it.classpath }, launcher)
         testClassesDirs.from(jvmTest.map { it.testClassesDirs })
         jvmArgs.set(jvmTest.map { it.jvmArgs.orEmpty() })

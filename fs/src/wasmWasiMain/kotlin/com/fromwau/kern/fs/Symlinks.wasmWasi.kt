@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalWasmInterop::class, UnsafeWasmMemoryApi::class)
+@file:OptIn(UnsafeWasmMemoryApi::class, ExperimentalWasmInterop::class)
 
 package com.fromwau.kern.fs
 
@@ -11,23 +11,73 @@ import kotlin.wasm.ExperimentalWasmInterop
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 
+/**
+ * A target such as `C:notes.txt` is stored as given on a POSIX host, while Windows stores it as absolute, from that
+ * drive's current folder, and wasmtime then refuses to read it back. WASI cannot tell its host, so such a link is read
+ * back once made; stored otherwise, it is removed again and refused as [NameProblem.DriveRelative], as Windows native
+ * refuses it.
+ */
 internal actual fun createLink(
     path: Path,
     target: Path,
-): Exception? = failureOrNull { symlinkAt(path, target.toOsString()) }
+): Exception? {
+    failureOrNull { symlinkAt(path, target.toOsString()) }?.let { return it }
+    if (!target.isDriveRelativeShaped() || readsBackAs(path, target)) return null
+    deleteLink(path)?.let { return it }
+    return LinkTargetRefused(FileError.InvalidName(target, NameProblem.DriveRelative))
+}
 
-/** Makes [path] a symlink holding [target] as it is. */
+private fun readsBackAs(
+    link: Path,
+    target: Path,
+): Boolean = try {
+    readLinkTarget(link) == target.toOsString()
+} catch (_: OsCallFailure) {
+    false
+}
+
+/**
+ * Makes [path] a symlink holding [target] as it is, made from the folder it is named in: wasmtime on Windows looks a
+ * relative target up from the folder it is handed, to pick a file or a folder link.
+ */
 internal fun symlinkAt(
     path: Path,
     target: OsString,
 ) {
     val at = path.wasiPath()
-    withScopedMemoryAllocator { allocator ->
-        val text = allocator.units(target)
-        val name = allocator.units(at.relative)
-        wasiCall(path) { pathSymlink(text.address, text.length, at.fd, name.address, name.length) }
+    val place = linkPlace(at.relative)
+    val folder = place.folder?.let {
+        openIn(WasiPath(at.fd, it), OpenFlag.DIRECTORY.bit, Right.FOLDER, fdflags = 0, follow = true, path = path)
+    }
+    try {
+        withScopedMemoryAllocator { allocator ->
+            val text = allocator.units(target)
+            val name = allocator.units(place.name)
+            wasiCall(path) { pathSymlink(text.address, text.length, folder ?: at.fd, name.address, name.length) }
+        }
+    } finally {
+        folder?.let(::closeQuietly)
     }
 }
+
+/** Where a link at [relative] is made: the [folder] it is named in, null for the preopen itself, and its [name]. */
+internal data class LinkPlace(val folder: OsString?, val name: OsString)
+
+/** The [LinkPlace] of [relative], a path below a preopen, its last name kept with any trailing separator. */
+internal fun linkPlace(relative: OsString): LinkPlace {
+    val bytes = relative.encodedBytes()
+    val nameEnd = bytes.indexOfLast { it != SLASH } + 1
+    val nameStart = (nameEnd - 1 downTo 0).firstOrNull { bytes[it] == SLASH }?.plus(1)
+        ?: return LinkPlace(null, relative)
+    val folderEnd = (nameStart - 1 downTo 0).firstOrNull { bytes[it] != SLASH }?.plus(1)
+        ?: return LinkPlace(null, relative)
+    return LinkPlace(
+        folder = OsString.fromSystemBytes(bytes.copyOfRange(0, folderEnd)),
+        name = OsString.fromSystemBytes(bytes.copyOfRange(nameStart, bytes.size)),
+    )
+}
+
+private const val SLASH = '/'.code.toByte()
 
 // The lookup flags stay 0, as wasmtime refuses symlink_follow in path_link.
 @InternalKernApi
@@ -71,7 +121,7 @@ internal fun readLinkWithin(
     }
 }
 
-// Null when the target may not fit: wasmtime cuts it to the buffer, as preview1 lets it.
+// Null when the target may not fit: Node answers ENOBUFS, and wasmtime fills the buffer, as preview1 lets it.
 private fun readLinkInto(
     path: Path,
     size: Int,
@@ -83,6 +133,7 @@ private fun readLinkInto(
         val used = allocator.allocate(Int.SIZE_BYTES)
         val errno = pathReadlink(at.fd, name.address, name.length, buffer.address.toInt(), size, used.address.toInt())
         when {
+            errno == Errno.ENOBUFS.wasi -> null
             errno != SUCCESS -> throw wasiFailure(path, errno)
             used.loadInt() >= size -> null
             else -> OsString.fromSystemBytes(buffer.bytes(used.loadInt()))
@@ -106,7 +157,7 @@ internal actual fun moveLink(
 // Preview1 has no realpath, so each name is looked up without following and a link's text put in its place.
 internal actual fun realPath(path: Path): Path = resolveReal(path, ::entryAt)
 
-private fun entryAt(path: Path): Entry {
+internal fun entryAt(path: Path): Entry {
     if (resolveIn(preopens, path) == null && leadsToAPreopen(preopens, path)) return Entry.Folder
     return when (statAt(path, follow = false).fileType()) {
         FileType.Directory -> Entry.Folder
@@ -178,3 +229,7 @@ internal fun resolveReal(
 private fun OsString.namesIn(): List<OsString> = namesBetweenSlashes().filterNot { it.isEmpty() }
 
 private fun List<OsString>.asPath(): Path = fold(Path("/")) { path, name -> path / name }
+
+internal actual val systemTakesDotDotByName: Boolean = true
+
+internal actual val linkAboveRootRefused: Boolean = false

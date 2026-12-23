@@ -175,6 +175,70 @@ class WindowsPathRulesTest {
         assertEquals("\\c:\\x", windows("/c:/x").normalizedOrNull()?.toString())
 
     @Test
+    fun `an entry whose name reads as a drive stays in its folder where a join lets it replace the folder`() {
+        val folders = listOf("x", "D:\\x\\", "\\\\?\\C:\\x", "C:", "\\", "")
+
+        val entries = folders.map { windows(it).entry(OsString("c:y")) }
+        assertEquals(
+            listOf("x\\c:y", "D:\\x\\c:y", "\\\\?\\C:\\x\\c:y", "C:c:y", "\\c:y", ".\\c:y"),
+            entries.map { it.toString() },
+        )
+        assertEquals(List(folders.size) { OsString("c:y") }, entries.map { it.nameOrNull() })
+        assertEquals("x\\y", windows("x").entry(OsString("y")).toString())
+        assertEquals("c:y", (windows("x") / "c:y").toString())
+    }
+
+    @Test
+    fun `an entry of a verbatim folder is one name whatever separators other than its own it holds`() {
+        val folders = listOf(
+            "\\\\?\\C:\\x",
+            "\\\\?\\C:\\x\\",
+            "\\\\?\\C:\\x/",
+            "\\\\?\\C:",
+            "\\\\?\\UNC\\s\\h\\x",
+        )
+        val names = listOf("a/..", "a/b", "../a", "./a", "a/", "...").map(::OsString)
+
+        for (folder in folders) assertEquals(names, names.map { windows(folder).entry(it).nameOrNull() }, folder)
+        assertEquals("\\\\?\\C:\\x\\a/..", windows("\\\\?\\C:\\x").entry(OsString("a/..")).toString())
+    }
+
+    @Test
+    fun `an empty name and the dot names are joined to a verbatim folder`() = assertEquals(
+        listOf("\\\\?\\C:\\x\\", "\\\\?\\C:\\x", "\\\\?\\C:\\"),
+        listOf("", ".", "..").map { windows("\\\\?\\C:\\x").entry(OsString(it)).toString() },
+    )
+
+    @Test
+    fun `a rest that starts at a root is no network path and joins back to the path`() {
+        val rests = mapOf(
+            "C:\\\\s\\h\\f" to "\\s\\h\\f",
+            "C:\\\\\\s\\h\\f" to "\\s\\h\\f",
+            "C://s/h/f" to "/s/h/f",
+            "C:\\\\.\\COM3" to "\\.\\COM3",
+            "C:\\\\?\\x" to "\\?\\x",
+            "C:\\\\" to "\\",
+        )
+
+        for ((val text = key, val rest = value) in rests) {
+            val below = windows(text).relativeToOrNull(windows("C:"))
+
+            assertEquals(rest, below?.toString(), text)
+            assertEquals(windows(text), windows("C:") / checkNotNull(below), text)
+        }
+        assertEquals("\\s\\h", windows("\\\\?\\C:\\\\s\\h").relativeToOrNull(windows("\\\\?\\C:")).toString())
+        assertEquals("\\\\s\\h\\f", windows("\\\\s\\h\\f").relativeToOrNull(windows("")).toString())
+    }
+
+    @Test
+    fun `a rest or a normalised path that starts with a name read as a drive keeps it a name`() {
+        assertEquals(".\\c:y", windows("x\\c:y").relativeToOrNull(windows("x")).toString())
+        assertEquals(".\\c:\\z", windows("C:c:\\z").relativeToOrNull(windows("C:")).toString())
+        assertEquals(".\\c:y", windows("x\\..\\c:y").normalizedOrNull().toString())
+        assertEquals("\\x", windows("C:\\x").relativeToOrNull(windows("C:")).toString())
+    }
+
+    @Test
     fun `a verbatim name ending in a slash keeps its separator when normalised`() {
         val normalized = windows("\\\\?\\C:\\a/\\b").normalizedOrNull()
 
@@ -218,11 +282,17 @@ class WindowsPathRulesTest {
 
     @Test
     fun `a Windows join keeps the drive for a rooted child and takes a new prefix`() {
-        val joins = listOf("C:\\x" to "\\y", "C:\\x" to "D:y", "C:\\x" to "D:\\y", "C:" to "y", "C:\\x" to "y")
+        val joins = listOf(
+            Join("C:\\x", "\\y"),
+            Join("C:\\x", "D:y"),
+            Join("C:\\x", "D:\\y"),
+            Join("C:", "y"),
+            Join("C:\\x", "y"),
+        )
 
         assertEquals(
             listOf("C:\\y", "D:y", "D:\\y", "C:y", "C:\\x\\y").map(::OsString),
-            joins.map { (base, child) -> (windows(base) / child).toOsString() },
+            joins.map { (val base, val child) -> (windows(base) / child).toOsString() },
         )
     }
 
@@ -237,4 +307,6 @@ class WindowsPathRulesTest {
         listOf(Prefix(Disk('C')), Root, normal("x"), normal("a"), normal("b")),
         (windows("C:\\x") / posix("a\\b")).components(),
     )
+
+    private data class Join(val base: String, val child: String)
 }

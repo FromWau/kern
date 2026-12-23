@@ -239,11 +239,15 @@ class TempRunsTest {
         val doctor = run()
 
         val outcome = running.withRunTemp {
-            val cleared = doctor.clearStaleTempRuns()
-            Triple(cleared, running.temp.exists(), running.claim.exists())
+            LiveRunCleared(
+                cleanup = doctor.clearStaleTempRuns(),
+                tempKept = running.temp.exists(),
+                claimKept = running.claim.exists(),
+            )
         }
 
-        assertEquals(Ok(Triple(Ok(StaleCleanup(emptyList(), emptyList())), true, true)), outcome)
+        val expected = LiveRunCleared(Ok(StaleCleanup(emptyList(), emptyList())), tempKept = true, claimKept = true)
+        assertEquals(Ok(expected), outcome)
     }
 
     /** What a run that ends removes: its folder, then its lock file. */
@@ -335,7 +339,7 @@ class TempRunsTest {
     }
 
     /** A symlink named like a run id in the folder holding the runs, to a folder `victim/` outside it with a file. */
-    private fun AppDirs.runNamedLinkToVictim(): Pair<Path, Path> {
+    private fun AppDirs.runNamedLinkToVictim(): LinkToVictim {
         val runs = checkNotNull(temp.parentOrNull())
         createDirectoriesRaw(runs)
         val victim = dir / "victim"
@@ -343,14 +347,14 @@ class TempRunsTest {
         val file = (victim / "kept.txt").writeRaw("kept")
         val link = runs / Uuid.random().toString()
         link.createSymlink(victim).assertSuccess()
-        return link to file
+        return LinkToVictim(link, file)
     }
 
     @Test
     fun `a symlink named like a run id is not a stale run`() {
         if (!locksHere) return println(NO_LOCKS)
         val app = run()
-        val (link, file) = app.runNamedLinkToVictim()
+        (val link, val file) = app.runNamedLinkToVictim()
 
         assertEquals(Ok(NONE_STALE), app.staleTempRuns())
         assertEquals(Ok(true), link.isSymlink())
@@ -361,7 +365,7 @@ class TempRunsTest {
     fun `clearStaleTempRuns leaves a symlink named like a run id and the folder it leads to`() {
         if (!locksHere) return println(NO_LOCKS)
         val app = run()
-        val (link, file) = app.runNamedLinkToVictim()
+        (val link, val file) = app.runNamedLinkToVictim()
 
         assertEquals(Ok(NONE_CLEARED), app.clearStaleTempRuns())
         assertEquals(Ok(true), link.isSymlink())
@@ -419,10 +423,10 @@ class TempRunsTest {
     }
 
     /** A folder `victim/` outside the folder holding the runs, holding a file, made `755`. */
-    private fun victim(): Pair<Path, Path> {
+    private fun victim(): Victim {
         val victim = dir / "victim"
         createDirectoriesRaw(victim)
-        return victim to (victim / "kept.txt").writeRaw("kept")
+        return Victim(victim, (victim / "kept.txt").writeRaw("kept"))
     }
 
     @Test
@@ -430,7 +434,7 @@ class TempRunsTest {
         if (!locksHere) return println(NO_LOCKS)
         val app = run()
         createDirectoriesRaw(checkNotNull(app.temp.parentOrNull()))
-        val (victim, file) = victim()
+        (val victim = folder, val file) = victim()
         app.temp.createSymlink(victim).assertSuccess()
 
         val outcome = app.withRunTemp { temp -> temp.writeText("new.txt", "new") }
@@ -447,7 +451,7 @@ class TempRunsTest {
     fun `a stale run swapped for a symlink after the listing is failed and the folder it leads to is kept`() {
         if (!locksHere) return println(NO_LOCKS)
         val crashed = run().leftBehind()
-        val (victim, file) = victim()
+        (val victim = folder, val file) = victim()
         val swap = { _: Path ->
             crashed.temp.deleteTree()
             crashed.temp.createSymlink(victim).assertSuccess()
@@ -466,7 +470,7 @@ class TempRunsTest {
     fun `a run folder swapped for a symlink while the block runs is FolderReplaced and its target is kept`() {
         if (!locksHere) return println(NO_LOCKS)
         val app = run()
-        val (victim, file) = victim()
+        (val victim = folder, val file) = victim()
 
         val outcome = app.withRunTemp {
             app.temp.deleteTree()
@@ -513,13 +517,13 @@ class TempRunsTest {
      * The folder holding the runs' folders made a symlink to a folder `victim/` outside it, which holds a file and a
      * folder named like a run id; answers the victim and what it holds.
      */
-    private fun AppDirs.runsLinkedToVictim(): Pair<Path, Set<Path>> {
+    private fun AppDirs.runsLinkedToVictim(): LinkedVictim {
         val runs = checkNotNull(temp.parentOrNull())
         createDirectoriesRaw(checkNotNull(runs.parentOrNull()))
-        val (victim, _) = victim()
+        val victim = victim().folder
         createDirectoriesRaw(victim / Uuid.random().toString(), OWNER_ONLY_FOLDER)
         runs.createSymlink(victim).assertSuccess()
-        return victim to fileCalls.list(victim).toSet()
+        return LinkedVictim(victim, fileCalls.list(victim).toSet())
     }
 
     /** What every run call answers for a symlink at the folder holding the runs' folders: its real place. */
@@ -534,7 +538,7 @@ class TempRunsTest {
     fun `withRunTemp refuses a symlink at the folder holding the runs and makes nothing where it leads`() {
         if (!locksHere) return println(NO_LOCKS)
         val app = run()
-        val (victim, held) = app.runsLinkedToVictim()
+        (val victim, val held) = app.runsLinkedToVictim()
 
         assertEquals(app.linkedRuns, app.withRunTemp { })
         assertEquals(held, fileCalls.list(victim).toSet())
@@ -544,7 +548,7 @@ class TempRunsTest {
     fun `staleTempRuns refuses a symlink at the folder holding the runs and makes nothing where it leads`() {
         if (!locksHere) return println(NO_LOCKS)
         val app = run()
-        val (victim, held) = app.runsLinkedToVictim()
+        (val victim, val held) = app.runsLinkedToVictim()
 
         assertEquals(app.linkedRuns, app.staleTempRuns())
         assertEquals(held, fileCalls.list(victim).toSet())
@@ -554,7 +558,7 @@ class TempRunsTest {
     fun `clearStaleTempRuns refuses a symlink at the folder holding the runs and clears nothing where it leads`() {
         if (!locksHere) return println(NO_LOCKS)
         val app = run()
-        val (victim, held) = app.runsLinkedToVictim()
+        (val victim, val held) = app.runsLinkedToVictim()
 
         assertEquals(app.linkedRuns, app.clearStaleTempRuns())
         assertEquals(held, fileCalls.list(victim).toSet())
@@ -627,7 +631,7 @@ class TempRunsTest {
     fun `a symlink at the folder holding the runs behind a linked temp folder is named by its real place`() {
         if (!locksHere) return println(NO_LOCKS)
         val app = linkedTempBase().forApp("app", Uuid.random()).assertSuccess()
-        val (victim, held) = app.runsLinkedToVictim()
+        (val victim, val held) = app.runsLinkedToVictim()
 
         assertEquals(app.linkedRuns, app.staleTempRuns())
         assertEquals(held, fileCalls.list(victim).toSet())
@@ -721,3 +725,16 @@ class TempRunsTest {
 
 private val NONE_STALE = StaleRuns(stale = emptyList(), failed = emptyList())
 private val NONE_CLEARED = StaleCleanup(cleared = emptyList(), failed = emptyList())
+
+private data class LinkToVictim(val link: Path, val file: Path)
+
+private data class Victim(val folder: Path, val file: Path)
+
+/** What a cleanup answered while a run was live, and whether that run's folder and lock file were kept. */
+private data class LiveRunCleared(
+    val cleanup: Result<StaleCleanup, FileError>,
+    val tempKept: Boolean,
+    val claimKept: Boolean,
+)
+
+private data class LinkedVictim(val victim: Path, val held: Set<Path>)

@@ -42,31 +42,31 @@ internal class SentryEntry(
     val userId: String? = userField?.let { key -> entry.fields[key]?.let { fieldText(it, fieldSubject(key)) } }
 
     /** The non-null fields, each a string, a boolean or a finite number. */
-    private val values = entry.fields.mapNotNull { (key, value) ->
-        value?.let { key to typedFieldValue(it, fieldSubject(key)) }
+    private val values = entry.fields.mapNotNull { (val key, val value) ->
+        value?.let { Keyed(key, typedFieldValue(it, fieldSubject(key))) }
     }
 
-    private val error = entry.error?.let { "error" to fieldText(it, ERROR_SUBJECT) }
+    private val error = entry.error?.let { Keyed("error", fieldText(it, ERROR_SUBJECT)) }
 
     private val exceptionType = entry.throwable?.let { it::class.simpleName }
 
     private val forEvent by lazy {
-        val message = entry.message.takeIf { entry.throwable != null }?.let { "message" to it }
+        val message = entry.message.takeIf { entry.throwable != null }?.let { Keyed("message", it) }
         fitToEntryBudget(values, sinkTexts = listOfNotNull(error, message), sinkKeys = emptyList(), Destination.Event)
     }
 
     private val forBreadcrumb by lazy {
-        val sinkKeys = listOfNotNull(groupingName?.let { ERROR_TYPE_KEY to it })
+        val sinkKeys = listOfNotNull(groupingName?.let { Keyed(ERROR_TYPE_KEY, it) })
         fitToEntryBudget(values, sinkTexts = listOfNotNull(error), sinkKeys, Destination.Breadcrumb)
     }
 
     private val forLog by lazy {
-        val exceptionMessage = entry.throwable?.messageOrPlaceholder()?.let { "exception.message" to it }
+        val exceptionMessage = entry.throwable?.messageOrPlaceholder()?.let { Keyed("exception.message", it) }
         val sinkKeys = listOfNotNull(
-            TAG_KEY to entry.tag,
-            groupingName?.let { ERROR_TYPE_KEY to it },
-            exceptionType?.let { "exception.type" to it },
-            userId?.let { "user.id" to it },
+            Keyed(TAG_KEY, entry.tag),
+            groupingName?.let { Keyed(ERROR_TYPE_KEY, it) },
+            exceptionType?.let { Keyed("exception.type", it) },
+            userId?.let { Keyed("user.id", it) },
         )
         fitToEntryBudget(values, sinkTexts = listOfNotNull(error, exceptionMessage), sinkKeys, Destination.Log)
     }
@@ -82,7 +82,7 @@ internal class SentryEntry(
     /** The fields as text, then the sink's own keys, so a field of the same name gives way. */
     val eventExtras: Map<String, String>
         get() = buildMap {
-            forEvent.fields.forEach { (key, value) -> put(key, value.toString()) }
+            forEvent.fields.forEach { (val key, val value) -> put(key, value.toString()) }
             putAll(forEvent.sinkValues)
         }
 
@@ -103,7 +103,7 @@ internal class SentryEntry(
     /** The fields, typed where Sentry Logs has the type, and the sink's own keys after them. */
     val logAttributes: SentryAttributes
         get() = SentryAttributes.empty().apply {
-            forLog.fields.forEach { (key, value) ->
+            forLog.fields.forEach { (val key, val value) ->
                 when (value) {
                     is String -> this[key] = value
                     is Int -> this[key] = value
@@ -116,7 +116,7 @@ internal class SentryEntry(
                     else -> this[key] = value.toString()
                 }
             }
-            forLog.sinkValues.forEach { (key, value) -> this[key] = value }
+            forLog.sinkValues.forEach { (val key, val value) -> this[key] = value }
         }
 }
 

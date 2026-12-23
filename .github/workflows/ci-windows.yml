@@ -107,6 +107,13 @@ jobs:
       - uses: ./.github/actions/setup-build
       - shell: pwsh
         run: .\gradlew.bat jsTest wasmJsTest --continue
+      # An install that passes can still leave mocha out of build/js/node_modules: keep what it left.
+      - name: List what the JS install left
+        if: ${{ failure() && !env.ACT }}
+        shell: pwsh
+        run: |
+          Get-ChildItem build/js/node_modules -Name -ErrorAction SilentlyContinue |
+            Out-File build/js-node-modules.txt
       - uses: actions/upload-artifact@v7
         if: ${{ failure() && !env.ACT }}
         with:
@@ -114,6 +121,9 @@ jobs:
           path: |
             **/build/reports/tests/
             **/build/test-results/
+            build/js/package.json
+            build/js/yarn.lock
+            build/js-node-modules.txt
           retention-days: 14
 
   wasmtime:
@@ -126,16 +136,6 @@ jobs:
       - uses: ./.github/actions/setup-build
       - shell: pwsh
         run: .\gradlew.bat wasmWasiWasmtimeTest --continue
-      # A WASI test can leave a link in the folder WASI sees as /tmp that the upload's walk cannot stat (EPERM), which
-      # fails the upload. rmdir removes a link without following it.
-      - name: Remove the WASI tests' folders before the upload
-        if: ${{ failure() && !env.ACT }}
-        shell: pwsh
-        run: |
-          foreach ($root in Get-Item -Path */build/wasi-root -Force -ErrorAction SilentlyContinue) {
-            cmd /c rmdir /s /q "$root"
-            if (Test-Path -LiteralPath $root) { Write-Output "::warning::$root is still there" }
-          }
       - uses: actions/upload-artifact@v7
         if: ${{ failure() && !env.ACT }}
         with:

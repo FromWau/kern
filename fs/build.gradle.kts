@@ -28,6 +28,13 @@ kotlin {
     // under it. Re-applying it before the custom sets below keeps both.
     applyDefaultHierarchyTemplate()
 
+    jvm {
+        compilerOptions {
+            // An invokedynamic call that first runs on a full heap fails ever after, and with it each write of a log.
+            freeCompilerArgs.addAll("-Xlambdas=class", "-Xwhen-expressions=inline")
+        }
+    }
+
     // The Win32 calls whose error kern reads are C, from src/nativeInterop/cinterop/win32.def: each reads GetLastError
     // before returning, since Kotlin/Native's runtime may set the thread's last error before the next Kotlin line.
     targets.withType<KotlinNativeTarget>()
@@ -109,6 +116,7 @@ val jvmTestWithoutTempFolder = tasks.register<Test>("jvmTestWithoutTempFolder") 
     val jvmTest = tasks.named<Test>("jvmTest")
     testClassesDirs = files(jvmTest.map { it.testClassesDirs })
     classpath = files(jvmTest.map { it.classpath })
+    javaLauncher = jvmTest.flatMap { it.javaLauncher }
     useJUnitPlatform()
     filter.includeTestsMatching(uidProcTestClass)
     systemProperty("java.io.tmpdir", layout.buildDirectory.dir("missing-tmpdir").get().asFile.path)
@@ -126,4 +134,8 @@ wasiTestPreopen()
 tasks.withType<KotlinJsTest>().configureEach {
     // node:ffi warns that it is experimental on first use.
     nodeJsArgs += "--disable-warning=ExperimentalWarning"
+    // Node awaits it before it loads the tests, so none of them is timed while Python starts.
+    val pythonLocks = layout.projectDirectory.file("src/webTest/node/pythonLocks.mjs").asFile
+    inputs.file(pythonLocks).withPropertyName("pythonLocks").withPathSensitivity(PathSensitivity.RELATIVE)
+    nodeJsArgs += "--import=${pythonLocks.toURI()}"
 }

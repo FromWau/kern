@@ -40,7 +40,7 @@ internal actual fun openFolderWaker(
     above: Map<Path, Set<OsString>>?,
 ): FolderWatch {
     if (!testWatchService.get()) inotify?.let { return it.subscribe(folders, above) }
-    if (hostOs == HostOs.MacOs) return WatchRefusal(SystemCause.Unsupported, errno = null)
+    if (hostOs == HostOs.Apple.MacOs) return WatchRefusal(SystemCause.Unsupported, errno = null)
     val service = try {
         FileSystems.getDefault().newWatchService()
     } catch (e: Exception) {
@@ -48,7 +48,7 @@ internal actual fun openFolderWaker(
     }
     return try {
         val watched = mutableMapOf<WatchKey, Set<OsString>>()
-        for ((folder, names) in folders) {
+        for ((val folder = key, val names = value) in folders) {
             // Null for a NUL, or a name nio refuses on Windows.
             val nio = folder.toJavaPathOrNull() ?: throw InvalidPathException(folder.toString(), "no java.nio path")
             val key = nio.register(service, ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY)

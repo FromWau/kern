@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
@@ -31,13 +32,32 @@ class WasiLinksTest {
     fun `a symlink to a target starting with dot dot is made`() {
         createDirectoriesRaw(dir / "sub")
         val link = dir / "sub" / "link"
+
         link.createSymlink(Path("../a.txt")).assertSuccess()
+
         assertEquals(OsString("../a.txt"), readLinkTarget(link))
     }
 
     @Test
-    fun `a link target of 4095 bytes reads back whole`() {
-        val target = "a/".repeat(2047) + "a"
+    fun `a link is made in the folder it is named in`() {
+        assertEquals(LinkPlace(OsString("sub/deeper"), OsString("link")), linkPlace(OsString("sub/deeper/link")))
+        assertEquals(LinkPlace(OsString("sub"), OsString("link/")), linkPlace(OsString("sub//link/")))
+    }
+
+    @Test
+    fun `a link named in the preopen itself is made there`() {
+        assertEquals(LinkPlace(null, OsString("link")), linkPlace(OsString("link")))
+        assertEquals(LinkPlace(null, OsString("link/")), linkPlace(OsString("link/")))
+    }
+
+    // A byte under PATH_MAX; Windows keeps it twice in UTF-16 in a 16,384-byte reparse buffer after a 20-byte header.
+    private val longestLinkTarget: Int
+        get() = if (testHostOs == HostOs.Windows) (16_384 - 20) / 4 else hostPathMaxBytes - 1
+
+    @Test
+    fun `a link target as long as the host holds reads back whole`() {
+        // An Apple host holds at most 1023 bytes, still past the first read's 256.
+        val target = "a/".repeat(longestLinkTarget / 2) + "a"
         val link = (dir / "link").symlinkHolding(target)
 
         assertEquals(OsString(target), readLinkTarget(link))
@@ -54,7 +74,7 @@ class WasiLinksTest {
 
     @Test
     fun `a relative symlink holds its target as written`() {
-        val link = (dir / "link").also { it.createSymlink(Path("sub/a.txt")) }
+        val link = (dir / "link").also { it.createSymlink(Path("sub/a.txt")).assertSuccess() }
         assertEquals(OsString("sub/a.txt"), readLinkTarget(link))
     }
 

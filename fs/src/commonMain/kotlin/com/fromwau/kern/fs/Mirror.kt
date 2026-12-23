@@ -26,6 +26,9 @@ import kotlin.time.Duration
  *
  * Everything done in [dst] goes through the [Writer], so every folder made, file copied and entry removed stays below
  * its root: a symlink in [dst] is never followed, and one where this folder has a folder or a file is removed first.
+ * While another program changes [dst], that holds only where a [Writer] holds its folders open: on native Linux, macOS
+ * and iOS, and on the JVM and Android with `/proc` mounted. Elsewhere a folder of [dst] swapped for a link just then
+ * can be followed, and the folder the link leads to written to or removed from.
  * A folder goes to its own relative path, and a file into its folder's, under the name [outputOf] gives it. Two
  * entries with one output: the first in walk order takes it, and the other is a [FileError.OutputClash]
  * among the failures, never copied. Nothing below a folder that loses its output is copied, made or reported. A
@@ -100,8 +103,13 @@ import kotlin.time.Duration
  *   say when a copy was made, nor does WASI, whose change time wasmtime fills with the birth time, so there the size
  *   and time alone decide. A throw from this block is not caught, and ends the mirror.
  * @param copy writes a file to the output `name` through `out`, which is [dst]. By default it is [Writer.copyFrom]
- *   with `keepAttributes`, so a hard link at the name is cut, never written through. A symlink there is removed
- *   before it is asked, as what stands in the way. A throw from this block is not caught, and ends the mirror.
+ *   of the walk's file with `keepAttributes`, so a hard link at the name is cut, never written through. A symlink
+ *   there is removed before it is asked, as what stands in the way. The files are copied after the whole source was
+ *   walked, and it may have changed: read `source` with [WalkEntry.File.openRead], [WalkEntry.File.readText] or
+ *   [WalkEntry.File.readBytes], or hand it to [Writer.copyFrom], as the default does. Those open the file where the
+ *   walk saw it and fail when its folder is gone or a link by now, which puts it in [MirrorReport.failures];
+ *   `source.path` would be followed to wherever it leads, outside this folder too. A throw from this block is not
+ *   caught, and ends the mirror.
  * @return what was done, as a [MirrorReport]; [FileError.NotADirectory] when this path is not a folder, since a walk
  *   of a file yields only that file and the removals would empty [dst]; [FileError.MirrorOverlap] when this folder is
  *   [dst]'s root or lies below it, by the [realPath] of this folder; [FileError.FolderReplaced] when [dst]'s root is
@@ -120,7 +128,7 @@ public fun Path.mirrorTo(
         existing.size == source.size && existing.modifiedAt == source.modifiedAt && !existing.mayHideEditOf(source)
     },
     copy: (source: WalkEntry.File, out: Writer, name: OsString) -> EmptyResult<FileError> = { source, out, name ->
-        out.copyFrom(source.path, name, keepAttributes = true).map { }
+        out.copyFrom(source, name, keepAttributes = true).map { }
     },
 ): Result<MirrorReport, FileError> {
     val rootType = when (val looked = fileType()) {
@@ -132,7 +140,7 @@ public fun Path.mirrorTo(
         is Result.Success -> resolved.value
         is Result.Error -> return resolved
     }
-    if (realRoot.startsWith(dst.root)) return Err(FileError.MirrorOverlap(this, dst.root))
+    if (realRoot.isAtOrBelow(dst.root)) return Err(FileError.MirrorOverlap(this, dst.root))
     dst.checkRoot().onError { return Err(it) }
     val walk = when (val started = walkTopDown(symlinks, exclude + dst.root, enter)) {
         is Result.Success -> started.value
@@ -411,7 +419,7 @@ private class MirrorRun(
         }
         yieldedAny = true
         val name = if (entry is WalkEntry.File) outputName(entry.relative) else entry.relative.writerName()
-        val output = Path(name)
+        val output = name.asRelativePath()
         keepWithParents(output)
         val first = takenBy.getOrPut(output) { entry.relative }
         if (first != entry.relative) {
@@ -498,14 +506,14 @@ private class MirrorRun(
                 }
             }
         }
-        for ((placement, inside) in inTheWay) {
+        for ((val placement = key, val inside = value) in inTheWay) {
             if (placement.unclearable == null) placement.clearing = inside.asReversed() + placement.output
         }
         // Each folder came before what it holds, so in reverse every folder is empty by the time it is removed. One
         // above an entry that stays cannot be emptied.
         val blocked = staying.flatMap { it.ancestors() }.toSet()
         // A stale backup beside a file makes its copy fail as [FileError.PendingBackup], so it goes first.
-        val (leftovers, rest) = stale
+        (val leftovers = first, val rest = second) = stale
             .asReversed()
             .filter { it !in blocked }
             .partition { it.isInLeftover() }
@@ -666,7 +674,7 @@ private class MirrorRun(
      * leading to [dst] holds the entry at its own place.
      */
     private fun WalkEntry.Skipped.holds(): Boolean =
-        why != WalkSkip.Excluded || path.oneName() != dst.root || isSymlink(path)
+        why != WalkSkip.Excluded || path.oneName() != dst.root.inOneForm() || isSymlink(path)
 
     /** Whether [keep] answers true for this entry of [dst], asked only about one no entry of the source keeps. */
     private fun WalkEntry.isKeptByCaller(): Boolean = relative !in kept && keep(relative)
@@ -678,12 +686,13 @@ private class MirrorRun(
     }
 
     /** The relative paths in [dst] at the place of the entry at [relative]: its own and its output as a file's. */
-    private fun placeOf(relative: Path): List<Path> = listOf(relative, Path(outputName(relative)))
+    private fun placeOf(relative: Path): List<Path> = listOf(relative, outputName(relative).asRelativePath())
 
     /** Where the file at [relative] goes in [dst]: its own folder, under the last name [outputOf] gives it. */
     private fun outputName(relative: Path): OsString {
         val name = outputOf(relative).namesBetweenSlashes().last()
-        return relative.folderOrNull()?.let { it.writerName() + "/" + name } ?: name
+        val folder = relative.folderOrNull()?.writerName()?.takeUnless { it.isEmpty() } ?: return name
+        return folder + "/" + name
     }
 
     private fun hold(relative: Path) {
@@ -746,9 +755,12 @@ private fun WalkEntry.Skipped.holdsNothing(): Boolean = when (why) {
     else -> false
 }
 
-/** Whether this link's target leaves [source] by its names at any step, as an absolute target always does. */
-private fun WalkEntry.Link.leadsOutOf(source: Path): Boolean =
-    target.isAbsolute || linkedNamesBelow(source, path.folderOrNull() ?: source, target) == null
+/**
+ * Whether this link's target leaves [source] by its names at any step. One that is not relative always does, since its
+ * copy would lead back into [source] at best.
+ */
+internal fun WalkEntry.Link.leadsOutOf(source: Path): Boolean =
+    !target.startsInWorkingDirectory || linkedNamesBelow(source, path.folderOrNull() ?: source, target) == null
 
 /** Whether this path, or a folder it lies in, is named like a write's leftover. */
 private fun Path.isInLeftover(): Boolean = ancestors().any { it.nameOrEmpty().isLeftoverName() }

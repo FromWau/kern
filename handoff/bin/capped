@@ -1,0 +1,5 @@
+#!/bin/bash
+# capped <GB> <command...>: runs it in a systemd scope of its own with a memory limit, so that running out of
+# memory ends this command only, not the terminal and the session in it.
+gb=$1; shift
+exec systemd-run --user --scope --quiet --collect -p MemoryMax="${gb}G" -p MemorySwapMax=0 -- "$@"

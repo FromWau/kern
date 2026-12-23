@@ -7,7 +7,7 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSet
 /**
  * Every target, for a module with no platform code of its own: its common code behaves alike on every target of one
  * compiler backend, and each backend's tests run here, the JVM's, linuxX64's for all of Kotlin/Native, Node's for JS
- * and wasmJs, and wasmtime's for WASI.
+ * and Wasm, and wasmtime's for WASI.
  */
 fun KotlinMultiplatformExtension.kernEveryTarget() {
     linuxArm64()
@@ -23,7 +23,7 @@ fun KotlinMultiplatformExtension.kernEveryTarget() {
     kernWebTargets()
 }
 
-/** JS and Wasm for the browser and Node.js, their tests run on Node.js, and WASI, its tests on wasmtime. */
+/** JS, Wasm and WASI, for the browser and Node.js: JS and Wasm tests run on Node.js, WASI's on wasmtime. */
 fun KotlinMultiplatformExtension.kernWebTargets() {
     jsAndWasm()
     wasiOnWasmtime()
@@ -97,12 +97,20 @@ fun NamedDomainObjectContainer<KotlinSourceSet>.whenPresent(
     configure: KotlinSourceSet.() -> Unit,
 ) = matching { it.name == name }.configureEach(configure)
 
-/** WASI, whose tests run on wasmtime and see the environment Gradle runs in. */
+/**
+ * Names the host's OS to the tests, as Gradle's `os.name`: a WASI runtime hides it, and file systems differ by host.
+ */
+private const val WASI_HOST = "KERN_WASI_HOST"
+
+/** WASI on wasmtime, whose test run sees the environment Gradle runs in and [WASI_HOST]. */
 @OptIn(ExperimentalWasmDsl::class)
 private fun KotlinMultiplatformExtension.wasiOnWasmtime() {
     wasmWasi {
         wasmtime {
-            testTask { wasmtimeArgs.addAll("-S", "inherit-env") }
+            testTask {
+                wasmtimeArgs.addAll("-S", "inherit-env")
+                environment(WASI_HOST, System.getProperty("os.name"))
+            }
         }
     }
 }

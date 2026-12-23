@@ -5,8 +5,8 @@ package com.fromwau.kern.host
  * as Rust's `decode_error_kind` in `library/std/src/sys/io/error/windows.rs` maps them. Where Rust's kind has no kern
  * cause, the `errno` counterpart decides: `ERROR_DIRECTORY`, a name on the way that is not a folder, is
  * [SystemCause.NotFound] as `ENOTDIR` is, and `ERROR_FILENAME_EXCED_RANGE`, an invalid file name to Rust, is
- * [SystemCause.NameTooLong] as `ENAMETOOLONG` is. Sharing and lock violations, a folder that is not empty and a
- * malformed name stay [SystemCause.Other]: kern names no cause for them.
+ * [SystemCause.NameTooLong] as `ENAMETOOLONG` is. Sharing and lock violations, a folder that is not empty, a malformed
+ * name and reparse data Windows will not take stay [SystemCause.Other]: kern names no cause for them.
  */
 internal enum class WindowsError(
     val code: UInt,

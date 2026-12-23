@@ -51,7 +51,7 @@ internal fun baseDirFor(
     val pathVariable = CheckedVariables(env)
     val home = userHome?.asRoot()
     val dirs = when (os) {
-        HostOs.MacOs -> when (layout) {
+        HostOs.Apple.MacOs -> when (layout) {
             DirLayout.Native -> macosBaseDir(pathVariable::invoke, home)
             DirLayout.Xdg -> return macosXdgBaseDir(env, { home }, strict) { tempRoot(it::invoke) }
         }

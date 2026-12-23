@@ -8,4 +8,6 @@ import platform.posix.symlink
 @IgnorableReturnValue
 internal actual fun Path.symlinkHolding(target: String): Path = also { check(symlink(target, toString()) == 0) }
 
-internal actual val onWasi: Boolean = false
+internal actual val underWasi: Boolean = false
+
+internal actual val readsAccess: Boolean = true

@@ -89,8 +89,8 @@ class ChangesFakeWatchTest {
             above: Map<Path, Set<OsString>>?,
         ): FolderWatch {
             calls++
-            asked += folders.mapValues { (_, names) -> names.mapTo(mutableSetOf()) { it.toString() } }
-            askedAbove += above?.mapValues { (_, names) -> names.mapTo(mutableSetOf()) { it.toString() } }
+            asked += folders.mapValues { (val names = value) -> names.mapTo(mutableSetOf()) { it.toString() } }
+            askedAbove += above?.mapValues { (val names = value) -> names.mapTo(mutableSetOf()) { it.toString() } }
             onCall(calls)
             return left.removeFirstOrNull() ?: REFUSED
         }
@@ -158,7 +158,9 @@ class ChangesFakeWatchTest {
     private fun chainOf(links: Int) {
         (dir / "dotfiles" / "app.toml").writeText("a = 1").assertSuccess()
         val names = listOf("app.toml") + (1 until links).map { "link$it" }
-        names.zipWithNext().forEach { (link, next) -> (dir / link).createSymlink(Path(next)).assertSuccess() }
+        names.zipWithNext().forEach { (val link = first, val next = second) ->
+            (dir / link).createSymlink(Path(next)).assertSuccess()
+        }
         (dir / names.last()).createSymlink(Path("dotfiles/app.toml")).assertSuccess()
     }
 
@@ -800,6 +802,40 @@ class ChangesFakeWatchTest {
         runCurrent()
 
         assertEquals(first, answers.tryReceive().getOrNull())
+        assertNull(answers.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `two events the system tells of one write give two answers with the same info`() = runTest {
+        file.writeText("a = 1").assertSuccess()
+        val waker = FakeWaker()
+        val answers = answers(Opener(waker))
+        assertEquals(5, answers.size())
+
+        file.writeText("a = 10").assertSuccess()
+        waker.wakes.send(Wake.Changed)
+        waker.wakes.send(Wake.Changed)
+        runCurrent()
+
+        assertEquals(6, answers.size())
+        assertEquals(6, answers.size())
+        assertNull(answers.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `a folder event then an event of the replaced file give two answers`() = runTest {
+        file.writeText("a = 1").assertSuccess()
+        val waker = FakeWaker()
+        val answers = answers(Opener(waker))
+        assertEquals(5, answers.size())
+
+        file.writeText("a = 10").assertSuccess()
+        waker.wakes.send(Wake.Look)
+        waker.wakes.send(Wake.Changed)
+        runCurrent()
+
+        assertEquals(6, answers.size())
+        assertEquals(6, answers.size())
         assertNull(answers.tryReceive().getOrNull())
     }
 

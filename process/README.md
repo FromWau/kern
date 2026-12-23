@@ -85,9 +85,9 @@ handler:
 | `kill` (`SIGTERM`) | `Terminate` | 143 |
 | the terminal closes (`SIGHUP`) | `Hangup` | 129 |
 
-- On Linux the process ends by the request's signal itself, so the program that started it sees a
-  death by that signal. bash then stops a script loop on Ctrl-C, `xargs` stops, and Python's `subprocess` reports
-  `-15` for `SIGTERM`. Most shells, bash and dash among them, show such a death as 128+N, the `exitCode` above.
+- On Linux the process ends by the request's signal itself, so the program that started it sees a death by that
+  signal. bash then stops a script loop on Ctrl-C, `xargs` stops, and Python's `subprocess` reports `-15` for
+  `SIGTERM`. Most shells, bash and dash among them, show such a death as 128+N, the `exitCode` above.
 - On the JVM, Node and Windows the process exits with the `exitCode` above, as the JVM does without a handler.
 - The exit is the platform's normal one: shutdown hooks run on the JVM, and natively `atexit` handlers registered after
   the call, then C stdio's buffered output is flushed.
@@ -231,9 +231,22 @@ fun main() {
 - Under Node, output still on its way to a pipe is lost when the process exits. `afterWrites` from
   [`kern:terminal`](../terminal/README.md) calls its block once Node has answered every write, so end from there, as
   above. Everywhere else a write has landed when it returns, and the block runs at once.
-- WASI ends with `proc_exit`, so wasmtime ends with the code. Run the module as `wasmtime run your-app.wasm` on
-  wasmtime 48.0.4 or newer: 47.0.0 turned on Wasm GC and exception handling by default, and 48.0.4 fixed a GC
-  reference that could miss its root (GHSA-hw8m-q44c-ggrf).
+- WASI ends with `proc_exit`. A WASI runtime such as wasmtime ends the process with the code, and so does Node when its
+  `WASI` is made with `returnOnExit: false`. The loader Kotlin generates for Node leaves that option out, and there the
+  code is lost: Node ends with 0. Inside a `try` that catches `Throwable`, that `catch` receives the exit as an
+  exception and the program runs on. A `suspend fun main` that calls a suspend function runs its whole body inside
+  such a `catch`, so Node ends with 1 and an uncaught `WebAssembly.Exception`. Under Node, which kern's tests do not
+  run WASI on, run the module with a loader of your own:
+
+  ```js
+  import { WASI } from 'node:wasi';
+  import { argv, env } from 'node:process';
+  import { readFileSync } from 'node:fs';
+
+  const wasi = new WASI({ version: 'preview1', args: argv.slice(1), env, returnOnExit: false });
+  const module = new WebAssembly.Module(readFileSync(new URL('./your-app.wasm', import.meta.url)));
+  wasi.start(new WebAssembly.Instance(module, wasi.getImportObject()));
+  ```
 - A browser page has no process to end, so there `exit` throws `UnsupportedOperationException`, as Rust aborts on a
   target without a process.
 
@@ -281,7 +294,8 @@ A wrapper with a code outside 0..255 makes the library's install call answer `Sh
 | `System(code)` | the system refused for another reason |
 
 - For `AlreadyInstalled`, a call that failed does not count as installed.
-- The JVM keeps all three requests for itself with `-Xrs`.
+- The JVM keeps all three requests for itself with `-Xrs`; on Windows, which has no `SIGHUP`, `Interrupt` and
+  `Terminate`.
 - The `code` of `System` is the system's `errno`.
 
 ```kotlin
@@ -318,7 +332,7 @@ Import kern's `Result`. Without it, `Result` is Kotlin's own and the `when` does
 |---|---|---|
 | Linux | `SIGINT`, `SIGTERM`, `SIGHUP` | a C signal handler wakes a thread of the module's own |
 | JVM on Linux and macOS | `SIGINT`, `SIGTERM`, `SIGHUP` | `sun.misc.Signal` |
-| JVM on Windows | `SIGINT`, `SIGTERM` | the JVM there has no `SIGHUP` |
+| JVM on Windows | `SIGINT`, `SIGTERM` | the JVM there has no `SIGHUP`: a console closing, a logoff and a shutdown arrive as `Terminate`, and Ctrl-Break stays the JVM's thread dump |
 | Android app | none | `Unsupported` |
 
 - On Linux, the module's own thread runs your handler.

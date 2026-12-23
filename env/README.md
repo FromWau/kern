@@ -151,14 +151,20 @@ val folder: Path = workingDirectory().getOrElse { Path(".") }
   `WorkingDirectoryError.Deleted`. Windows asks `GetCurrentDirectoryW`, and keeps a process's working directory from
   being deleted.
 - The JVM and Android read `/proc/self/cwd` on every call, so a deleted folder is `WorkingDirectoryError.Deleted`
-  there too. Where there is no `/proc`, as on macOS, Windows and the BSDs, the JVM answers `user.dir`, set at start
-  and decoded as the JDK decodes it.
+  there too. Where there is no `/proc`, as on macOS and the BSDs, a JVM from JDK 22 asks `getcwd` as Apple native
+  does. The JDK prints a warning on its first use unless your app runs with `--enable-native-access=ALL-UNNAMED`,
+  or puts `Enable-Native-Access: ALL-UNNAMED` in an executable jar's manifest.
+- A JDK before 22, one that denies native access, and every JVM on Windows answer `user.dir`, set at start and
+  decoded as the JDK decodes it. Once `.` is no longer that folder, deleted or moved since the start, they answer
+  `WorkingDirectoryError.Deleted`. Under a folder that may not be searched, where `.` cannot be checked, they name the
+  folder they started in, as `getcwd` does.
 - Node asks `process.cwd()`, which keeps the name it last read and reads again after `process.chdir`, so it still
   names a folder deleted after that read. Only when that name holds `�` (U+FFFD) does it read the bytes again, through
   `fs.realpathSync.native`.
 - WASI answers `/`, the folder C and Rust on wasip1 read a relative path from. A browser page has no process and
   answers `WorkingDirectoryError.Unsupported`.
-- Any other refusal is `WorkingDirectoryError.Refused`, with the system's cause and error number.
+- Any other refusal is `WorkingDirectoryError.Refused`, with the system's cause and error number; a JVM answering
+  `user.dir` is told no number for a cause other than Denied, and gives 0.
 - A name that is not valid UTF-8, or UTF-16 on Windows, comes back as the bytes or units the system holds, so the
   path names the same folder. On the JVM where it answers `user.dir`, such a name loses each byte the JDK cannot
   decode.

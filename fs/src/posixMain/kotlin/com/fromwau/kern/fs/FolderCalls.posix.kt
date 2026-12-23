@@ -44,6 +44,13 @@ internal expect fun accessAt(
     mode: Int,
 ): Int
 
+/** `faccessat` of [name] in [folder] for [mode], asked as the real user, as `access` asks, a link followed. */
+internal expect fun realUserAccessAt(
+    folder: Int,
+    name: OsString,
+    mode: Int,
+): Int
+
 /** Whether [folder] is on a FUSE file system, or [path] when [folder] is [WORKING_DIRECTORY]. */
 internal expect fun isOnFuse(
     folder: Int,
@@ -52,6 +59,13 @@ internal expect fun isOnFuse(
 
 /** The status of [name] itself in [folder], a link at it never followed, read into [into]. */
 internal expect fun statusAt(
+    folder: Int,
+    name: OsString,
+    into: CPointer<stat>,
+): Int
+
+/** The status of what [name] in [folder] leads to, every link followed, read into [into]. */
+internal expect fun statusThroughAt(
     folder: Int,
     name: OsString,
     into: CPointer<stat>,

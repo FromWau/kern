@@ -2,6 +2,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.endingAtName
 
 /**
  * What a lookup found at a path: its [type], [FileType.Other] when the lookup could not name it, and a regular file's
@@ -42,5 +43,25 @@ internal fun presentProbe(
     size: Long,
 ): PathProbe.Present = PathProbe.Present(Found(type, if (type == FileType.Regular) size else -1L))
 
+/**
+ * What [lookUp] finds at this path. One ending in a separator names a folder, as POSIX reads it, so it is looked up by
+ * the name before the separator and anything but a folder there is [PathProbe.Absent]. Kern decides that itself: Node
+ * on Windows drops the separator, and Win32 refuses such a name as invalid even where it leads into a loop of links.
+ */
+internal fun Path.probeAsNamed(lookUp: (Path) -> PathProbe = ::probePath): PathProbe {
+    val probe = lookUp(withoutTrailingSeparator())
+    return if (probe is PathProbe.Present && !mayName(probe.found.type)) PathProbe.Absent else probe
+}
+
+/**
+ * Whether what was found at this path, a [type], is what it names: a name ending in a separator is a folder's alone. A
+ * root ends in one without naming a folder by it, as `\\.\pipe\` does, so it may be anything.
+ */
+internal fun Path.mayName(type: FileType): Boolean =
+    type == FileType.Directory || !hasTrailingSeparator || nameOrNull() == null
+
+/** This path without the separator it ends in, and a root, which has no name, as it is. */
+internal fun Path.withoutTrailingSeparator(): Path = if (hasTrailingSeparator) endingAtName() else this
+
 /** Whether something is at [path] once links are followed. */
-internal fun followedExists(path: Path): Boolean = probePath(path) is PathProbe.Present
+internal fun followedExists(path: Path): Boolean = path.probeAsNamed() is PathProbe.Present

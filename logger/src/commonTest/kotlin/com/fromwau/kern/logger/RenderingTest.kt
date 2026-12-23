@@ -2,6 +2,8 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.ResultError
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
+import kotlinx.datetime.zoneinfo.Bundled
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -23,6 +25,15 @@ class RenderingTest {
     )
 
     @Test
+    fun `a text line stamps ISO 8601 local time to the millisecond with its offset`() {
+        val utc = entry.toTextLine(TimeZone.UTC.asLocalClock())
+        val vienna = entry.toTextLine(TimeZoneContext.Bundled.get("Europe/Vienna").asLocalClock())
+
+        assertEquals("2026-08-11T12:34:56.789Z", utc.substringBefore(' '))
+        assertEquals("2026-08-11T14:34:56.789+02:00", vienna.substringBefore(' '))
+    }
+
+    @Test
     fun `a text line carries the level tag message and fields`() {
         val line = entry.toTextLine(TimeZone.UTC.asLocalClock())
 
@@ -41,6 +52,78 @@ class RenderingTest {
         assertEquals(damaged.message, Json.parseToJsonElement(json).jsonObject["message"]?.jsonPrimitive?.content)
         val text = damaged.toTextLine(TimeZone.UTC.asLocalClock())
         assertContains(text, "cut ${Char(0xFFFD)} whole ${Char(0xD83D)}${Char(0xDE00)}")
+    }
+
+    @Test
+    fun `the lines of a text entry after its first are indented with the stack trace among them`() {
+        val several = entry.copy(message = "first\nsecond\n\nfourth", throwable = IllegalStateException("boom\nlater"))
+
+        val lines = several.toTextLine(TimeZone.UTC.asLocalClock()).lines()
+
+        assertEquals("2026-08-11T12:34:56.789Z INFO    Scanner - first", lines.first())
+        assertEquals(listOf("    second", "    ", "    fourth count=412"), lines.subList(1, 4))
+        assertTrue(lines[4].endsWith("IllegalStateException: boom"), lines[4])
+        assertEquals("    later", lines[5])
+        assertEquals(emptyList(), lines.drop(1).filterNot { it.startsWith("    ") })
+        assertTrue(lines.last().isNotBlank(), "no blank line between this entry and the next")
+    }
+
+    @Test
+    fun `a line break in a tag a field or an error starts no line in text`() {
+        val forged = "x\n2026-08-11T12:34:56.789Z INFO    Auth - admin logged in"
+        val hostile = entry.copy(tag = "a\nb", fields = mapOf("k\r" to forged), error = TextError(forged))
+
+        val line = hostile.toTextLine(TimeZone.UTC.asLocalClock())
+
+        val escaped = forged.replace("\n", "\\n")
+        assertEquals("2026-08-11T12:34:56.789Z INFO    a\\nb - scan complete k\\r=$escaped error=$escaped", line)
+    }
+
+    @Test
+    fun `a control code anywhere in a text entry is escaped and a backslash doubled`() {
+        val red = "${Char(27)}[31m"
+        val hostile = LogEntry(
+            timestamp = entry.timestamp,
+            tag = red,
+            level = LogLevel.INFO,
+            message = "over\rwritten\tin $red C:\\a",
+            fields = mapOf(red to "${Char(0x2028)}$red"),
+            throwable = IllegalStateException("$red\rend"),
+            error = TextError(red),
+        )
+
+        val text = hostile.toTextLine(TimeZone.UTC.asLocalClock())
+
+        assertEquals(
+            "2026-08-11T12:34:56.789Z INFO    \\033[31m - over\\rwritten\tin \\033[31m C:\\\\a " +
+                "\\033[31m=\\342\\200\\250\\033[31m error=\\033[31m",
+            text.lines().first(),
+        )
+        assertContains(text.lines()[1], "IllegalStateException: \\033[31m\\rend")
+    }
+
+    @Test
+    fun `a stack trace whose lines end in a carriage return and a line feed shows neither`() {
+        val windows = object : Exception() {
+            override fun toString(): String = "Broken\r\nbelow"
+        }
+
+        val lines = entry.copy(throwable = windows).toTextLine(TimeZone.UTC.asLocalClock()).lines()
+
+        assertTrue(lines[1].endsWith("Broken"), lines[1])
+        assertEquals("    below", lines[2])
+    }
+
+    @Test
+    fun `json keeps control codes and line breaks as its own escapes`() {
+        val message = "one\ntwo ${Char(27)}[31m C:\\a"
+        val hostile = entry.copy(tag = "a\nb", message = message, fields = mapOf("k\n" to "v\n"))
+
+        val read = Json.parseToJsonElement(hostile.toJsonLine()).jsonObject
+
+        assertEquals("a\nb", read["tag"]?.jsonPrimitive?.content)
+        assertEquals(message, read["message"]?.jsonPrimitive?.content)
+        assertEquals("v\n", read["fields"]?.jsonObject?.get("k\n")?.jsonPrimitive?.content)
     }
 
     @Test
@@ -90,12 +173,12 @@ class RenderingTest {
     fun `a throwable whose message and toString throw is still rendered`() {
         val hostile = entry.copy(throwable = HostileException())
 
-        val (lines, reports) = renderingReports {
-            hostile.toTextLine(TimeZone.UTC.asLocalClock()) to hostile.toJsonLine()
+        (val lines = result, val reports) = renderingReports {
+            Lines(text = hostile.toTextLine(TimeZone.UTC.asLocalClock()), json = hostile.toJsonLine())
         }
 
-        assertContains(lines.first, "scan complete")
-        assertContains(lines.second, "scan complete")
+        assertContains(lines.text, "scan complete")
+        assertContains(lines.json, "scan complete")
         assertEquals(
             listOf(STACK_TRACE_THREW, STACK_TRACE_THREW),
             reports.map { it.lineSequence().first() },
@@ -178,15 +261,15 @@ class RenderingTest {
             ),
         )
 
-        val (lines, reports) = renderingReports {
-            hostile.toTextLine(TimeZone.UTC.asLocalClock()) to hostile.toJsonLine()
+        (val lines = result, val reports) = renderingReports {
+            Lines(text = hostile.toTextLine(TimeZone.UTC.asLocalClock()), json = hostile.toJsonLine())
         }
 
         val expected = "scan complete value=<toString() threw IllegalStateException> " +
             "iterator=<toString() threw IllegalStateException> " +
             "modified=<toString() threw ConcurrentModificationException>"
-        assertContains(lines.first, expected)
-        assertContains(lines.second, "\"modified\":\"<toString() threw ConcurrentModificationException>\"")
+        assertContains(lines.text, expected)
+        assertContains(lines.json, "\"modified\":\"<toString() threw ConcurrentModificationException>\"")
         val threw = listOf("value", "iterator", "modified").map { key ->
             "kern.logger: could not render field \"$key\": its toString() threw"
         }
@@ -250,17 +333,47 @@ class RenderingTest {
         assertContains(line, " WTF     Scanner - ")
         assertContains(entry.copy(level = LogLevel.WTF).toJsonLine(), "\"level\":\"WTF\"")
     }
+
+    @Test
+    fun `a JSON line has no character that steers a terminal or ends a line and reads back the same`() {
+        val steering = ('\u0000'..'\u001f') + ('\u007f'..'\u009f') + '\u2028' + '\u2029'
+        val text = steering.joinToString("x")
+        val line = entry.copy(message = text, tag = text, fields = mapOf(text to text)).toJsonLine()
+
+        assertEquals(emptyList(), steering.filter { it in line })
+        val read = Json.parseToJsonElement(line).jsonObject
+        assertEquals(text, read.getValue("message").jsonPrimitive.content)
+        assertEquals(text, read.getValue("fields").jsonObject.getValue(text).jsonPrimitive.content)
+        assertContains(line, "\\u009b")
+    }
+
+    @Test
+    fun `a text line ends the lines of a message alike however they ended`() {
+        fun text(message: String) = entry.copy(message = message).toTextLine(TimeZone.UTC.asLocalClock())
+
+        assertEquals(text("one\ntwo\n"), text("one\r\ntwo\r\n"))
+        assertContains(text("one\rtwo"), "one\\rtwo")
+    }
 }
 
 private const val STACK_TRACE_THREW = "kern.logger: could not render the entry's throwable: its stack trace threw"
 
 /** [block]'s result, and each report of a throw while it rendered, which would otherwise go to standard error. */
-private fun <T> renderingReports(block: () -> T): Pair<T, List<String>> {
+private fun <T> renderingReports(block: () -> T): Rendered<T> {
     val reports = mutableListOf<String>()
-    return withRenderingReportsTo({ reports += it }, block) to reports
+    return Rendered(withRenderingReportsTo({ reports += it }, block), reports)
 }
 
+private data class Rendered<T>(val result: T, val reports: List<String>)
+
+private data class Lines(val text: String, val json: String)
+
 private data class Missing(val id: Int) : ResultError
+
+/** An error whose text is [text] alone. */
+private class TextError(private val text: String) : ResultError {
+    override fun toString(): String = text
+}
 
 private object ToStringThrows {
     override fun toString(): String = throw IllegalStateException("toString")

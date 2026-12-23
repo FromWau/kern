@@ -14,8 +14,10 @@ class SystemCauseTest {
 
     @Test
     fun `no two errno names this platform numbers share a value`() {
-        val numbered = Errno.entries.mapNotNull { name -> name.valueHere()?.let { it to name } }
-        val shared = numbered.groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }
+        val shared = Errno.entries
+            .groupBy { it.valueHere() }
+            .filterKeys { it != null }
+            .filterValues { it.size > 1 }
         assertEquals(emptyMap(), shared)
     }
 
@@ -73,12 +75,12 @@ class SystemCauseTest {
             1117u to SystemCause.InputOutput,
             206u to SystemCause.NameTooLong,
         )
-        assertEquals(expected, expected.mapValues { (code, _) -> SystemCause.ofWindowsError(code) })
+        assertEquals(expected, expected.mapValues { (val code = key) -> SystemCause.ofWindowsError(code) })
     }
 
     @Test
     fun `a Win32 error with no cause of its own is Other`() {
-        val untyped = listOf(0u, 21u, 32u, 33u, 123u, 145u, 161u)
+        val untyped = listOf(0u, 21u, 32u, 33u, 123u, 145u, 161u, 4392u)
         assertEquals(untyped.map { SystemCause.Other }, untyped.map { SystemCause.ofWindowsError(it) })
     }
 }

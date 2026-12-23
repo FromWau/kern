@@ -206,7 +206,7 @@ class AppendingLinuxTest {
         assertEquals(0, truncate(file.toString(), 256L shl 30))
         val opened = file.openAppend().assertSuccess()
 
-        val (last, took) = TimeSource.Monotonic.measureTimedValue { opened.lastByte() }
+        (val last = value, val took = duration) = TimeSource.Monotonic.measureTimedValue { opened.lastByte() }
         opened.close()
 
         assertEquals(Ok(0.toByte()), last)
