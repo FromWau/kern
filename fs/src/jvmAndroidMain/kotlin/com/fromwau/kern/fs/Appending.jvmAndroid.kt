@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.nio.file.Path as JavaPath
 
@@ -79,8 +80,7 @@ private class ChannelAppendFile(
     private val opened: FileKey?,
     private val procFolder: JavaPath,
 ) : AppendFile, AccessedFile {
-    @Volatile
-    private var closed = false
+    private val closed = AtomicBoolean(false)
 
     override fun readAccess(): FileAccess? = ofOpenFile {
         reach.permissionBits()?.let { FileAccess(Permissions(it), reach.group(), reach.accessList()) }
@@ -94,7 +94,7 @@ private class ChannelAppendFile(
 
     /** What [call] answers of the open file; null once it is closed, or when the call fails. */
     private inline fun <T> ofOpenFile(call: () -> T): T? = try {
-        if (closed) null else call()
+        if (closed.get()) null else call()
     } catch (_: Exception) {
         null
     }
@@ -103,7 +103,7 @@ private class ChannelAppendFile(
     private var direct: ByteBuffer = ByteBuffer.allocateDirect(0)
 
     override fun append(bytes: ByteArray): EmptyResult<FileError> {
-        if (closed) return Err(FileError.Closed(path))
+        if (closed.get()) return Err(FileError.Closed(path))
         if (direct.capacity() < bytes.size) direct = ByteBuffer.allocateDirect(bytes.size)
         // Android's Buffer methods return Buffer, not ByteBuffer, so these do not chain there.
         val buffer = direct
@@ -127,8 +127,7 @@ private class ChannelAppendFile(
     }
 
     override fun finish(): EmptyResult<FileError> {
-        if (closed) return Err(FileError.Closed(path))
-        closed = true
+        if (!closed.compareAndSet(false, true)) return Err(FileError.Closed(path))
         val syncFailure = try {
             uninterrupted { out.force(true) }
             null
@@ -150,7 +149,7 @@ private class ChannelAppendFile(
     private var descriptorLink: JavaPath? = null
 
     override fun state(): Result<AppendState, FileError> {
-        if (closed) return Ok(AppendState.Closed)
+        if (closed.get()) return Ok(AppendState.Closed)
         val now = try {
             keyAt(path)
         } catch (e: Exception) {
@@ -206,7 +205,7 @@ private class ChannelAppendFile(
     }
 
     override fun lastByte(): Result<Byte?, FileError> {
-        if (closed) return Err(FileError.Closed(path))
+        if (closed.get()) return Err(FileError.Closed(path))
         // Without /proc the path is read instead, which names the open file wherever state() answers Same.
         val source = opened?.let { descriptor(it) } ?: path.toNio()
         return try {
@@ -223,8 +222,7 @@ private class ChannelAppendFile(
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
+        if (!closed.compareAndSet(false, true)) return
         reach.closeQuietly()
         try {
             out.close()
