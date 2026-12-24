@@ -914,8 +914,10 @@ public class InstalledSink internal constructor(
      * failing again it ends this, and its entries wait for the worker's next retry. For a suspending sink see
      * [startSending]. When the caller's stack is nearly full, every sink is left to its worker, which [beginWait] woke.
      */
-    internal fun writeHere(wait: Wait, deadline: TimeMark): Pending? =
-        if (isSettled(wait.target) || hasRoomToWrite()) writeUnchecked(wait, deadline) else Pending.TimedOut(queued)
+    internal fun writeHere(wait: Wait, deadline: TimeMark): Pending? {
+        if (!isSettled(wait.target) && !hasRoomToWrite()) return Pending.TimedOut(queued)
+        return whileWaiting { writeUnchecked(wait, deadline) }
+    }
 
     /**
      * Has the worker of a suspending sink go on here until the send of what [wait] covers waits for something, such as
@@ -1027,13 +1029,14 @@ public class InstalledSink internal constructor(
     ): CloseEnd {
         if (suspending != null || isOnCallersStack && !hasRoomToWrite()) {
             requireStackRoom()
-            if (suspending != null && hasRoomToWrite()) startSending(wait, deadline)
+            if (suspending != null && hasRoomToWrite()) whileWaiting { startSending(wait, deadline) }
             // A wait of its own, as cutting off this one says that nobody gives up on anything any more.
             val rest = Wait(this, wait.target, wait.writesBegun, wait.closeDrops).also { it.giveUp = wait.giveUp }
             val _ = startClosing(rest, deadline, once, callers)
             return if (suspending != null && queued == 0) CloseEnd(this, failure = null) else cutOff(wait)
         }
-        val drained = wait.giveUp == null && (isSettled(wait.target) || writeUnchecked(wait, deadline) == null)
+        val drained = wait.giveUp == null &&
+            (isSettled(wait.target) || whileWaiting { writeUnchecked(wait, deadline) } == null)
         if (!drained) {
             val _ = giveUpQueue(wait) {}
         }
@@ -1105,7 +1108,10 @@ public class InstalledSink internal constructor(
         val _ = whileWaiting { withTimeoutOrNull(-deadline.elapsedNow()) { progress.first { isSettled(target) } } }
     }
 
-    /** Runs [block] counted as a waiter, so every entry settled meanwhile bumps [progress]. */
+    /**
+     * Runs [block] counted as a waiter, so every entry settled meanwhile bumps [progress] and the pause of a
+     * [SinkFailure.Retry] does not grow.
+     */
     private inline fun <T> whileWaiting(block: () -> T): T {
         waiters += 1
         try {

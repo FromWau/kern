@@ -109,6 +109,23 @@ class SinkFailureTest {
     }
 
     @Test
+    fun `flushes that block start the pauses of a Retry with a limit over`() = runTest {
+        val isOpen = atomic(false)
+        val retry = SinkFailure.Retry(backoff = 10.milliseconds, atMost = 1.hours)
+        val plain = Recorder("plain", retry, failWith = { _, _ -> refused.takeUnless { isOpen.value } })
+        val remote = SendRecorder("remote", retry, onSend = { _, _ -> refused.takeUnless { isOpen.value } })
+        val _ = logger.addOrFail(plain)
+        val _ = logger.addOrFail(remote.sink)
+        logger.tag("app").i { "only entry" }
+
+        // Growing at each try of a flush too, the pause would be over a minute by now.
+        repeat(15) { val _ = logger.flush(50.milliseconds) }
+        isOpen.value = true
+
+        eventually { plain.messages.isNotEmpty() && remote.landed.isNotEmpty() }
+    }
+
+    @Test
     fun `the pause of a Retry is its backoff without a limit and never past the limit`() {
         val steady = SinkFailure.Retry(1.seconds)
         val growing = SinkFailure.Retry(1.seconds, atMost = 60.seconds)
