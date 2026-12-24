@@ -10,8 +10,9 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import kotlin.concurrent.Volatile
+import com.fromwau.kern.result.map
 import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /**
@@ -33,25 +34,13 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * there. A handler that calls `exitProcess` still ends the process, which in a test is the test run itself.
  */
 public class FakeShutdownSource : ShutdownSource {
-    @Volatile
-    private var handler: ((ShutdownRequest) -> Unit)? = null
-
-    @Volatile
-    private var chosenExitCode: Int? = null
-
+    private val installation = AtomicReference<Installation?>(null)
+    private val nextFailure = AtomicReference<ShutdownError?>(null)
     private val requested = AtomicBoolean(false)
-
-    @Volatile
-    private var laterRequestSent = false
-
-    @Volatile
-    private var nextFailure: ShutdownError? = null
-
-    @Volatile
-    private var stop: FakeStop? = null
+    private val exit = AtomicReference<Exit?>(null)
 
     /** Whether a handler or a stop is installed. */
-    public val installed: Boolean get() = handler != null || stop != null
+    public val installed: Boolean get() = installation.load() != null
 
     /**
      * The code the process would have exited with: null until a request arrives, then the `exitCode` given at install,
@@ -59,9 +48,7 @@ public class FakeShutdownSource : ShutdownSource {
      * the real one does. A later request replaces it with its own code, as a second request ends the process with
      * that code.
      */
-    @Volatile
-    public var exitCode: Int? = null
-        private set
+    public val exitCode: Int? get() = exit.load()?.code
 
     /**
      * Installs [handler], or answers as the real one does: [ShutdownError.ExitCodeOutOfRange] for an [exitCode] outside
@@ -72,27 +59,22 @@ public class FakeShutdownSource : ShutdownSource {
     override fun onShutdownRequest(
         exitCode: Int?,
         handler: (ShutdownRequest) -> Unit,
-    ): EmptyResult<ShutdownError> = install(exitCode) { this.handler = handler }
+    ): EmptyResult<ShutdownError> = install(Installation(exitCode, handler))
 
     /**
      * Installs a stop that [request] sets, or answers as [onShutdownRequest] does.
      */
-    override fun stopOnShutdownRequest(exitCode: Int?): Result<ShutdownStop, ShutdownError> = install(exitCode) {
-        FakeStop().also { stop = it }
+    override fun stopOnShutdownRequest(exitCode: Int?): Result<ShutdownStop, ShutdownError> {
+        val stop = FakeStop()
+        return install(Installation(exitCode, stop.received::store)).map { stop }
     }
 
-    private fun <T> install(
-        exitCode: Int?,
-        installing: () -> T,
-    ): Result<T, ShutdownError> {
+    private fun install(installing: Installation): EmptyResult<ShutdownError> {
+        val exitCode = installing.exitCode
         if (exitCode != null && exitCode !in 0..255) return Err(ShutdownError.ExitCodeOutOfRange(exitCode))
         if (installed) return Err(ShutdownError.AlreadyInstalled)
-        nextFailure?.let { failure ->
-            nextFailure = null
-            return Err(failure)
-        }
-        chosenExitCode = exitCode
-        return Ok(installing())
+        nextFailure.exchange(null)?.let { return Err(it) }
+        return if (installation.compareAndSet(null, installing)) Ok(Unit) else Err(ShutdownError.AlreadyInstalled)
     }
 
     /**
@@ -100,7 +82,7 @@ public class FakeShutdownSource : ShutdownSource {
      * [error] and install nothing; the call after it installs as usual.
      */
     public fun failWith(error: ShutdownError) {
-        nextFailure = error
+        nextFailure.store(error)
     }
 
     /**
@@ -109,31 +91,35 @@ public class FakeShutdownSource : ShutdownSource {
      * What the handler throws reaches the caller unchanged, once [exitCode] is set.
      */
     public fun request(request: ShutdownRequest) {
-        val first = requested.compareAndSet(expectedValue = false, newValue = true)
-        val stop = stop
-        if (first && stop != null) {
-            stop.request = request
-            exitCode = chosenExitCode ?: request.exitCode
+        if (!requested.compareAndSet(expectedValue = false, newValue = true)) {
+            exit.store(Exit(request.exitCode))
             return
         }
-        val handler = handler
-        if (!first || handler == null) {
-            if (!first) laterRequestSent = true
-            exitCode = request.exitCode
-            return
-        }
-        exitCode = chosenExitCode ?: request.exitCode
+        val installation = installation.load()
+        val own = Exit(installation?.exitCode ?: request.exitCode)
+        // Never over the code of a later request, which may be here already.
+        val _ = exit.compareAndSet(null, own)
         try {
-            handler(request)
+            installation?.onRequest?.invoke(request)
         } catch (e: Throwable) {
-            if (!laterRequestSent) exitCode = request.exitCode
+            val _ = exit.compareAndSet(own, Exit(request.exitCode))
             throw e
         }
     }
 
+    /** The one handler or stop of this source, and the code it was installed with. */
+    private class Installation(
+        val exitCode: Int?,
+        val onRequest: (ShutdownRequest) -> Unit,
+    )
+
+    /** An object of its own for each request, so that one can tell whether the code is still the one it set. */
+    private class Exit(val code: Int)
+
     private class FakeStop : ShutdownStop {
-        @Volatile
-        override var request: ShutdownRequest? = null
+        val received = AtomicReference<ShutdownRequest?>(null)
+
+        override val request: ShutdownRequest? get() = received.load()
 
         override val requested: Boolean get() = request != null
     }
