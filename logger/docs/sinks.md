@@ -50,7 +50,7 @@ Entries queued before you remove a sink still go out after it. When nothing may 
 withdraws consent to send logs, ask for that inside the sink:
 
 ```kotlin
-val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.seconds)) { entries, _ ->
     when {
         !consent.isGiven -> Ok(Unit)   // sends nothing, and leaves nothing to try again
         client.upload(entries.map { it.message }) -> Ok(Unit)

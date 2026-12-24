@@ -20,9 +20,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.TimeSource
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.test.runTest
 
@@ -49,6 +51,76 @@ class SinkFailureTest {
         eventually { sink.messages.isNotEmpty() }
         assertEquals(listOf("only entry"), sink.messages)
         assertEquals(4, sink.attempts)
+    }
+
+    @Test
+    fun `the pauses of a Retry with a limit double up to it`() = runTest {
+        val start = TimeSource.Monotonic.markNow()
+        val times = mutableListOf<Duration>()
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(backoff = 20.milliseconds, atMost = 80.milliseconds),
+            failWith = { attempt, _ ->
+                times += start.elapsedNow()
+                if (attempt <= 5) refused else null
+            },
+        )
+        val _ = logger.addOrFail(sink)
+
+        logger.tag("app").i { "only entry" }
+        eventually { sink.messages.isNotEmpty() }
+
+        // At least three quarters of each; a slow machine makes them longer.
+        val pauses = times.zipWithNext { before, after -> after - before }
+        val shortest = listOf(15, 30, 60, 60, 60).map { it.milliseconds }
+        assertEquals(shortest.size, pauses.size)
+        assertTrue(pauses.zip(shortest).all { (val pause = first, val least = second) -> pause >= least }, "$pauses")
+    }
+
+    @Test
+    fun `a write that works starts the pauses of a Retry with a limit over`() = runTest {
+        // Six failures and then a success for each entry. Growing on, the pauses would add up to over a minute.
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(backoff = 2.milliseconds, atMost = 1.hours),
+            failWith = { attempt, _ -> if (attempt % 7 != 0) refused else null },
+        )
+        val _ = logger.addOrFail(sink)
+
+        listOf("a", "b", "c").forEach { logger.tag("app").i { it } }
+
+        eventually { sink.messages.size == 3 }
+        assertEquals(listOf("a", "b", "c"), sink.messages)
+    }
+
+    @Test
+    fun `a close retries at the first pace however long the pause of a Retry has grown`() = runTest {
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(backoff = 10.milliseconds, atMost = 1.hours),
+            // Growing during the close too, the pauses would add up to over a minute.
+            failWith = { attempt, _ -> if (attempt <= 18) refused else null },
+        )
+        val _ = logger.addOrFail(sink)
+        logger.tag("app").i { "only entry" }
+        eventually { sink.attempts >= 5 }
+
+        val closed = logger.awaitClosed(10.seconds)
+
+        assertEquals(Ok(Unit), closed)
+        assertEquals(listOf("only entry"), sink.messages)
+    }
+
+    @Test
+    fun `the pause of a Retry is its backoff without a limit and never past the limit`() {
+        val steady = SinkFailure.Retry(1.seconds)
+        val growing = SinkFailure.Retry(1.seconds, atMost = 60.seconds)
+
+        assertEquals(List(8) { 1.seconds }, List(8) { steady.pauseAfter(it, spread = 1.0) })
+        assertEquals(
+            listOf(1, 2, 4, 8, 16, 32, 60, 60).map { it.seconds },
+            List(8) { growing.pauseAfter(it, spread = 0.0) },
+        )
+        assertEquals(60.seconds, growing.pauseAfter(Int.MAX_VALUE, spread = 0.0))
+        assertEquals(45.seconds, growing.pauseAfter(Int.MAX_VALUE, spread = 1.0))
+        assertEquals(1.seconds, SinkFailure.Retry(5.seconds, atMost = 1.seconds).pauseAfter(0, spread = 0.0))
     }
 
     @Test

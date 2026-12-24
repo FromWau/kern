@@ -158,8 +158,22 @@ public sealed interface SinkFailure {
      * An entry the sink fails on with [SinkError.Rejected] is not tried again: it is lost and counted in
      * [SinkHealth.dropped], and the next one goes out at once. Without that, one entry a server never accepts would
      * hold up every entry behind it for good.
+     *
+     * ```kotlin
+     * SinkFailure.Retry(1.seconds, atMost = 60.seconds)   // for a server: about 1, 2, 4, 8, 16, 32, 60, 60 s
+     * ```
+     *
+     * @param atMost lets the pause grow, for a server that many clients would otherwise ask at the same pace while it
+     *   is down: it doubles after each failure in a row, up to [atMost], and each is shortened by up to a quarter at
+     *   random, so clients that failed together do not come back together. A call the sink answered, with [Ok] or
+     *   [SinkError.Rejected], starts over at [backoff], and so does a flush or close, while which waits the pause does
+     *   not grow. Null for the same [backoff] each time, as for a log file. Not negative, or [Logger.configure]
+     *   refuses the sink.
      */
-    public data class Retry(val backoff: Duration = defaultBackoff()) : SinkFailure
+    public data class Retry(
+        val backoff: Duration = defaultBackoff(),
+        val atMost: Duration? = null,
+    ) : SinkFailure
 }
 
 /**

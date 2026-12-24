@@ -29,7 +29,7 @@ internal fun useEverythingOnce() {
     unseen.report = { val _ = failureLines(it) }
     val sinks = listOf(
         Refusing("plain", SinkFailure.Drop(Duration.ZERO)),
-        Refusing("retrying", SinkFailure.Retry(1.milliseconds)),
+        Refusing("retrying", SinkFailure.Retry(1.milliseconds, atMost = 2.milliseconds)),
     )
     val suspending = SuspendingSink("suspending", gather = Duration.ZERO) { _, _ -> Ok(Unit) }
     val _ = unseen.configure { LoggerConfig((sinks + suspending).map(::ConfiguredSink)) }

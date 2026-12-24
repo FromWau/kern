@@ -228,7 +228,8 @@ The logger has a few fixed timings. A test cannot shorten them, so it has to wai
   by a close. Nothing writes it on its own, so log one more entry, or close, before you await it.
 - A sink removed with `configure` while it keeps failing under `SinkFailure.Retry` gives up after five seconds. It
   drops what it still has.
-- `SinkFailure.Retry` waits its `backoff` between tries, one second by default.
+- `SinkFailure.Retry` waits its `backoff` between tries, one second by default, and longer each time up to `atMost`
+  where that is set.
 - `Retry(backoff = Duration.ZERO)` tries again at once, without pause. Against a fake that keeps failing, it calls
   the fake thousands of times a second. Use it only with a fake that recovers, such as `FakeServer(refusals = 1)`
   above.

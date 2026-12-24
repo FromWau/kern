@@ -346,7 +346,7 @@ An entry your sink logs while writing goes to every other sink, never back to it
 `SuspendingSink` takes a lambda that suspends, for an HTTP client such as Ktor's. It gets several entries in one call:
 
 ```kotlin
-val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.seconds)) { entries, _ ->
     if (client.upload(entries.map { it.message })) Ok(Unit) else Err(SinkError.Dropped(UploadError.Refused))
 }
 Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(remote)) }
@@ -488,9 +488,11 @@ never sees the failure. Each sink chooses what a failed write leads to:
 | `SinkFailure.Drop(backoff)`    | lost and counted, as is every entry for `backoff`  | every sink but files |
 | `SinkFailure.Retry(backoff)`   | tried again after `backoff` until it is written    | `FileSink`           |
 
-`backoff` is one second by default. A sink that returns `SinkError.Rejected` says that an entry will never be accepted.
-It is then lost and counted under `Retry` too, and
-[the next goes out at once](docs/your-own-sink.md#what-a-server-refuses).
+`backoff` is one second by default. For a server, `SinkFailure.Retry(atMost = 60.seconds)`
+[lets the pause grow](docs/failures.md#a-server-that-is-down) while it is down.
+
+A sink that returns `SinkError.Rejected` says that an entry will never be accepted. It is then lost and counted under
+`Retry` too, and [the next goes out at once](docs/your-own-sink.md#what-a-server-refuses).
 
 ### More entries than a sink can write
 

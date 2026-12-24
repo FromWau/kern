@@ -96,7 +96,11 @@ class ConfigureTest {
 
     @Test
     fun `a negative backoff is refused as invalid`() {
-        val failures = listOf(SinkFailure.Drop((-1).milliseconds), SinkFailure.Retry((-1).milliseconds))
+        val failures = listOf(
+            SinkFailure.Drop((-1).milliseconds),
+            SinkFailure.Retry((-1).milliseconds),
+            SinkFailure.Retry(1.milliseconds, atMost = (-1).milliseconds),
+        )
 
         failures.forEach { failure ->
             val negative = ConfiguredSink(Recorder("negative", onFailure = failure), allLevels)

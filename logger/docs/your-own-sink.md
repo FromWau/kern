@@ -69,7 +69,8 @@ removal of the sink send everything queued at once. One call runs at a time, so 
 
 **When a call fails.** An `Err` or a throw fails all its entries, and `onFailure` drops or retries them together. A call
 that takes longer than `timeout` is cancelled and fails with `SinkError.Dropped(SendTimedOut(timeout))`. The server may
-have taken the entries all the same, so under `Retry` it can get them twice.
+have taken the entries all the same, so under `Retry` it can get them twice. `atMost` lets the pauses between tries
+[grow while the server is down](failures.md#a-server-that-is-down).
 
 - A call that goes on past its `timeout` all the same, as code in `withContext(NonCancellable)` does, counts by what it
   returns in the end. After a late `Ok` its entries count as written.
@@ -109,7 +110,7 @@ every entry behind it. So say which failure it is:
   so `Retry` tries them again.
 
 ```kotlin
-val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.seconds)) { entries, _ ->
     when (val status = client.post(entries.map { it.message })) {
         in 200..299 -> Ok(Unit)
         400, 413 -> Err(SinkError.Rejected(UploadError.Status(status)))   // never: go on with the next
@@ -125,7 +126,7 @@ every entry until the next login would be lost.
 batch again one by one. Here `post` is the `when` above in a function of its own:
 
 ```kotlin
-val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.seconds)) { entries, _ ->
     val batch = post(entries)
     if (batch.errorOrNull() !is SinkError.Rejected || entries.size == 1) return@SuspendingSink batch
     entries.forEach { entry ->
@@ -179,7 +180,7 @@ The interface's members:
 ```kotlin
 class UploadSink(private val client: UploadClient) : LogSink {
     override val name = "upload"
-    override val onFailure = SinkFailure.Retry(backoff = 5.seconds)
+    override val onFailure = SinkFailure.Retry(atMost = 60.seconds)
 
     override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> =
         if (client.send(entry.message)) Ok(Unit) else Err(SinkError.Dropped(UploadError.Refused))

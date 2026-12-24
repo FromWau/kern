@@ -179,7 +179,7 @@ class ReadmeSnippetsTest {
     @Test
     fun `a server that refuses a batch for good loses that batch and gets the next`() = runTest {
         val client = StatusClient()
-        val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+        val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.seconds)) { entries, _ ->
             when (val status = client.post(entries.map { it.message })) {
                 in 200..299 -> Ok(Unit)
                 400, 413 -> Err(SinkError.Rejected(UploadError.Status(status)))
@@ -228,7 +228,7 @@ class ReadmeSnippetsTest {
                 else -> Err(SinkError.Dropped(UploadError.Status(status)))
             }
         val log = Log.tag("App")
-        val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+        val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.seconds)) { entries, _ ->
             val batch = post(entries)
             if (batch.errorOrNull() !is SinkError.Rejected || entries.size == 1) return@SuspendingSink batch
             entries.forEach { entry ->

@@ -34,7 +34,7 @@ review reports, and the probes. See its README.
 
 ### Do this first, in this order
 
-1. The decisions W8 to W10, W3b and W3c (list below), one at a time, and build each. Then the full gate (command below), a
+1. The decisions W9 and W10, W3b and W3c (list below), one at a time, and build each. Then the full gate (command below), a
    review by someone who did not write it until a round finds nothing big, and a push.
 2. Look at macOS CI. `fs` for macOS does not compile on Linux (the `openat` cinterop is skipped although the build says
    SUCCESSFUL), so macOS CI is its only proof.
@@ -131,10 +131,13 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   prints both. Built, not yet reviewed.
 - **W7: A** (2026-12-24). `logger-slf4j` adds the calling thread's name as the field `thread`. One from the `MDC`, a
   marker or the call wins. Your own `Log` lines stay without. Built, not yet reviewed.
+- **W8: A** (2026-12-24). `SinkFailure.Retry(backoff, atMost = null)`: with `atMost` the pause doubles up to it, each
+  shortened by up to a quarter at random. An answered call, a flush, a close and a removal start it over. Built, not
+  yet reviewed.
 
 Still open:
 
-- W8 growing backoff; W9 colour for a format of your own; W10 `log.child("walk")`.
+- W9 colour for a format of your own; W10 `log.child("walk")`.
 - Settled, no question: the burst loss of `FileSink` (L4, L5 and the `Wait` recipe in the README), `fields { }` on one
   thread at a time (the fixed form), U+202E (L8).
 - To build without asking:
@@ -441,6 +444,14 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
 - **169, env's Android JNI to FFM** once Android offers `java.lang.foreign` (owner: FFI is preferred over JNI). The native
   calls sit behind `NativeEnviron`, so one file changes. Not in `android.jar` up to API 37.2; look again at each new API
   level (`unzip -l android.jar | grep java/lang/foreign/`).
+
+### `@Volatile` fields become atomics (the owner's preference, 2026-12-24)
+
+New code uses `kotlin.concurrent.atomics`, never `@Volatile`. Still there: 72 in main source sets, mostly `logger`, then
+`process-test`, `process`, `logger-file`, `terminal`, `fs` and `path`; 11 in tests. Not a plain rename in `logger`: some
+are written with a full heap or stack, so each atomic must exist before that, and `LoggerLoadingJvmTest`,
+`FullHeapJvmTest` and the cold tests must stay green. Measure the log call before and after. **Decided: A** (2026-12-24): all of
+them, as a change of its own after W9, W10, W3b and W3c, before the independent review.
 
 ### `process`: ending after a stop signal can wait for the app's own C output (by reading, not reproduced)
 

@@ -206,7 +206,7 @@ class ReadmeSnippetsJvmTest {
     @Test
     fun `a suspending sink uploads what waits in one call when the logger closes`() {
         val client = Client()
-        val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+        val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.seconds)) { entries, _ ->
             if (client.upload(entries.map { it.message })) Ok(Unit) else Err(SinkError.Dropped(UploadError.Refused))
         }
         Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(remote)) }

@@ -1306,6 +1306,10 @@ public class Logger {
         if (settings.onFailure.backoff.isNegative()) {
             return Err(ConfigError.Invalid(name, "backoff must not be negative, was ${settings.onFailure.backoff}"))
         }
+        val atMost = (settings.onFailure as? SinkFailure.Retry)?.atMost
+        if (atMost != null && atMost.isNegative()) {
+            return Err(ConfigError.Invalid(name, "atMost must not be negative, was $atMost"))
+        }
         val wait = settings.drop as? DropPolicy.Wait
         if (wait != null && (wait.max.isNegative() || wait.max.isInfinite())) {
             return Err(ConfigError.Invalid(name, "the wait for room must be finite and not negative, was ${wait.max}"))
@@ -1481,3 +1485,20 @@ internal val SinkFailure.backoff: Duration
         is SinkFailure.Drop -> backoff
         is SinkFailure.Retry -> backoff
     }
+
+/** The pause after a first failure. */
+internal val SinkFailure.firstPause: Duration
+    get() = if (this is SinkFailure.Retry && atMost != null) minOf(backoff, atMost) else backoff
+
+/**
+ * The pause before the next try, with [failures] in a row before the one it follows. With a limit it is shortened by a
+ * quarter of [spread], a number from 0 to 1.
+ */
+internal fun SinkFailure.Retry.pauseAfter(failures: Int, spread: Double): Duration {
+    if (atMost == null) return backoff
+    val doubled = backoff * (1 shl failures.coerceIn(0, MAX_DOUBLINGS))
+    return minOf(doubled, atMost) * (1 - spread / 4)
+}
+
+/** As often as one can double as an Int; a second is 34 years by then. */
+private const val MAX_DOUBLINGS = 30

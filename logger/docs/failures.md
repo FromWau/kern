@@ -14,6 +14,21 @@ Part of [`logger`](../README.md).
   counted, under `Retry` too, and the next ones go out at once. It starts no backoff under `Drop` either, since the sink
   still works. [What a server refuses](your-own-sink.md#what-a-server-refuses) has an example.
 
+### A server that is down
+
+`Retry(backoff)` waits the same time after each failure, so every copy of your app asks a server that is down at the
+same pace until it is back. Give it a limit and the pause grows:
+
+```kotlin
+SinkFailure.Retry(1.seconds, atMost = 60.seconds)   // pauses of about 1, 2, 4, 8, 16, 32, 60, 60 s
+SinkFailure.Retry(1.seconds)                        // pauses of 1, 1, 1 s, as for a log file
+```
+
+- Each pause is shortened by up to a quarter at random, so apps that failed together do not come back together.
+- It starts over at `backoff` once the sink has answered a call, with `Ok` or with `SinkError.Rejected`.
+- A flush, a close or the sink's removal starts it over too, and it does not grow while one of them waits.
+- Entries wait in the queue meanwhile. Once `capacity` of them do, `drop` decides [which one gives way](#a-full-queue).
+
 ## A full queue
 
 Each sink queues up to `capacity` entries, 10,000 by default. When the queue is full, `drop` decides which entry gives

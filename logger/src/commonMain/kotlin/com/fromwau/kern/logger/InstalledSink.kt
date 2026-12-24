@@ -38,6 +38,7 @@ import kotlin.concurrent.atomics.plusAssign
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.jvm.JvmField
+import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -199,6 +200,9 @@ public class InstalledSink internal constructor(
     // The newest of abandons whose close returned its result, in which a write running then was reported as pending.
     private var reportedAbandons = 0L
     private var retryWaiting: Batch? = null
+
+    /** How often in a row the sink failed under [SinkFailure.Retry], from which its pause grows. */
+    private val failedInARow = AtomicInt(0)
     private val takenFromRetry = mutableListOf<Batch>()
 
     private var life: Life = Life.Running.Active(call = null)
@@ -1187,10 +1191,18 @@ public class InstalledSink internal constructor(
             loseAll(batch, byClose = true)
             true
         } else {
-            batch.retryAt = TimeSource.Monotonic.markNow() + onFailure.backoff
+            batch.retryAt = TimeSource.Monotonic.markNow() + nextPause()
             retryWaiting = batch
             false
         }
+    }
+
+    /** How long to wait for the retry after the failure that is now counted. Guarded by [lock]. */
+    private fun nextPause(): Duration {
+        if (onFailure !is SinkFailure.Retry || onFailure.atMost == null) return onFailure.backoff
+        // A flush or close has only so much time, and so has a removed sink.
+        if (waiters.load() > 0 || drainingDeadline() != null) failedInARow.store(0)
+        return onFailure.pauseAfter(failedInARow.fetchAndAdd(1), spread = Random.nextDouble())
     }
 
     /**
@@ -1334,6 +1346,7 @@ public class InstalledSink internal constructor(
     }
 
     private fun written(batch: Batch) {
+        if (failedInARow.load() != 0) failedInARow.store(0)
         if (publishedHealth.value.failingSince != null) publishedHealth.update { it.copy(failingSince = null) }
         // What was dropped while this write ran counts before the write does as a recovery.
         if (hasUnfolded) foldOverflow()
@@ -1347,6 +1360,7 @@ public class InstalledSink internal constructor(
      */
     private fun dropOrRetry(batch: Batch, error: SinkError): Boolean {
         if (error is SinkError.Rejected) {
+            failedInARow.store(0)
             loseFailed(batch)
         } else {
             when (onFailure) {
@@ -1423,7 +1437,7 @@ public class InstalledSink internal constructor(
      */
     private suspend fun awaitRetry(batch: Batch, bed: Mailbox<Unit>) {
         // delay(ZERO) returns without suspending, which would spin past a cancelled worker.
-        if (!onFailure.backoff.isPositive()) {
+        if (!onFailure.firstPause.isPositive()) {
             yield()
             return worker.requirePlace(bed)
         }
@@ -1434,6 +1448,8 @@ public class InstalledSink internal constructor(
                 while (wakes.load() == batch.wakesBefore && worker.isAsleepOn(bed)) bed.take()
             }
         }
+        // The flush or close that woke it may not be counted as waiting yet when the next try fails.
+        if (wakes.load() != batch.wakesBefore) failedInARow.store(0)
     }
 
     /**

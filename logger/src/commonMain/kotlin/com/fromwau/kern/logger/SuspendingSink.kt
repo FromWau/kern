@@ -45,7 +45,7 @@ public interface SuspendingSink : LogSink {
  * A [LogSink] from a suspending lambda, for a destination across a network. It is given several entries in one call:
  *
  * ```kotlin
- * val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(5.seconds)) { entries, _ ->
+ * val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.seconds)) { entries, _ ->
  *     val response = client.post(url) { setBody(entries.map { it.message }) }
  *     if (response.status.isSuccess()) Ok(Unit) else Err(SinkError.Dropped(UploadError.Refused))
  * }
