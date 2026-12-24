@@ -1,4 +1,9 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.test.support
+
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /** What the JVM throws where it ends a method with none of its `finally` and `catch` blocks run. */
 public const val DROPPED_FRAME: String = "failed reallocation of scalar replaced objects"
@@ -24,8 +29,7 @@ public object DroppedFrames {
 
     private var kept: Any? = null
 
-    @Volatile
-    private var heap: Any? = null
+    private val heap = AtomicReference<Any?>(null)
 
     /** Whether the heap was filled and the method around the [trap] then ended, until the next [trap]. */
     public val hasEnded: Boolean
@@ -60,7 +64,7 @@ public object DroppedFrames {
                 size /= 4
             }
         }
-        heap = held
+        heap.store(held)
         isRare = true
     }
 
@@ -77,9 +81,9 @@ public object DroppedFrames {
         // The method that ends may be one on another thread, which gets there late on a busy machine and would then fill
         // the heap after this freed it. No clock, whose first use can need memory that this thread may have filled.
         var waits = 0
-        while (heap == null && waits++ < MOST_WAITS) Thread.sleep(1)
+        while (heap.load() == null && waits++ < MOST_WAITS) Thread.sleep(1)
         Thread.sleep(500)
-        heap = null
+        heap.store(null)
         System.gc()
         return thrown
     }

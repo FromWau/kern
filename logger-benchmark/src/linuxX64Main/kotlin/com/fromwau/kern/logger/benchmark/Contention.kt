@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalForeignApi::class)
+@file:OptIn(ExperimentalAtomicApi::class, ExperimentalForeignApi::class)
 
 package com.fromwau.kern.logger.benchmark
 
@@ -10,7 +10,9 @@ import com.fromwau.kern.logger.LoggerConfig
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.getOrElse
-import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.plusAssign
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.seconds
@@ -44,15 +46,12 @@ private fun used(): Used = memScoped {
 }
 
 private class CountingSink : LogSink {
-    @Volatile
-    var written: Long = 0
-        private set
+    val written = AtomicLong(0)
 
     override val name: String get() = "counting"
 
-    // Called by one thread at a time.
     override fun write(entry: LogEntry, config: SinkConfig) =
-        Ok(Unit).also { written++ }
+        Ok(Unit).also { written += 1 }
 }
 
 /**
@@ -69,7 +68,7 @@ fun main() {
         val threads = List(count) { newSingleThreadContext("bench $it") }
         repeat(ROUNDS) {
             val usedBefore = used()
-            val writtenBefore = sink.written
+            val writtenBefore = sink.written.load()
             val perThread = ENTRIES / count
             val spent = runBlocking {
                 threads.map { thread ->
@@ -88,7 +87,7 @@ fun main() {
                 "$count threads: ${spent.sumOf { it.inWholeNanoseconds } / calls} ns a call, " +
                     "${(usedAfter.processor - usedBefore.processor).inWholeNanoseconds / calls} ns of processor, " +
                     "${(usedAfter.sleeps - usedBefore.sleeps) * 100 / calls} sleeps in 100 calls, " +
-                    "${(sink.written - writtenBefore) * 100 / calls} % written",
+                    "${(sink.written.load() - writtenBefore) * 100 / calls} % written",
             )
         }
         threads.forEach { it.close() }
