@@ -239,14 +239,6 @@ class ReadmeSnippets {
     }
 
     @Test
-    fun `toInstant without a handler answers as the offset before a change does`() {
-        listOf("2026-03-29T02:30", "2026-10-25T02:30", "2026-07-01T14:00").map(LocalDateTime::parse).forEach { local ->
-            @Suppress("DEPRECATION")
-            assertEquals(local.toInstant(vienna, TransitionHandler.USE_OFFSET_BEFORE), local.toInstant(vienna))
-        }
-    }
-
-    @Test
     fun `a day that skips midnight starts before its midnight would be`() {
         val toronto = checkNotNull(timeZoneOf("America/Toronto").getOrNull())
         val date = LocalDate(1919, 3, 31)

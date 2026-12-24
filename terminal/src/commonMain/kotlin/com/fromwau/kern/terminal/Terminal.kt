@@ -274,13 +274,6 @@ public interface Terminal {
      */
     public fun afterWrites(block: (EmptyResult<WriteError>) -> Unit): Unit =
         afterWritesQueue().runOrQueue { block(writeResult()) }
-
-    /** Whether a write has already failed. */
-    @Deprecated(
-        "Use writeResult(), which says why a write failed.",
-        ReplaceWith("writeResult() is Result.Error", "com.fromwau.kern.result.Result"),
-    )
-    public fun writeErrored(): Boolean = writeResult() is Result.Error
 }
 
 /** The stream a [Terminal] writes to. */

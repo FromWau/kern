@@ -276,8 +276,7 @@ println(check(LocalDateTime.parse("2026-10-25T02:30"), vienna)) // twice, at +02
 ```
 
 `toInstant` takes a `TransitionHandler` that decides. `USE_OFFSET_BEFORE` always answers: in a gap it uses the offset
-before it, and of two instants it takes the earlier. `toInstant(zone)` without a handler does the same, but
-kotlinx-datetime has deprecated it.
+before it, and of two instants it takes the earlier.
 
 ```kotlin
 val skipped = LocalDateTime.parse("2026-03-29T02:30").toInstant(vienna, TransitionHandler.USE_OFFSET_BEFORE)

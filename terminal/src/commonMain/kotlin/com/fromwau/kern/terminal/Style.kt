@@ -27,17 +27,6 @@ public class Style internal constructor(parts: Collection<Sgr>) {
      */
     public operator fun invoke(vararg pieces: CharSequence): Styled = Styled.of(this, pieces.asList())
 
-    /** Wraps [text] in this style's escape codes when [enabled], and returns it unchanged otherwise. */
-    @Deprecated(
-        "Build Styled text instead, which a Terminal colours for its own stream. Its output differs: the reset goes " +
-            "before every line break, and the style is not reopened after a reset inside the text.",
-        ReplaceWith("this(text).render(enabled)"),
-    )
-    public fun render(text: String, enabled: Boolean): String {
-        if (!enabled || parts.isEmpty()) return text
-        return "$open${text.replace(RESET, RESET + open)}$RESET"
-    }
-
     override fun equals(other: Any?): Boolean = other is Style && parts == other.parts
 
     override fun hashCode(): Int = parts.hashCode()
