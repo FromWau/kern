@@ -11,7 +11,8 @@ public class Path internal constructor(
     internal val units: ByteArray,
     @InternalKernApi public val flavour: Flavour,
 ) : Comparable<Path> {
-    // No `lazy`, which makes a property reference at each read on JS. A racing thread only parses it again.
+    // No `lazy`, which makes a property reference at each read on JS. Volatile and no atomic, which would make each path
+    // half as big again: a racing thread only parses the same units again.
     @Volatile
     private var parsedPath: ParsedPath? = null
 
