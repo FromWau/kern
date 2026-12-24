@@ -87,8 +87,8 @@ class Scanner(private val log: TaggedLogger = Log.tag("Scanner")) {
 }
 ```
 
-A library, or a class with several tags, takes a `Logger` instead. It then logs to the app's `Log` unless it is given
-another:
+A library takes a `Logger` instead, and so does a class that wants a logger of its own for each of its parts. It then
+logs to the app's `Log` unless it is given another:
 
 ```kotlin
 class Walker(logger: Logger = Log) {

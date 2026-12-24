@@ -34,7 +34,7 @@ review reports, and the probes. See its README.
 
 ### Do this first, in this order
 
-1. The decisions W10, W3b and W3c (list below), one at a time, and build each. Then the full gate (command below), a
+1. The decisions W3b and W3c (list below), one at a time, and build each. Then the full gate (command below), a
    review by someone who did not write it until a round finds nothing big, and a push.
 2. Look at macOS CI. `fs` for macOS does not compile on Linux (the `openat` cinterop is skipped although the build says
    SUCCESSFUL), so macOS CI is its only proof.
@@ -137,10 +137,12 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
 - **W9: the owner's own idea** (2026-12-24, in place of colouring every format). `LogFormat.render` returns a
   `CharSequence`, so a format may return `Styled` text; a `String` stays plain. `LogLevel.style` is public and `logger`
   has `terminal` as `api`. Built, not yet reviewed.
+- **W10: no `child`** (2026-12-24). One logger per class with one tag is the usual way; `Log.tag("scan.walk")` is there.
+  The README's "a class with several tags" is reworded. Done.
 
 Still open:
 
-- W10 `log.child("walk")`.
+- W3b and W3c, above.
 - Settled, no question: the burst loss of `FileSink` (L4, L5 and the `Wait` recipe in the README), `fields { }` on one
   thread at a time (the fixed form), U+202E (L8).
 - To build without asking:
