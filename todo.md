@@ -480,6 +480,15 @@ round. The other log calls and the drain show no clear change.
 
 - [ ] Whether 0.2 ns for a filtered call is fine. Recommended: yes.
 
+### Text keeps a lone surrogate (S1, the owner's decision, 2026-12-24)
+
+- [x] **Decided: B, and built.** Text written as UTF-8 keeps half of a surrogate pair as its three WTF-8 bytes
+  (`ED A0 80` for U+D800), as an `OsString` does, and no longer as U+FFFD; those bytes read back as that half. Files,
+  the terminal, a child's output, socket lines and log files all go by `text`'s one rule, and `path` now uses it too in
+  place of its own copy. A text log line escapes a half as any code that does not print, `\355\240\200`; JSON has
+  `\ud800` as before. Known when deciding: such output is not valid UTF-8, and other programs may refuse it. A path or
+  name shown to people still has U+FFFD. Bytes that are no UTF-8 at all still read as U+FFFD in a `String`.
+
 ### `process`: ending after a stop signal can wait for the app's own C output (by reading, not reproduced)
 
 `kern_process_end` in `process/src/nativeInterop/cinterop/signals.def` calls `fflush(0)` before `_exit` or the death by
