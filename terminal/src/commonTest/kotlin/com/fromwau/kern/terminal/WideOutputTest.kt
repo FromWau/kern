@@ -77,4 +77,22 @@ class WideOutputTest {
         assertNull(writeWide("", Stream.Out, console::write))
         assertEquals(emptyList(), console.asked)
     }
+
+    @Test
+    fun `a write that ends well after another one failed leaves the failure`() {
+        val refused = WriteError.Refused(Stream.Out, SystemCause.Other, 6)
+        var isFailing = false
+        lateinit var output: WideOutput
+        output = WideOutput(Stream.Out) { _, _, count ->
+            if (isFailing) return@WideOutput Err(refused)
+            // As another thread's write would, which nothing keeps from running meanwhile.
+            isFailing = true
+            output.write("other".encodeToByteArray())
+            Ok(count)
+        }
+
+        output.write("text".encodeToByteArray())
+
+        assertEquals(refused, output.failure)
+    }
 }

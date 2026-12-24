@@ -4,11 +4,9 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import com.fromwau.kern.text.decodeUtf8
 import com.fromwau.kern.terminal.win32.kern_terminal_ReadConsoleW
 import com.fromwau.kern.terminal.win32.kern_terminal_WriteConsoleW
 import com.fromwau.kern.terminal.win32.kern_terminal_lastError
-import kotlin.concurrent.Volatile
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -92,23 +90,17 @@ private fun isConsole(handle: HANDLE): Boolean = memScoped {
     handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, alloc<DWORDVar>().ptr) != 0
 }
 
-/**
- * A [ByteSink] writing to the console [console] as UTF-16: each write's bytes are read as UTF-8 on their own, each
- * part that is no UTF-8 as U+FFFD.
- */
+/** A [ByteSink] writing to the console [console] as [WideOutput] does. */
 @OptIn(ExperimentalForeignApi::class)
 internal class ConsoleSink(
     private val console: HANDLE,
     private val stream: Stream,
 ) : ByteSink {
-    @Volatile
-    override var failure: WriteError? = null
-        private set
+    private val output = WideOutput(stream, ::writeConsole)
 
-    override fun write(bytes: ByteArray) {
-        if (failure != null) return
-        failure = writeWide(bytes.decodeUtf8(), stream, ::writeConsole)
-    }
+    override val failure: WriteError? get() = output.failure
+
+    override fun write(bytes: ByteArray) = output.write(bytes)
 
     private fun writeConsole(chars: CharArray, from: Int, count: Int): Result<Int, WriteError> = memScoped {
         val written = alloc<DWORDVar>()

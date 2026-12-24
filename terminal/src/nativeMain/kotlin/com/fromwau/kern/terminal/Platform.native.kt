@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.terminal
 
 import com.fromwau.kern.host.Errno
@@ -5,7 +7,8 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
-import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlinx.atomicfu.locks.ReentrantLock
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
@@ -91,18 +94,18 @@ internal class StdioSink(
 ) : ByteSink {
     private val lock = streamLocks.getValue(stream)
 
-    @Volatile
-    override var failure: WriteError? = null
-        private set
+    private val firstFailure = AtomicReference<WriteError?>(null)
+
+    override val failure: WriteError? get() = firstFailure.load()
 
     override fun write(bytes: ByteArray) {
         // Before the lock too: another sink of this stream may hold it for ever, stuck in a full pipe.
-        if (failure != null) return
+        if (firstFailure.load() != null) return
         lock.withLock { writeLocked(bytes) }
     }
 
     private fun writeLocked(bytes: ByteArray) {
-        if (failure != null) return
+        if (firstFailure.load() != null) return
         while (fflush(file) != 0) {
             if (!retriesAfter(posix_errno())) return
         }
@@ -127,7 +130,9 @@ internal class StdioSink(
             clearerr(file)
             return true
         }
-        failure = writeErrorOf(stream, SystemCause.ofErrno(errno), errno, closedPipe = isClosedPipe(errno))
+        firstFailure.store(
+            writeErrorOf(stream, SystemCause.ofErrno(errno), errno, closedPipe = isClosedPipe(errno)),
+        )
         return false
     }
 }

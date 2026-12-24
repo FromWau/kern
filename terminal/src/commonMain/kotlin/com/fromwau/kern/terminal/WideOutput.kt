@@ -1,8 +1,13 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.terminal
 
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.result.Result
+import com.fromwau.kern.text.decodeUtf8
 import com.fromwau.kern.text.wellFormed
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 // Rust's console writes stop at 64 Ki UTF-16 units a call too, so one call never needs an unbounded buffer.
 internal const val WIDE_WRITE_CHUNK = 64 * 1024
@@ -30,6 +35,25 @@ internal fun writeWide(
         }
     }
     return null
+}
+
+/**
+ * Writes bytes to [stream] as [writeWide] does, each write's bytes read as UTF-8 on their own and each part that is no
+ * UTF-8 as U+FFFD, keeps the first failure, and writes nothing after it.
+ */
+internal class WideOutput(
+    private val stream: Stream,
+    private val writeChars: (chars: CharArray, from: Int, count: Int) -> Result<Int, WriteError>,
+) {
+    private val firstFailure = AtomicReference<WriteError?>(null)
+
+    val failure: WriteError? get() = firstFailure.load()
+
+    fun write(bytes: ByteArray) {
+        if (firstFailure.load() != null) return
+        val failed = writeWide(bytes.decodeUtf8(), stream, writeChars) ?: return
+        val _ = firstFailure.compareAndSet(null, failed)
+    }
 }
 
 /** The error of a console write to [stream] that failed with the Win32 error [lastError], 0 when it left none. */

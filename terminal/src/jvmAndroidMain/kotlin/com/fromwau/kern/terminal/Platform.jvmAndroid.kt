@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.terminal
 
 import com.fromwau.kern.result.Err
@@ -10,6 +12,8 @@ import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.net.SocketTimeoutException
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.getOrSet
 
 /**
@@ -66,13 +70,13 @@ internal class StreamSink(
     private val sink: OutputStream,
     private val stream: Stream,
 ) {
-    @Volatile
-    var failure: WriteError? = null
-        private set
+    private val firstFailure = AtomicReference<WriteError?>(null)
+
+    val failure: WriteError? get() = firstFailure.load()
 
     @Synchronized
     fun write(bytes: ByteArray) {
-        if (failure != null) return
+        if (firstFailure.load() != null) return
         try {
             sink.write(bytes)
             sink.flush()
@@ -80,7 +84,7 @@ internal class StreamSink(
             e.rethrowIfInterrupt()
             // The JDK raises every failed write as a plain IOException, with no errno to tell a closed pipe
             // from a full disk.
-            failure = WriteError.Unknown(stream, e)
+            firstFailure.store(WriteError.Unknown(stream, e))
         }
     }
 }
