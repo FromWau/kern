@@ -2,7 +2,7 @@
 
 package com.fromwau.kern.logger
 
-import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -106,16 +106,15 @@ internal class Published<T>(
         private val asked = AtomicInt(0)
 
         // Whether a round was asked for and may never run, as starting it threw. The next one asked for starts it.
-        @Volatile
-        private var isRoundLost = false
+        private val isRoundLost = AtomicBoolean(false)
 
         fun ask() {
-            if (asked.fetchAndAdd(1) > 0 && !isRoundLost) return
-            isRoundLost = false
+            // One step, or two that ask at once would both start it, and collectors miss the newest value.
+            if (asked.fetchAndAdd(1) > 0 && !isRoundLost.compareAndSet(expectedValue = true, newValue = false)) return
             try {
                 val _ = scope.launchWithRoom { show() }
             } catch (_: Throwable) {
-                isRoundLost = true
+                isRoundLost.store(true)
             }
         }
 
