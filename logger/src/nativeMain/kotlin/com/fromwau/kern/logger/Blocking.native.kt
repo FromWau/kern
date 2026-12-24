@@ -8,4 +8,6 @@ internal actual fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: (
 
 internal actual fun keepInterrupt(thrown: Throwable): Unit = Unit
 
-internal actual fun threadMayWait(): Boolean = true
+internal actual fun takeInterrupt(): Boolean = false
+
+internal actual fun interruptAgain(): Unit = Unit

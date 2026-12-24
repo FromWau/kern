@@ -34,7 +34,7 @@ review reports, and the probes. See its README.
 
 ### Do this first, in this order
 
-1. The decisions W5 to W10, W3b and W3c (list below), one at a time, and build each. Then the full gate (command below), a
+1. The decisions W6 to W10, W3b and W3c (list below), one at a time, and build each. Then the full gate (command below), a
    review by someone who did not write it until a round finds nothing big, and a push.
 2. Look at macOS CI. `fs` for macOS does not compile on Linux (the `openat` cinterop is skipped although the build says
    SUCCESSFUL), so macOS CI is its only proof.
@@ -124,10 +124,12 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     Return `Rejected` there?
 - **W4: A** (2026-12-23). No new API; `sinks.md` shows `installed.close(Duration.ZERO)` before the removal. Such a close
   first tried to send once or twice more; since `b7493cc8` it writes nothing that was queued. Done.
+- **W5: A** (2026-12-24). `DropPolicy.Wait` waits on an interrupted thread too, up to `max`, and the thread keeps its
+  interrupt. Built, not yet reviewed.
 
 Still open:
 
-- W5 `DropPolicy.Wait` on an interrupted thread; W6 the app words the logger's own failures; W7 the thread's
+- W6 the app words the logger's own failures; W7 the thread's
   name on SLF4J lines; W8 growing backoff; W9 colour for a format of your own; W10 `log.child("walk")`.
 - Settled, no question: the burst loss of `FileSink` (L4, L5 and the `Wait` recipe in the README), `fields { }` on one
   thread at a time (the fixed form), U+202E (L8).

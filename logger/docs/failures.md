@@ -52,8 +52,11 @@ Some calls never wait, since the sink could be waiting for them. They drop as `L
 
 - a log call from inside a sink's `write` or `close`,
 - the replay that ends a hold,
-- any call on JS and Wasm, where a thread cannot wait,
-- a call on an interrupted JVM thread, or one interrupted while it waits. The thread keeps its interrupt.
+- any call on JS and Wasm, where a thread cannot wait.
+
+On the JVM, a call on an interrupted thread waits as usual, and so does one interrupted while it waits. The thread keeps
+its interrupt. So a worker stopped by `shutdownNow` gets its last lines out, and a sink that hangs delays its end by up
+to `max`.
 
 The logger cannot see every way back to itself. When a sink's `write` needs a lock your code holds while it logs, the
 call waits its whole `max`.

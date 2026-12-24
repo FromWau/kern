@@ -45,8 +45,11 @@ internal expect var currentWriter: InstalledSink?
 /** The innermost run of a [TaggedLogger.fields] block on this thread; null outside of one. */
 internal expect var fieldsRun: FieldsRun?
 
-/** Whether the calling thread can wait: never on JS and Wasm, nor while it is interrupted on the JVM. */
-internal expect fun threadMayWait(): Boolean
+/** Clears the interrupt of the calling thread (JVM), for [interruptAgain] to set later. False where there was none. */
+internal expect fun takeInterrupt(): Boolean
+
+/** Sets the interrupt that [takeInterrupt] cleared. */
+internal expect fun interruptAgain()
 
 /** Interrupts the calling thread (JVM) again if [thrown], caught here, took its interrupt, so its own code sees it. */
 internal expect fun keepInterrupt(thrown: Throwable)
