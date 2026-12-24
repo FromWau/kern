@@ -137,7 +137,7 @@ jobs:
             echo "- The JVM: fs, fs-test, fs-coroutines, socket, logger-file and permissions run their tests on Linux"
             echo "  only; elsewhere they answer Unsupported(NotLinux), which one test per module pins."
             echo "- Android: host tests for the modules that have them, and device tests on an emulator for fs,"
-            echo "  fs-coroutines and env; the other modules' Android code is compiled."
+            echo "  fs-coroutines, env and logger; the other modules' Android code is compiled."
             echo "- exec, exec-coroutines and exec-test run their JVM tests on x86_64 Linux only."
           } > "$notes"
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "kern $version" --notes-file "$notes" --generate-notes

@@ -232,7 +232,7 @@ jobs:
           retention-days: 14
 
   android-device:
-    name: Android, fs, fs-coroutines and env on a managed emulator (x64)
+    name: Android, fs, fs-coroutines, env and logger on a managed emulator (x64)
     needs: warm-up-x64
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -250,6 +250,7 @@ jobs:
           { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
       - run: >-
           ./gradlew :fs:atdApi30AndroidDeviceTest :fs-coroutines:atdApi30AndroidDeviceTest :env:atdApi30AndroidDeviceTest
+          :logger:atdApi30AndroidDeviceTest
           -PkmpDeviceTests=true
           -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect --continue
       - uses: actions/upload-artifact@v7
