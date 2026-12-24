@@ -51,6 +51,8 @@ internal actual var fieldsRun: FieldsRun? = null
 
 internal actual fun keepInterrupt(thrown: Throwable): Unit = Unit
 
-internal actual fun threadMayWait(): Boolean = false
+internal actual fun takeInterrupt(): Boolean = false
+
+internal actual fun interruptAgain(): Unit = Unit
 
 internal actual fun currentParkableThread(): ParkableThread = error("no thread waits here")

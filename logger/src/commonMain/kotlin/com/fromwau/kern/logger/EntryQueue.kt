@@ -193,21 +193,31 @@ internal class EntryQueue(
         }
     }
 
-    /** Waits until there is room for [caller], at most its whole time since [start]; past that it drops an entry. */
+    /**
+     * Waits until there is room for [caller], at most its whole time since [start]; past that it drops an entry. An
+     * interrupt (JVM) does not end the wait and is set again after it.
+     */
     fun awaitRoom(caller: Offered.Waiting, start: TimeMark): Offered.Outcome {
-        while (true) {
-            val left = caller.max - start.elapsedNow()
-            lock.withLock {
-                caller.outcome?.let { return it }
-                if (!left.isPositive() || !callerMayWait()) {
-                    if (!left.isPositive()) {
-                        if (takes == caller.takesBefore) isStuck = true
-                        endWaitsAheadOf(caller)
+        var isInterrupted = false
+        try {
+            while (true) {
+                val left = caller.max - start.elapsedNow()
+                lock.withLock {
+                    caller.outcome?.let { return it }
+                    if (!left.isPositive() || !callerMayWait()) {
+                        if (!left.isPositive()) {
+                            if (takes == caller.takesBefore) isStuck = true
+                            endWaitsAheadOf(caller)
+                        }
+                        return outOfLine(caller)
                     }
-                    return outOfLine(caller)
                 }
+                caller.thread.park(left)
+                // An interrupted thread does not park.
+                if (takeInterrupt()) isInterrupted = true
             }
-            caller.thread.park(left)
+        } finally {
+            if (isInterrupted) interruptAgain()
         }
     }
 
@@ -535,7 +545,7 @@ internal class WaitsForRoom {
 }
 
 /**
- * Whether the calling log call may wait for a sink: not where threads cannot wait or this one is interrupted, and not
- * inside a sink's call, whose worker the sink waited for may need.
+ * Whether the calling log call may wait for a sink: not where threads cannot wait, and not inside a sink's call, whose
+ * worker the sink waited for may need.
  */
-private fun callerMayWait(): Boolean = currentWriter == null && threadMayWait()
+private fun callerMayWait(): Boolean = currentWriter == null && hasThreads

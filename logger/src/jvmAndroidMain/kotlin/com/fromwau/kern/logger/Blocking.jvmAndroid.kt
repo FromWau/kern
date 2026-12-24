@@ -7,13 +7,15 @@ internal actual fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: (
     while (!isDone() && limit.hasNotPassedNow()) {
         thread.park(-limit.elapsedNow())
         // An interrupted thread does not park, so the interrupt is put off until the wait is over.
-        if (Thread.interrupted()) interrupted = true
+        if (takeInterrupt()) interrupted = true
     }
-    if (interrupted) Thread.currentThread().interrupt()
+    if (interrupted) interruptAgain()
 }
 
 internal actual fun keepInterrupt(thrown: Throwable) {
-    if (thrown is InterruptedException) Thread.currentThread().interrupt()
+    if (thrown is InterruptedException) interruptAgain()
 }
 
-internal actual fun threadMayWait(): Boolean = !Thread.currentThread().isInterrupted
+internal actual fun takeInterrupt(): Boolean = Thread.interrupted()
+
+internal actual fun interruptAgain(): Unit = Thread.currentThread().interrupt()

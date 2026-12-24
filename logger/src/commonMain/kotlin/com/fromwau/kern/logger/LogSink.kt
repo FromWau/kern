@@ -190,11 +190,13 @@ public sealed interface DropPolicy {
      * destination where a slower app is better than a missing line.
      *
      * A call that could wait for itself drops at once instead: one from inside a sink's write or close, the replay that
-     * ends a hold, and any call on JS and Wasm, where a thread cannot wait. So does a call on an interrupted JVM
-     * thread, whose interrupt it keeps, and one interrupted while it waits. Once a call has waited [max] in which the
-     * sink took nothing, no further call starts to wait for that sink until it takes an entry again. A sink that hangs
-     * so costs one wait for each thread already waiting, and not one per line. A call waits for all its full sinks at
-     * once, at most the longest [max] among them, and every other sink has the entry before.
+     * ends a hold, and any call on JS and Wasm, where a thread cannot wait. On an interrupted JVM thread a call waits
+     * as usual, and the thread keeps its interrupt.
+     *
+     * Once a call has waited [max] in which the sink took nothing, no further call starts to wait for that sink until it
+     * takes an entry again. A sink that hangs so costs one wait for each thread already waiting, and not one per line. A
+     * call waits for all its full sinks at once, at most the longest [max] among them, and every other sink has the
+     * entry before.
      *
      * @param max finite and not negative, or [Logger.configure] refuses the sink.
      */
