@@ -320,7 +320,8 @@ class DropPolicyThreadedTest {
             assertTrue(waiting.await() < 10.seconds, "the call waited for an abandoned sink")
         }
 
-        assertEquals(SinkState.Done.Abandoned, installed.state.value)
+        // The call goes on as its entry is dropped, just before the sink's state says so.
+        assertEquals<SinkState>(SinkState.Done.Abandoned, installed.state.first { it is SinkState.Done })
         assertEquals(3L, installed.health.value.dropped)
     }
 
