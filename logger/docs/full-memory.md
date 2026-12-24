@@ -11,9 +11,8 @@ and end the program with `Log.close()`.
 
 - An entry the call could not queue counts as dropped for every sink that would have taken it, and one line on standard
   error says why. That line can be missing where there is no room to print it either, so go by what `flush`, `close` and
-  `health` say. The count needs no memory. Where the stack has no room even to count exactly, calls on several threads
-  that fail in the very same moment may count as one, and a call whose tag cannot be looked at any more also counts for
-  a sink that takes its level for other tags only.
+  `health` say. The count needs no memory. Where the stack is that full, a call whose tag cannot be looked at any more
+  also counts for a sink that takes its level for other tags only.
 - A call that cannot even begin, for want of stack or of memory for its message block or its fields, throws that error
   to you as any other call does, and then nothing is counted.
 - On the JVM a full heap can also end a method halfway once the JIT has compiled it, without its `catch` and `finally`.

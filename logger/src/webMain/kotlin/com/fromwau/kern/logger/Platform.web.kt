@@ -58,3 +58,5 @@ internal actual fun takeInterrupt(): Boolean = false
 internal actual fun interruptAgain(): Unit = Unit
 
 internal actual fun currentParkableThread(): ParkableThread = error("no thread waits here")
+
+internal actual inline fun <T> aloneWithoutCall(guard: Any, block: () -> T): T = block()

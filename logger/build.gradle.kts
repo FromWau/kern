@@ -1,5 +1,6 @@
 plugins {
     id("kern-module")
+    id("kmp-device-tests")
     alias(libs.plugins.kotlinSerialization)
 }
 

@@ -39,6 +39,13 @@ internal expect fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: (
  */
 internal expect suspend fun withinLimit(limit: Duration, wait: suspend () -> Unit)
 
+/**
+ * Runs [block] alone among all that share [guard], without a method call, so also on a stack with no room for one. On
+ * the JVM and Android entering a monitor is an instruction. Elsewhere it only runs [block]: a full stack ends a
+ * Kotlin/Native process, and JS and Wasm have one thread. [block] must make no call either.
+ */
+internal expect inline fun <T> aloneWithoutCall(guard: Any, block: () -> T): T
+
 /** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
 internal expect var currentWriter: InstalledSink?
 

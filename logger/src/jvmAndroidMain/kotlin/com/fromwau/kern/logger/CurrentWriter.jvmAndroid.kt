@@ -17,3 +17,5 @@ private val runOfFields = ThreadLocal<FieldsRun?>()
 internal actual var fieldsRun: FieldsRun?
     get() = runOfFields.get()
     set(value) = runOfFields.set(value)
+
+internal actual inline fun <T> aloneWithoutCall(guard: Any, block: () -> T): T = synchronized(guard, block)

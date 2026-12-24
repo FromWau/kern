@@ -634,21 +634,23 @@ public class InstalledSink internal constructor(
 
     // The log calls that failed before the queue had their entry: how many foldFailed has yet to count, since when and
     // why. A full stack may have no room even for the call that adds to failedCalls. Those go into failedWithoutRoom,
-    // a field and no atomic, as a call to that would find no room either. There several threads that fail at the very
-    // same moment may count as one. foldedWithoutRoom is how many of them foldFailed has counted.
+    // a field guarded by withoutRoom and no atomic, as a call to that would find no room either. It is no Long, as
+    // adding to one is a call on JS. foldedWithoutRoom is how many of them foldFailed has counted.
     @JvmField
     internal val failedCalls: AtomicLong = AtomicLong(0)
 
-    @Volatile
     @JvmField
-    internal var failedWithoutRoom: Long = 0
+    internal val withoutRoom = Any()
+
+    @JvmField
+    internal var failedWithoutRoom = 0
 
     @JvmField
     internal val failedSince = AtomicReference<Instant?>(null)
 
     @JvmField
     internal val failedWith = AtomicReference<Throwable?>(null)
-    private var foldedWithoutRoom = 0L
+    private var foldedWithoutRoom = 0
 
     /** Counts an entry logged at [time] whose log call failed with [thrown] before it was queued. Never throws. */
     @Suppress("NOTHING_TO_INLINE")
@@ -658,11 +660,16 @@ public class InstalledSink internal constructor(
             failedWith.store(thrown)
             failedCalls += 1
         } catch (_: Throwable) {
-            failedWithoutRoom++
+            countWithoutRoom()
         }
     }
 
-    /** Whether [foldOverflow] has something to move, read without a lock since every write asks. */
+    @Suppress("NOTHING_TO_INLINE")
+    internal inline fun countWithoutRoom() {
+        aloneWithoutCall(withoutRoom) { failedWithoutRoom += 1 }
+    }
+
+    /** Whether [foldOverflow] has something to move, read without [lock] since every write asks. */
     private val hasUnfolded: Boolean
         get() = queue.hasDropped.load() || hasFailedCalls || notInHealth.load() != 0L
 
@@ -670,7 +677,7 @@ public class InstalledSink internal constructor(
     private val notInHealth = AtomicLong(0)
 
     private val hasFailedCalls: Boolean
-        get() = failedCalls.load() != 0L || failedWithoutRoom != foldedWithoutRoom
+        get() = failedCalls.load() != 0L || aloneWithoutCall(withoutRoom) { failedWithoutRoom } != foldedWithoutRoom
 
     /** Moves what [countFailed] counted into the pending gap and what the sink lost, and reports the first of it. */
     private fun foldFailed() {
@@ -678,18 +685,14 @@ public class InstalledSink internal constructor(
         val thrown = failedWith.load()
         val count = lock.withLock {
             val calls = failedCalls.load()
-            val withoutRoom = failedWithoutRoom
-            // Two threads at once may also have set the field back, which takes back nothing already counted.
-            val count = calls + maxOf(withoutRoom - foldedWithoutRoom, 0)
-            if (count == 0L) {
-                foldedWithoutRoom = withoutRoom
-                return
-            }
+            val inAllWithoutRoom = aloneWithoutCall(withoutRoom) { failedWithoutRoom }
+            val count = calls + (inAllWithoutRoom - foldedWithoutRoom)
+            if (count == 0L) return
             val now = now()
             val failed = Gap(count, failedSince.load() ?: now, now).plus(gap)
             failedSince.store(null)
             failedCalls -= calls
-            foldedWithoutRoom = withoutRoom
+            foldedWithoutRoom = inAllWithoutRoom
             countLost(count)
             gap = failed
             notInHealth += count

@@ -40,7 +40,7 @@ import kotlinx.coroutines.withContext
 class FailedLogCallTest {
     private class RanOut : Error("ran out")
 
-    private val reports = mutableListOf<String>()
+    private val reports = Reports()
     private val logger = testLogger(reports)
     private val log = logger.tag("app")
 
@@ -731,15 +731,13 @@ class FailedLogCallTest {
         }
 
     @Test
-    fun `a count without room that another thread set back takes nothing back and goes on`() = runTest {
+    fun `log calls that failed without room for a call are each counted once`() = runTest {
         val installed = logger.addOrFail(Recorder())
-        installed.failedWithoutRoom = 3
+        repeat(3) { installed.countWithoutRoom() }
+        assertEquals(3, installed.health.value.dropped)
         assertEquals(3, installed.health.value.dropped)
 
-        installed.failedWithoutRoom = 2
-        assertEquals(3, installed.health.value.dropped)
-
-        installed.failedWithoutRoom = 3
+        installed.countWithoutRoom()
         assertEquals(4, installed.health.value.dropped)
     }
 
