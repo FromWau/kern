@@ -83,8 +83,8 @@ public interface ReadFile : AutoCloseable {
 
     /**
      * Each line as it is read, `\n` or `\r\n` left out and a lone `\r` kept, up to the end or the first error, which
-     * is the last item. A last line needs no `\n`. A line is decoded as UTF-8, and bytes that are not valid UTF-8 read
-     * as U+FFFD. Stopping early leaves the rest for the next read of any kind.
+     * is the last item. A last line needs no `\n`. A line is decoded as UTF-8 as [Path.readText]
+     * does. Stopping early leaves the rest for the next read of any kind.
      *
      * @param maxLineBytes the longest line handed out, in bytes; a longer one is [FileError.TooLarge] and ends the
      *   lines. Null hands out a line however long, which a file with no `\n` makes the whole file.

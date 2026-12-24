@@ -450,7 +450,7 @@ public sealed interface WalkEntry {
         public fun readBytes(maxBytes: Long? = null): Result<ByteArray, FileError> =
             openSource().flatMap { path.readOpened(it, maxBytes) }
 
-        /** [readBytes] as UTF-8 text; bytes that are not valid UTF-8 read as U+FFFD. */
+        /** [readBytes] as UTF-8 text, decoded as [Path.readText] does. */
         public fun readText(maxBytes: Long? = null): Result<String, FileError> =
             readBytes(maxBytes).map { it.decodeUtf8() }
 

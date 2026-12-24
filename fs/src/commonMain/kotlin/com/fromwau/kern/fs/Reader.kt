@@ -49,7 +49,8 @@ public interface Reader : AutoCloseable {
     public val root: Path
 
     /**
-     * The whole file [name] as UTF-8 text; bytes that are not valid UTF-8 read as U+FFFD.
+     * The whole file [name] as UTF-8 text; bytes that are not valid UTF-8 read as U+FFFD, but for an
+     * unpaired surrogate as [Path.writeText] writes it, which reads as itself.
      *
      * @param maxBytes the largest file read; a larger one is [FileError.TooLarge]. Null reads it whole.
      * @param trusted refuses a file, the root, or a folder on the way, that someone besides you may change: another

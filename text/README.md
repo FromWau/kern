@@ -15,7 +15,7 @@ on each compiler backend: the JVM, Kotlin/Native on linuxX64, Node.js for JS and
 
 - **Invalid UTF-8** becomes `�` (U+FFFD), one for each maximal subpart of an ill-formed sequence, as the Unicode
   standard and WHATWG recommend. A character split between two reads is held until the rest arrives, so the same
-  bytes give the same text however they are split.
+  bytes give the same text however they are split. The first two bytes of a surrogate, cut off, count as one part.
 - **A line** ends at `\n` or `\r\n`, which it leaves out. A lone `\r` stays in the line, and the last line comes even
   without a `\n` after it. `terminal` splits standard input into lines with it, and `fs` a file `openRead()` opened,
   both through one buffer that lines and raw reads share.

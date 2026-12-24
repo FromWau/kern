@@ -44,8 +44,8 @@ public interface Terminal {
      * raised, with the thread still interrupted.
      *
      * A Windows console takes text rather than bytes, so there each call's bytes are read as UTF-8 and shown as that
-     * text, each part that is no UTF-8 as U+FFFD; a character split across two calls shows as U+FFFD too. A pipe or a
-     * file gets the bytes unchanged on Windows as well.
+     * text, each part that is no UTF-8 as U+FFFD but for an unpaired surrogate; a character split across two calls
+     * shows as U+FFFD too. A pipe or a file gets the bytes unchanged on Windows as well.
      */
     public fun out(bytes: ByteArray)
 
@@ -150,7 +150,8 @@ public interface Terminal {
      *
      * - A line ends at `\n` or `\r\n`, which it leaves out. A lone `\r` stays in the line. The last line comes even
      *   without a `\n` after it.
-     * - Lines are decoded as UTF-8. Bytes that are not valid UTF-8 become `�` (U+FFFD), and the line still comes.
+     * - Lines are decoded as UTF-8. Bytes that are not valid UTF-8 become `�` (U+FFFD), but for an unpaired
+     *   surrogate as [out] writes it, and the line still comes.
      * - A read that fails is the last item, as [ReadError] like [readIn]'s.
      * - Each read takes what the system hands over, up to 64 KiB, so it may take more than the line. What it took past
      *   the line you stopped at is kept, and a later [readInLines] or [readIn], of any terminal [defaultTerminal]

@@ -38,7 +38,7 @@ internal fun writeWide(
 
 /**
  * Writes bytes to [stream] as [writeWide] does, each write's bytes read as UTF-8 on their own and each part that is no
- * UTF-8 as U+FFFD, keeps the first failure, and writes nothing after it.
+ * UTF-8 as U+FFFD but for an unpaired surrogate, keeps the first failure, and writes nothing after it.
  */
 internal class WideOutput(
     private val stream: Stream,
