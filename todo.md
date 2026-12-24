@@ -470,9 +470,10 @@ One field is left, the owner's to decide:
 - [x] `InstalledSink.failedWithoutRoom` (`logger`): counts a failed log call where a full stack has no room for a call.
   **Closed** (2026-12-24): an `Int` under `synchronized` on the JVM and Android, whose monitor instructions make no
   call. 720,000 counts at the end of the stack from 16 threads, on six JDKs in three modes: an atomic threw 12 to
-  60,000 times, a volatile field missed 4,473 to 27,776, this did neither. The old `Long` also threw on JS, where adding
-  to one is a call. Checked on each target: `CountWithoutRoom*Test` on JVM, JS and Android (API 30 emulator);
-  `FullStack*Test` pins that a full stack ends the process on Linux, and on macOS and Windows in CI. On Wasm the
+  60,000 times, a volatile field missed 4,473 to 27,776, this did neither. On JS a Kotlin property is read and written by
+  calls outside its class, so all 6,000 counts at 100 stack depths threw (CI's ARM run found it): it is a field of
+  JavaScript's own now, and none threw. Checked by `CountWithoutRoom*Test` on JVM, JS and Android (API 30 emulator).
+  `FullStack*Test` pins that a full stack ends the process on Linux and Windows, and on macOS once CI gets a Mac. On Wasm the
   overflow passes every `catch` (probe). iOS starts no process, so nothing there tests it.
 
 Measured, three rounds in turns at load 5 to 10, so rough: a call that no sink takes went from 0.58 to 0.77 ns, in every
