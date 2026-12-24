@@ -387,11 +387,10 @@ public class InstalledSink internal constructor(
             sending.load()?.cancel()
             sending.store(null)
             val _ = lifeLock.withLock { (life as? Life.Running)?.let { moveTo(it.withCall(null)) } }
-            val lost = lock.withLock {
+            return lock.withLock {
                 retryWaiting = null
                 settleOrLose()
             }
-            return lost?.size ?: 0
         }
 
         override fun startFailed(thrown: Throwable, bed: Mailbox<Unit>) {
@@ -1302,7 +1301,7 @@ public class InstalledSink internal constructor(
     /** [tryToWrite] with [attempt] as the call into the sink; inline, so that one may suspend where this is called. */
     private inline fun tryOnce(batch: Batch, attempt: (SinkCall) -> SinkError?): Boolean {
         batch.wakesBefore = wakes.load()
-        batch.isWritten.store(false)
+        batch.beginTry()
         if (hasUnfolded) foldOverflow()
         if (droppingUntil?.hasNotPassedNow() == true || hasGivenUp()) {
             loseAll(batch)
@@ -1365,8 +1364,7 @@ public class InstalledSink internal constructor(
     private fun dropOrRetry(batch: Batch, error: SinkError): Boolean {
         if (error is SinkError.Rejected) {
             failedInARow.store(0)
-            val refused = error.entries
-            val lost = if (refused == null) batch.entries.load() else batch.entries.load().filter { it.isIn(refused) }
+            val lost = batch.notTaken()
             loseFailed(batch, lost)
             if (lost.size < batch.size) recovered()
             if (lost.isNotEmpty()) giveUpInSink(lost)
@@ -1576,7 +1574,7 @@ public class InstalledSink internal constructor(
                 retryWaiting = null
                 settleOrLose()
             }
-            val lost = (taken?.size ?: 0) + queue.end()
+            val lost = taken + queue.end()
             signalProgress()
             moveTo(Life.Done.Abandoned)
             stallWatch = null
@@ -1675,7 +1673,7 @@ public class InstalledSink internal constructor(
         } else {
             writeBatch(batches, batch.entries.load(), gapEntry)
         }
-        batch.isWritten.store(error == null)
+        batch.answered(error)
         owner.failAt?.invoke(Logger.Step.WROTE)
         return error
     }
@@ -1734,9 +1732,6 @@ public class InstalledSink internal constructor(
     /** This error of a call with [gapEntry] in it, or null when it is a rejection that names only other entries. */
     private fun SinkError?.about(gapEntry: GapEntry): SinkError? =
         takeUnless { it is SinkError.Rejected && it.entries != null && !gapEntry.entry.isIn(it.entries) }
-
-    /** Whether it is one of [entries] itself: comparing them would run the app's code, that of a field's value. */
-    private fun LogEntry.isIn(entries: List<LogEntry>): Boolean = entries.any { it === this }
 
     /**
      * To ask right before each call with [batch]: drops it if a close gave up on the queue since it was taken. Marks it
@@ -1797,9 +1792,7 @@ public class InstalledSink internal constructor(
                     withTimeoutOrNull(sink.timeout) {
                         dispatcher.timing.store(coroutineContext[Job])
                         if (batch != null && loseToClose(batch)) return@withTimeoutOrNull
-                        sent = sink.send(entries, publishedConfig.value).also {
-                            if (it is Ok) batch?.isWritten?.store(true)
-                        }
+                        sent = sink.send(entries, publishedConfig.value).also { batch?.answered(it.errorOrNull()) }
                         owner.stopWorkerAt?.invoke(Logger.Step.SENT)
                     }
                 } catch (e: Throwable) {
@@ -2010,12 +2003,15 @@ public class InstalledSink internal constructor(
         lostSinceAdded += count
     }
 
-    /** Guarded by [lock]: ends what the worker took last, whose sink is called no more for it. Returns it if lost. */
-    private fun settleOrLose(): Batch? {
-        val batch = queue.unsettledBatch ?: return null
-        if (!batch.isWritten.load()) return batch.also { loseAll(it) }
-        settle(batch)
-        return null
+    /**
+     * Guarded by [lock]: ends what the worker took last, whose sink is called no more for it. Returns how many entries
+     * are lost by it.
+     */
+    private fun settleOrLose(): Int {
+        val batch = queue.unsettledBatch ?: return 0
+        val lost = batch.notTaken()
+        lose(batch, lost, byClose = false)
+        return lost.size
     }
 
     private fun settle(batch: Batch) {

@@ -1,10 +1,12 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.test.support.eventually
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.test.runTest
 
@@ -41,6 +43,51 @@ class FailingCountTest {
 
             assertLost(0, installed)
             logger.removeOrFail(sink)
+        }
+    }
+
+    /** Rejects the bad entries of a call and takes the others, and has the logger fail as it counts that. */
+    private fun rejectBad(entries: List<LogEntry>): SinkError? {
+        val bad = entries.filter { it.message == "bad" }.ifEmpty { return null }
+        failOnceAt(Logger.Step.FAILED)
+        return SinkError.Rejected(ForTest, bad)
+    }
+
+    private data object ForTest : ResultError
+
+    @Test
+    fun `a batch of which some entries were rejected loses only those though the logger fails right after`() = runTest {
+        val isOpen = atomic(false)
+        // Refuses the first entry until the others wait behind it, so they come in one batch.
+        val sink = BatchRecorder(
+            onFailure = SinkFailure.Retry(1.minutes),
+            failWith = { _, batch -> if (isOpen.value) rejectBad(batch) else refused },
+        )
+        val installed = logger.addOrFail(sink)
+        log.i { "first" }
+        eventually { sink.calls > 0 }
+        listOf("good 1", "bad", "good 2").forEach { log.i { it } }
+        isOpen.value = true
+
+        val _ = logger.awaitFlushed()
+
+        assertLost(1, installed)
+    }
+
+    @Test
+    fun `a send of which some entries were rejected loses only those though the logger fails right after`() = runTest {
+        for (lostBefore in listOf(0L, 2L)) {
+            val remote = SendRecorder(batch = 5, onSend = { _, entries -> rejectBad(entries) })
+            val installed = logger.addOrFail(remote.sink)
+            // Leaves a warning, which goes out in the same call.
+            if (lostBefore > 0) installed.lose(lostBefore)
+
+            listOf("good 1", "bad", "good 2").forEach { log.i { it } }
+            val _ = logger.awaitFlushed()
+
+            assertEquals(if (lostBefore > 0) 4 else 3, remote.sent.first().size)
+            assertLost(lostBefore + 1, installed)
+            logger.removeOrFail(remote.sink)
         }
     }
 

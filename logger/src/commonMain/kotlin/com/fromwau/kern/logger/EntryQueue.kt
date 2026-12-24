@@ -31,8 +31,8 @@ internal class Batch(
     /** The sink's wakes before the write that failed: one since then ends the wait for its retry. */
     var wakesBefore: Long = 0
 
-    /** Whether the sink has said that it wrote them, so a worker that fails before it settles them loses none. */
-    val isWritten = AtomicBoolean(false)
+    /** Which entries the sink's last call says it did not take, none once it wrote them; null for all of them. */
+    private val refused = AtomicReference<List<LogEntry>?>(null)
 
     /** Whether a close dropped them before the call that was to write them. */
     var isLostToClose: Boolean = false
@@ -40,11 +40,35 @@ internal class Batch(
     val size: Int
         get() = entries.load().size
 
+    /** To call before the sink gets them, so that a worker that fails from here on loses them all. */
+    fun beginTry() = refused.store(null)
+
+    /**
+     * Notes what the sink said of them right after its call, with [error] or null once it wrote them, so a worker that
+     * fails before it settles them loses only what the sink did not take.
+     */
+    fun answered(error: SinkError?) = refused.store(
+        when (error) {
+            null -> emptyList()
+            is SinkError.Rejected -> error.entries
+            else -> null
+        },
+    )
+
+    /** What is lost of them when nothing tries to write them again. */
+    fun notTaken(): List<LogEntry> {
+        val refused = refused.load() ?: return entries.load()
+        return if (refused.isEmpty()) refused else entries.load().filter { it.isIn(refused) }
+    }
+
     fun transformedTo(entries: List<LogEntry>) {
         this.entries.store(entries)
         isTransformed = true
     }
 }
+
+/** Whether it is one of [entries] itself: comparing them would run the app's code, that of a field's value. */
+internal fun LogEntry.isIn(entries: List<LogEntry>): Boolean = entries.any { it === this }
 
 /** What became of a log call's offer. */
 internal sealed interface Offered {
