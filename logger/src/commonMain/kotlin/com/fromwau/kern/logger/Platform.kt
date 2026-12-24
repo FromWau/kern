@@ -41,9 +41,10 @@ internal expect suspend fun withinLimit(limit: Duration, wait: suspend () -> Uni
 
 /**
  * Adds one to the entries this sink lost on a stack with no room for a call, so it makes none. On the JVM and Android
- * it holds a monitor, which is entered by an instruction. On JS it uses a field of JavaScript's own, as a Kotlin
- * property is read and written by calls outside its class. Elsewhere it is a plain field that no full stack gets to: one
- * ends a Kotlin/Native process and passes every `catch` on Wasm.
+ * it holds a monitor, which is entered by an instruction, or adds to a field without one where the monitor has no room
+ * either. On JS it uses a field of JavaScript's own, as a Kotlin
+ * property is read and written by calls outside its class. Elsewhere it is a plain field that no full stack gets to:
+ * one ends a Kotlin/Native process and passes every `catch` on Wasm.
  */
 internal expect inline fun InstalledSink.addWithoutRoom()
 

@@ -634,7 +634,8 @@ public class InstalledSink internal constructor(
 
     // The log calls that failed before the queue had their entry: how many foldFailed has yet to count, since when and
     // why. A full stack may have no room even for the call that adds to failedCalls. Those go by addWithoutRoom into
-    // failedWithoutRoom, which withoutRoom guards. foldedWithoutRoom is how many of them foldFailed has counted.
+    // failedWithoutRoom, which withoutRoom guards, or into failedWithoutLock where even that has no room, so that two
+    // threads there at the same moment may count as one. foldedWithoutRoom is how many of them foldFailed has counted.
     @JvmField
     internal val failedCalls: AtomicLong = AtomicLong(0)
 
@@ -643,6 +644,9 @@ public class InstalledSink internal constructor(
 
     @JvmField
     internal var failedWithoutRoom = 0
+
+    @JvmField
+    internal var failedWithoutLock = 0
 
     @JvmField
     internal val failedSince = AtomicReference<Instant?>(null)

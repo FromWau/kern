@@ -19,7 +19,15 @@ internal actual var fieldsRun: FieldsRun?
     set(value) = runOfFields.set(value)
 
 @Suppress("NOTHING_TO_INLINE")
-internal actual inline fun InstalledSink.addWithoutRoom() = synchronized(withoutRoom) { failedWithoutRoom += 1 }
+internal actual inline fun InstalledSink.addWithoutRoom() {
+    try {
+        synchronized(withoutRoom) { failedWithoutRoom += 1 }
+    } catch (_: Throwable) {
+        // From JDK 22 on, a thread's first full stack may have no room even to enter the monitor.
+        failedWithoutLock += 1
+    }
+}
 
 @Suppress("NOTHING_TO_INLINE")
-internal actual inline fun InstalledSink.addedWithoutRoom(): Int = synchronized(withoutRoom) { failedWithoutRoom }
+internal actual inline fun InstalledSink.addedWithoutRoom(): Int =
+    synchronized(withoutRoom) { failedWithoutRoom } + failedWithoutLock
