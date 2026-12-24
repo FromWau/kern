@@ -24,7 +24,7 @@ class CountWithoutRoomJsTest {
             frames += 1
             tries += 1
             try {
-                installed.countWithoutRoom()
+                installed.addWithoutRoom()
             } catch (_: Throwable) {
                 thrown += 1
             }
@@ -32,18 +32,22 @@ class CountWithoutRoomJsTest {
         throw e
     }
 
+    /** Starts [recurse] a little deeper for each [step], in frames of another size, so each overflow ends elsewhere. */
+    private fun startDeeper(step: Int, a: Int = step, b: Int = step, c: Int = step): Int =
+        if (step == 0) recurse() else startDeeper(step - 1, b, c, a) + 1
+
     @Test
     fun `a log call that failed is counted on a full stack without throwing`() {
-        repeat(20) {
+        repeat(100) { step ->
             frames = 0
             try {
-                val _ = recurse()
+                val _ = startDeeper(step)
             } catch (_: Throwable) {
             }
         }
 
-        assertEquals(1_200, tries)
+        assertEquals(6_000, tries)
         assertEquals(0, thrown)
-        assertEquals(1_200, installed.health.value.dropped)
+        assertEquals(6_000, installed.health.value.dropped)
     }
 }

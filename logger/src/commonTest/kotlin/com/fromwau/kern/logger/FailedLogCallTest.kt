@@ -733,11 +733,11 @@ class FailedLogCallTest {
     @Test
     fun `log calls that failed without room for a call are each counted once`() = runTest {
         val installed = logger.addOrFail(Recorder())
-        repeat(3) { installed.countWithoutRoom() }
+        repeat(3) { installed.addWithoutRoom() }
         assertEquals(3, installed.health.value.dropped)
         assertEquals(3, installed.health.value.dropped)
 
-        installed.countWithoutRoom()
+        installed.addWithoutRoom()
         assertEquals(4, installed.health.value.dropped)
     }
 

@@ -633,9 +633,8 @@ public class InstalledSink internal constructor(
     }
 
     // The log calls that failed before the queue had their entry: how many foldFailed has yet to count, since when and
-    // why. A full stack may have no room even for the call that adds to failedCalls. Those go into failedWithoutRoom,
-    // a field guarded by withoutRoom and no atomic, as a call to that would find no room either. It is no Long, as
-    // adding to one is a call on JS. foldedWithoutRoom is how many of them foldFailed has counted.
+    // why. A full stack may have no room even for the call that adds to failedCalls. Those go by addWithoutRoom into
+    // failedWithoutRoom, which withoutRoom guards. foldedWithoutRoom is how many of them foldFailed has counted.
     @JvmField
     internal val failedCalls: AtomicLong = AtomicLong(0)
 
@@ -660,13 +659,8 @@ public class InstalledSink internal constructor(
             failedWith.store(thrown)
             failedCalls += 1
         } catch (_: Throwable) {
-            countWithoutRoom()
+            addWithoutRoom()
         }
-    }
-
-    @Suppress("NOTHING_TO_INLINE")
-    internal inline fun countWithoutRoom() {
-        aloneWithoutCall(withoutRoom) { failedWithoutRoom += 1 }
     }
 
     /** Whether [foldOverflow] has something to move, read without [lock] since every write asks. */
@@ -677,7 +671,7 @@ public class InstalledSink internal constructor(
     private val notInHealth = AtomicLong(0)
 
     private val hasFailedCalls: Boolean
-        get() = failedCalls.load() != 0L || aloneWithoutCall(withoutRoom) { failedWithoutRoom } != foldedWithoutRoom
+        get() = failedCalls.load() != 0L || addedWithoutRoom() != foldedWithoutRoom
 
     /** Moves what [countFailed] counted into the pending gap and what the sink lost, and reports the first of it. */
     private fun foldFailed() {
@@ -685,7 +679,7 @@ public class InstalledSink internal constructor(
         val thrown = failedWith.load()
         val count = lock.withLock {
             val calls = failedCalls.load()
-            val inAllWithoutRoom = aloneWithoutCall(withoutRoom) { failedWithoutRoom }
+            val inAllWithoutRoom = addedWithoutRoom()
             val count = calls + (inAllWithoutRoom - foldedWithoutRoom)
             if (count == 0L) return
             val now = now()

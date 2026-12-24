@@ -15,7 +15,7 @@ class CountWithoutRoomJvmTest {
     fun `log calls that fail without room on several threads at once are all counted`() {
         val installed = logger.addOrFail(Recorder())
 
-        val threads = List(8) { thread { repeat(50_000) { installed.countWithoutRoom() } } }
+        val threads = List(8) { thread { repeat(50_000) { installed.addWithoutRoom() } } }
         threads.forEach { it.join() }
 
         assertEquals(400_000, installed.health.value.dropped)

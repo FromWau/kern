@@ -18,4 +18,8 @@ internal actual var fieldsRun: FieldsRun?
     get() = runOfFields.get()
     set(value) = runOfFields.set(value)
 
-internal actual inline fun <T> aloneWithoutCall(guard: Any, block: () -> T): T = synchronized(guard, block)
+@Suppress("NOTHING_TO_INLINE")
+internal actual inline fun InstalledSink.addWithoutRoom() = synchronized(withoutRoom) { failedWithoutRoom += 1 }
+
+@Suppress("NOTHING_TO_INLINE")
+internal actual inline fun InstalledSink.addedWithoutRoom(): Int = synchronized(withoutRoom) { failedWithoutRoom }

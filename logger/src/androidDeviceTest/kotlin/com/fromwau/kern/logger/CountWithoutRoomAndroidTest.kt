@@ -34,7 +34,7 @@ class CountWithoutRoomAndroidTest {
             tally.frames += 1
             tally.tries += 1
             try {
-                installed.countWithoutRoom()
+                installed.addWithoutRoom()
             } catch (_: Throwable) {
                 tally.thrown += 1
             }

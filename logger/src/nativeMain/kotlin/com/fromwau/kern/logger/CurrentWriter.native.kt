@@ -11,4 +11,10 @@ internal actual var isReporting: Boolean = false
 @ThreadLocal
 internal actual var fieldsRun: FieldsRun? = null
 
-internal actual inline fun <T> aloneWithoutCall(guard: Any, block: () -> T): T = block()
+@Suppress("NOTHING_TO_INLINE")
+internal actual inline fun InstalledSink.addWithoutRoom() {
+    failedWithoutRoom += 1
+}
+
+@Suppress("NOTHING_TO_INLINE")
+internal actual inline fun InstalledSink.addedWithoutRoom(): Int = failedWithoutRoom
