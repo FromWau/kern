@@ -142,6 +142,12 @@ internal object LoggerLoadingProgram {
 }
 
 class LoggerLoadingJvmTest {
+    private fun classFiles(): List<File> = File(Logger::class.java.protectionDomain.codeSource.location.toURI())
+        .resolve("com/fromwau/kern/logger")
+        .listFiles { file -> file.extension == "class" }
+        .orEmpty()
+        .toList()
+
     @Test
     fun `a logger once made loads nothing a full heap could break to log flush fail remove a sink or close`() {
         // A class with an initializer, or one made for an invokedynamic call: a full heap can break both for good.
@@ -175,6 +181,19 @@ class LoggerLoadingJvmTest {
     }
 
     @Test
+    fun `every kind of report is loaded once a logger is made`() {
+        val logged = listOf("-Xlog:class+load=info:stdout:none")
+        val output = runToEnd(javaCommand(LoggerLoadingProgram::class, "Logger", jvmArgs = logged)).output
+        val early = output.substringBefore(MADE)
+
+        val kinds = classFiles().map { it.nameWithoutExtension }.filter { it.startsWith("LoggerReport$") }
+        val late = kinds.filterNot { "com.fromwau.kern.logger.$it source:" in early }
+
+        assertContains(kinds, "LoggerReport\$SinkFailed")
+        assertEquals(emptyList(), late)
+    }
+
+    @Test
     fun `every initializer of the logger has run once a logger is made`() {
         val logged = listOf("-Xlog:class+init=info:stdout:none")
         val output = runToEnd(javaCommand(LoggerLoadingProgram::class, "Logger", jvmArgs = logged)).output
@@ -182,13 +201,9 @@ class LoggerLoadingJvmTest {
             .findAll(output.substringBefore(MADE))
             .map { it.groupValues[1] }
             .toSet()
-        val classes = File(Logger::class.java.protectionDomain.codeSource.location.toURI())
-            .resolve("com/fromwau/kern/logger")
-            .listFiles { file -> file.extension == "class" }
-            .orEmpty()
 
         // A class file names its initializer if it has one. To ask the class itself would run it.
-        val late = classes
+        val late = classFiles()
             .filter { "<clinit>" in it.readText(Charsets.ISO_8859_1) }
             .map { it.nameWithoutExtension } - early
 

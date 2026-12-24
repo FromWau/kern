@@ -49,7 +49,17 @@ internal fun useEverythingOnce() {
     val _ = unseen.configure { config -> config.copy(sinks = config.sinks.drop(1), onReport = {}) }
     log.e(IllegalStateException()) { error("unseen") }
     val _ = LoggerReport.SinkFailed("unseen", SinkError.ClosedAlready, "unseen")
-    listOf(LoggerReport.Loss.QueueFull(0), LoggerReport.Loss.LogCallFailed(0, null)).forEach { loss ->
+    val _ = LoggerReport.SinkTrouble("unseen", SinkError.ClosedAlready, "unseen")
+    val _ = LoggerReport.FieldsLeftOut("unseen", "unseen")
+    val losses = listOf(
+        LoggerReport.Loss.QueueFull(0),
+        LoggerReport.Loss.CloseTimedOut(0),
+        LoggerReport.Loss.Abandoned(0),
+        LoggerReport.Loss.LogCallFailed(0, null),
+        LoggerReport.Loss.LostBySink(0),
+        LoggerReport.Loss.NotWritten(SinkError.ClosedAlready),
+    )
+    losses.forEach { loss ->
         unseen.reportFirstDrop("unseen $loss") { LossReport(loss, "unseen") }
     }
     runBlocking {
