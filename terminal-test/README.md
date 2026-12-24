@@ -111,8 +111,8 @@ fun `names go back out each with its NUL`() {
 
 - `sortNames` here is the code under test: it writes each name of its NUL-separated input back, sorted, each with a
   NUL after it.
-- `out` and `err` read the same bytes as UTF-8 text, so bytes that are not UTF-8 show as U+FFFD there, and a character
-  whose bytes came in two writes shows whole.
+- `out` and `err` read the same bytes as UTF-8 text, so bytes that are not UTF-8 show as U+FFFD there, half of a
+  surrogate pair as that half, and a character whose bytes came in two writes shows whole.
 - A `Write` holds bytes too: `Write(stream, bytes)` builds one, `bytes` reads them, and `text` reads them as UTF-8. A
   write of text equals the write of its UTF-8 bytes.
 

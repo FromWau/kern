@@ -370,4 +370,13 @@ class RecordingTerminalTest {
 
     /** Each char as the one byte of its code: a test's way to write bytes that are no UTF-8 on their own. */
     private fun String.latin1(): ByteArray = ByteArray(length) { this[it].code.toByte() }
+
+    // Built from codes: Kotlin/JS writes a lone surrogate in a string literal into its output as `?`.
+    @Test
+    fun `writes of different halves of a surrogate pair do not print alike`() {
+        val writes = listOf(0xD800, 0xD801).map { Write(Stream.Out, Char(it).toString()) }
+
+        assertEquals("Write(stream=Out, bytes=[-19, -96, -128])", writes[0].toString())
+        assertEquals("Write(stream=Out, bytes=[-19, -96, -127])", writes[1].toString())
+    }
 }

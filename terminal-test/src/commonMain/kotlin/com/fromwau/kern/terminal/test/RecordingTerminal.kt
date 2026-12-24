@@ -12,6 +12,7 @@ import com.fromwau.kern.terminal.Terminal
 import com.fromwau.kern.terminal.WriteError
 import com.fromwau.kern.text.decodeUtf8
 import com.fromwau.kern.text.encodeUtf8
+import com.fromwau.kern.text.hasUnpairedSurrogate
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 
@@ -58,7 +59,8 @@ public class RecordingTerminal(
 
     /**
      * Everything written to standard output, except the writes that failed, as UTF-8 text: bytes that are no UTF-8
-     * show as U+FFFD, and a character whose bytes came in two writes shows whole. [outBytes] has the bytes themselves.
+     * show as U+FFFD, half of a surrogate pair as that half, and a character whose bytes came in two writes shows
+     * whole. [outBytes] has the bytes themselves.
      */
     public val out: String
         get() = bytesOf(Stream.Out).decodeUtf8()
@@ -182,7 +184,7 @@ public class Write(
     // Copied, so changing the array given afterwards changes nothing.
     internal val units: ByteArray = bytes.copyOf()
 
-    /** The bytes written, as UTF-8 text: bytes that are no UTF-8 show as U+FFFD. */
+    /** The bytes written, as UTF-8 text: what is no UTF-8 shows as U+FFFD, half of a surrogate pair as that half. */
     public val text: String
         get() = units.decodeUtf8()
 
@@ -195,8 +197,9 @@ public class Write(
 
     override fun hashCode(): Int = 31 * stream.hashCode() + units.contentHashCode()
 
-    // Bytes that are no UTF-8 shown as their text would make two different writes print alike in a failed assertion.
-    override fun toString(): String = if (text.encodeUtf8().contentEquals(units)) {
+    // Bytes that are no UTF-8, half of a surrogate pair among them, shown as their text would make two different writes
+    // print alike in a failed assertion.
+    override fun toString(): String = if (!text.hasUnpairedSurrogate() && text.encodeUtf8().contentEquals(units)) {
         "Write(stream=$stream, text=$text)"
     } else {
         "Write(stream=$stream, bytes=${units.contentToString()})"
