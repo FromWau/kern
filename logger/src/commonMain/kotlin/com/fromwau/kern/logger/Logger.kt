@@ -716,12 +716,17 @@ public class Logger {
         at: Instant?,
         message: () -> String,
     ) {
-        if (level == LogLevel.OFF || !isHolding.load() && level.severity < delivery.load().lowest) return
-        logOrCount(tag, level, throwable, error, fields, copyFields, bound, at, message)
+        if (level == LogLevel.OFF) return
+        // In this order, as a hold ends after the config it waited for is in force.
+        val isHeld = isHolding.load()
+        val current = delivery.load()
+        if (!isHeld && level.severity < current.lowest) return
+        logOrCount(current, tag, level, throwable, error, fields, copyFields, bound, at, message)
     }
 
     /** Logs an entry that some sink may take, and counts it as lost for each sink that a failure keeps it from. */
     private fun logOrCount(
+        current: Delivery,
         tag: String,
         level: LogLevel,
         throwable: Throwable?,
@@ -734,7 +739,7 @@ public class Logger {
     ) {
         // Every sink's, until it is known.
         var severity = Int.MAX_VALUE
-        var checked: Delivery? = null
+        var checked = current
         var levels: SinkLevels? = null
         var sent: Sent? = null
         var time = at
@@ -753,7 +758,12 @@ public class Logger {
             // The stack or heap is full, which must not end the app. What is not queued is counted for the sinks of the
             // config in force, unless the call had begun to send to those of another.
             val begun = sent?.list
-            val list = begun ?: delivery.load()
+            val list = begun ?: try {
+                delivery.load()
+            } catch (_: Throwable) {
+                // No room for that call: the config this call found.
+                checked
+            }
             val known = if (begun != null) sent.levels else if (list === checked) levels else null
             var index = sent?.next ?: 0
             while (index < list.taking.size) {
