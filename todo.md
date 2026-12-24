@@ -36,6 +36,10 @@ review reports, and the probes. See its README.
 
 1. The decisions are all made (list below), but for two small ones about `@Volatile` (end of this file). Next the full
    gate (command below), a review by someone who did not write it until a round finds nothing big, and a push.
+   - **Sixth review** (2026-12-24, `00574922..3286ae1e`, so W5 to W10, W3b, W3c and the atomics): nothing critical, three
+     important findings and four minor ones, all seven fixed on `dev`. The important ones: a blocking flush on JS and
+     Wasm made the pause of `Retry` grow, a worker that failed after a partial rejection counted the taken entries as
+     lost, and a failed log call could throw on a full stack. These fixes are not reviewed yet.
 2. Look at macOS CI. `fs` for macOS does not compile on Linux (the `openat` cinterop is skipped although the build says
    SUCCESSFUL), so macOS CI is its only proof.
 3. A third blind QA round of `logger`.
@@ -119,24 +123,24 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
 - **W3: A** (2026-12-23). `SinkError.Rejected(error)`: the lines of that call are dropped and counted, under `Retry` too,
   and the next go out at once. Built and reviewed. Two questions came out of it:
   - **W3b: A** (2026-12-24). `SinkError.Rejected(error, entries = null)`: with `entries` only those of the call are lost
-    and counted, the others count as written. Built, not yet reviewed.
+    and counted, the others count as written. Built and reviewed.
   - **W3c: A** (2026-12-24). Where `sendsHere` is false, `SentrySink` returns `Rejected(NotEnabled)`, so `Retry` waits for
-    nothing. Built, not yet reviewed.
+    nothing. Built and reviewed.
 - **W4: A** (2026-12-23). No new API; `sinks.md` shows `installed.close(Duration.ZERO)` before the removal. Such a close
   first tried to send once or twice more; since `b7493cc8` it writes nothing that was queued. Done.
 - **W5: A** (2026-12-24). `DropPolicy.Wait` waits on an interrupted thread too, up to `max`, and the thread keeps its
-  interrupt. Built, not yet reviewed.
+  interrupt. Built and reviewed.
 - **W6: A** (2026-12-24). `LoggerConfig(sinks, onReport = ...)` gets typed reports in place of standard error (a sink
   failed, a sink drops entries, something threw). Without it, standard error as now. If the function throws, the logger
-  prints both. Built, not yet reviewed.
+  prints both. Built and reviewed.
 - **W7: A** (2026-12-24). `logger-slf4j` adds the calling thread's name as the field `thread`. One from the `MDC`, a
-  marker or the call wins. Your own `Log` lines stay without. Built, not yet reviewed.
+  marker or the call wins. Your own `Log` lines stay without. Built and reviewed.
 - **W8: A** (2026-12-24). `SinkFailure.Retry(backoff, atMost = null)`: with `atMost` the pause doubles up to it, each
-  shortened by up to a quarter at random. An answered call, a flush, a close and a removal start it over. Built, not
-  yet reviewed.
+  shortened by up to a quarter at random. An answered call, a flush, a close and a removal start it over. Built and
+  reviewed.
 - **W9: the owner's own idea** (2026-12-24, in place of colouring every format). `LogFormat.render` returns a
   `CharSequence`, so a format may return `Styled` text; a `String` stays plain. `LogLevel.style` is public and `logger`
-  has `terminal` as `api`. Built, not yet reviewed.
+  has `terminal` as `api`. Built and reviewed.
 - **W10: no `child`** (2026-12-24). One logger per class with one tag is the usual way; `Log.tag("scan.walk")` is there.
   The README's "a class with several tags" is reworded. Done.
 
@@ -451,7 +455,7 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
 
 ### `@Volatile` fields become atomics (the owner's preference, 2026-12-24)
 
-**Decided: A** (2026-12-24): all of them. **Built, not yet reviewed**: `13e52549` to `9354cf7d` on `dev`. New code uses
+**Decided: A** (2026-12-24): all of them. **Built and reviewed**: `13e52549` to `9354cf7d` on `dev`. New code uses
 `kotlin.concurrent.atomics`, never `@Volatile`. The fields that load `logger` and `logger-file` on the JVM are guarded
 by a lock instead: on JDK 17 the first atomic made on a full stack broke `AtomicReference` for the whole program.
 
