@@ -32,7 +32,7 @@ public interface SuspendingSink : LogSink {
 
     /**
      * Sends [entries] in order. An error fails them all: the sink's [onFailure] retries or drops them together, and
-     * [SinkError.Rejected] drops them all.
+     * [SinkError.Rejected] drops them all, or those it names.
      */
     public suspend fun send(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError>
 
@@ -76,10 +76,10 @@ public interface SuspendingSink : LogSink {
  *   the sink's own worker, so it may also block. On JS and Wasm a flush or close may begin it on the thread and stack
  *   of its caller. It is also handed the logger's warnings about entries this sink dropped, whatever its level and
  *   tags. Return an error, or throw, and [onFailure] decides what happens to all of them; [SinkError.Rejected] loses
- *   them all and tries none again. A throw from this block is caught and logged with its stack trace; the logger never
- *   throws. An entry it logs goes to every other sink, never back to this one, unless it is logged on another
- *   dispatcher, as an HTTP client that logs from threads of its own does: give this sink no level for that client's
- *   tag, or each call causes the next.
+ *   them all, or those it names, and tries none again. A throw from this block is caught and logged with its stack
+ *   trace; the logger never throws. An entry it logs goes to every other sink, never back to this one, unless it is
+ *   logged on another dispatcher, as an HTTP client that logs from threads of its own does: give this sink no level for
+ *   that client's tag, or each call causes the next.
  */
 public fun SuspendingSink(
     name: String,

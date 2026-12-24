@@ -20,11 +20,19 @@ public sealed interface SinkError : ResultError {
      * or a 503, return [Dropped].
      *
      * The entries are lost and counted in [SinkHealth.dropped], under [SinkFailure.Retry] too, and the next ones go out
-     * at once, without a backoff. It holds for the whole call: of a [SuspendingSink] every entry it was given is lost.
-     * To lose only the bad one, send a refused batch again one by one before you return. When the call also had the
-     * logger's warning about dropped entries in it, the entries come once more without that before they are lost.
+     * at once, without a backoff.
+     *
+     * @param entries which entries of the call it holds for, the very ones the call was given: they are lost, and the
+     *   others count as written, so a sink that sends a refused batch again one by one loses only the bad ones. An
+     *   entry that was not in the call does not count. Null for the whole call: of a [SuspendingSink] every entry it
+     *   was given is lost then. When such a call also had the logger's warning about dropped entries in it, the entries
+     *   come once more without that before they are lost.
      */
-    public data class Rejected(val error: ResultError) : SinkError
+    public data class Rejected(val error: ResultError, val entries: List<LogEntry>? = null) : SinkError {
+        /** Says how many [entries] there are and not what is in them, as it is written to standard error. */
+        override fun toString(): String =
+            if (entries == null) "Rejected(error=$error)" else "Rejected(error=$error, entries=${entries.size})"
+    }
 
     /**
      * The sink was closed and cannot take the entry. No built-in sink returns it, since each reopens what it needs on

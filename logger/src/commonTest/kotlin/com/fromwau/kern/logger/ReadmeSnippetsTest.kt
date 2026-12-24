@@ -219,7 +219,7 @@ class ReadmeSnippetsTest {
     }
 
     @Test
-    fun `a sink that sends a refused batch one by one loses only the bad entry and tells the other sinks`() = runTest {
+    fun `a sink that sends a refused batch one by one loses only the bad entry and counts it`() = runTest {
         val client = StatusClient()
         suspend fun post(entries: List<LogEntry>): EmptyResult<SinkError> =
             when (val status = client.post(entries.map { it.message })) {
@@ -230,28 +230,27 @@ class ReadmeSnippetsTest {
         val log = Log.tag("App")
         val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.seconds)) { entries, _ ->
             val batch = post(entries)
-            if (batch.errorOrNull() !is SinkError.Rejected || entries.size == 1) return@SuspendingSink batch
+            val rejection = batch.errorOrNull() as? SinkError.Rejected
+            if (rejection == null || entries.size == 1) return@SuspendingSink batch
+            val refused = mutableListOf<LogEntry>()
             entries.forEach { entry ->
                 when (val error = post(listOf(entry)).errorOrNull()) {
                     null -> Unit
-                    is SinkError.Rejected -> log.w(error.error) { "the server refused a log entry" }
+                    is SinkError.Rejected -> refused += entry
                     else -> return@SuspendingSink Err(error)
                 }
             }
-            Ok(Unit)
+            if (refused.isEmpty()) Ok(Unit) else Err(rejection.copy(entries = refused))
         }
-        val local = Recorder("local")
-        val _ = Log.addOrFail(remote)
-        val _ = Log.addOrFail(local)
+        val installed = Log.addOrFail(remote)
 
         listOf("good 1", "bad", "good 2").forEach { log.i { it } }
         // Busy, so the entries wait to be tried again.
         assertTrue(Log.awaitFlushed() is Ok)
-        Log.awaitClosed().assertSuccess()
-        val _ = Log.awaitFlushed()
+        assertEquals(Err(FlushError.Lost(mapOf("remote" to 1L), emptyMap())), Log.awaitFlushed())
+        assertEquals(installed.closeFailed(SinkError.Lost(1)), Log.awaitClosed())
 
-        assertEquals(listOf("good 1", "good 2"), client.stored)
-        assertEquals(1, local.messages.count { it == "the server refused a log entry" })
-        assertEquals(UploadError.Status(400), local.entries.last().error)
+        assertEquals(listOf("good 1", "good 2"), client.stored.take(2))
+        assertEquals(1, installed.health.value.dropped)
     }
 }

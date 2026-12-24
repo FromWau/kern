@@ -122,33 +122,36 @@ val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.
 Return `Rejected` only for what is wrong with the entries. A 401 for an expired token is no such case: with `Rejected`
 every entry until the next login would be lost.
 
-**It holds for the whole call.** One bad entry in a batch of 256 costs all 256. To lose only the bad one, send a refused
-batch again one by one. Here `post` is the `when` above in a function of its own:
+**It holds for the whole call unless you name entries.** One bad entry in a batch of 256 costs all 256. To lose only the
+bad one, send a refused batch again one by one, and name what the server refused in `entries`. Here `post` is the `when`
+above in a function of its own:
 
 ```kotlin
 val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.seconds)) { entries, _ ->
     val batch = post(entries)
-    if (batch.errorOrNull() !is SinkError.Rejected || entries.size == 1) return@SuspendingSink batch
+    val rejection = batch.errorOrNull() as? SinkError.Rejected
+    if (rejection == null || entries.size == 1) return@SuspendingSink batch
+    val refused = mutableListOf<LogEntry>()
     entries.forEach { entry ->
         when (val error = post(listOf(entry)).errorOrNull()) {
             null -> Unit
-            is SinkError.Rejected -> log.w(error.error) { "the server refused a log entry" }
+            is SinkError.Rejected -> refused += entry
             else -> return@SuspendingSink Err(error)
         }
     }
-    Ok(Unit)
+    if (refused.isEmpty()) Ok(Unit) else Err(rejection.copy(entries = refused))
 }
 ```
 
-- The result counts for all entries of the call, so this returns `Ok` once the good ones are sent. The bad one is then
-  not in `dropped` or `Lost`. The `log.w` tells your other sinks about it, and never this one.
+- The entries you name are lost and counted, in `dropped` and in `Lost`. The others count as written. Name the very
+  entries your sink was given, not copies: one that was not in the call does not count.
 - When the connection fails halfway, the whole batch is tried again. The server then gets some entries twice, as it can
   after a timeout.
-- All of it is one call, so it has to fit into the sink's `timeout`. Where that is too short, or where every loss must
-  be counted, use `batch = 1`: each entry is then a call of its own.
+- All of it is one call, so it has to fit into the sink's `timeout`. Where that is too short, use `batch = 1`: each
+  entry is then a call of its own.
 
 The logger's warning about dropped entries reaches your sink as an entry too. A server that refuses it costs you no
-entry: when you reject a call that has the warning in it, its entries come once more without it. From the first
+entry: when you reject a whole call that has the warning in it, its entries come once more without it. From the first
 rejection on, the warning comes in a call of its own.
 
 A `LogSink` that takes one entry at a time returns `Rejected` from `write` in the same way. From `close()` it is a

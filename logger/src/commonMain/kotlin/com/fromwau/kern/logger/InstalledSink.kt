@@ -1347,21 +1347,32 @@ public class InstalledSink internal constructor(
 
     private fun written(batch: Batch) {
         if (failedInARow.load() != 0) failedInARow.store(0)
+        recovered()
+        settle(batch)
+    }
+
+    /** Notes that the sink took something. */
+    private fun recovered() {
         if (publishedHealth.value.failingSince != null) publishedHealth.update { it.copy(failingSince = null) }
         // What was dropped while this write ran counts before the write does as a recovery.
         if (hasUnfolded) foldOverflow()
         owner.wroteSuccessfully(name)
-        settle(batch)
     }
 
     /**
      * Does with [batch], whose write failed with [error], what [onFailure] says: true once it is lost, false when it is
-     * retried. A rejected one is lost either way, and starts no backoff: the sink works, only not for these entries.
+     * retried. A rejected one is lost either way, or of it the entries the error names, and starts no backoff: the
+     * sink works, only not for these entries.
      */
     private fun dropOrRetry(batch: Batch, error: SinkError): Boolean {
         if (error is SinkError.Rejected) {
             failedInARow.store(0)
-            loseFailed(batch)
+            val refused = error.entries
+            val lost = if (refused == null) batch.entries else batch.entries.filter { it.isIn(refused) }
+            loseFailed(batch, lost)
+            if (lost.size < batch.size) recovered()
+            if (lost.isNotEmpty()) giveUpInSink(lost)
+            return true
         } else {
             when (onFailure) {
                 is SinkFailure.Retry ->
@@ -1380,9 +1391,9 @@ public class InstalledSink internal constructor(
         return true
     }
 
-    /** Loses [batch], whose write failed: to a close, if one gave up on the queue while that write ran. */
-    private fun loseFailed(batch: Batch) =
-        loseAll(batch, byClose = lock.withLock { closeGaveUpSince(batch.abandonsBefore) })
+    /** Ends [batch] and loses [lost] of it, whose write failed: to a close, if one gave up on the queue meanwhile. */
+    private fun loseFailed(batch: Batch, lost: List<LogEntry> = batch.entries) =
+        lose(batch, lost, byClose = lock.withLock { closeGaveUpSince(batch.abandonsBefore) })
 
     /**
      * Leaves in [batch] what the sink's transform makes of its entries. One it throws on is lost at once, as sending it
@@ -1654,7 +1665,7 @@ public class InstalledSink internal constructor(
         val isAlone = batches == null || hasRejected
         val error = if (isAlone) writeGapEntry(gapEntry) else writeEntries(batch, gapEntry)
         if (batch.isLostToClose) return@callingSink null.also { keepUnsent(gapEntry) }
-        gapWritten(gapEntry, error)
+        gapWritten(gapEntry, error.about(gapEntry))
         if (goesOnAfterGap(error, isAlone, call, SinkCall.Step.WRITE)) writeEntries(batch) else error
     }
 
@@ -1685,7 +1696,12 @@ public class InstalledSink internal constructor(
         call: SinkCall,
         step: SinkCall.Step,
     ): Boolean {
-        val goesOn = if (gapError == null) isAlone else gapError is SinkError.Rejected
+        // A sink that named what it refused of both together has taken the rest, which must not go out twice.
+        val goesOn = when (gapError) {
+            null -> isAlone
+            is SinkError.Rejected -> isAlone || gapError.entries == null
+            else -> false
+        }
         if (!goesOn) return false
         if (!goOnWith(call, step)) return false
         if (gapError is SinkError.Rejected) callingSink { rejected(gapError) }
@@ -1712,9 +1728,16 @@ public class InstalledSink internal constructor(
             send(sink, listOf(gapEntry.entry) + batch.entries, batch, gapEntry)
         }
         if (batch.isLostToClose) return null.also { keepUnsent(gapEntry) }
-        gapWritten(gapEntry, error)
+        gapWritten(gapEntry, error.about(gapEntry))
         return if (goesOnAfterGap(error, isAlone, call, SinkCall.Step.SEND)) send(sink, batch.entries, batch) else error
     }
+
+    /** This error of a call with [gapEntry] in it, or null when it is a rejection that names only other entries. */
+    private fun SinkError?.about(gapEntry: GapEntry): SinkError? =
+        takeUnless { it is SinkError.Rejected && it.entries != null && !gapEntry.entry.isIn(it.entries) }
+
+    /** Whether it is one of [entries] itself: comparing them would run the app's code, that of a field's value. */
+    private fun LogEntry.isIn(entries: List<LogEntry>): Boolean = entries.any { it === this }
 
     /**
      * To ask right before each call with [batch]: drops it if a close gave up on the queue since it was taken. Marks it
@@ -1745,7 +1768,7 @@ public class InstalledSink internal constructor(
 
     /** [gapWritten] for a gap entry in a call of its own before a close, whose failure nothing else reports. */
     private fun gapWrittenAtClose(gapEntry: GapEntry, error: SinkError?) {
-        gapWritten(gapEntry, error)
+        gapWritten(gapEntry, error.about(gapEntry))
         if (error != null) callingSink { if (error is SinkError.Rejected) rejected(error) else failed(error) }
     }
 
@@ -1945,14 +1968,20 @@ public class InstalledSink internal constructor(
         "<error threw ${e.className}>"
     }
 
+    private fun loseAll(batch: Batch, byClose: Boolean = false) = lose(batch, batch.entries, byClose)
+
     /**
-     * Counts [batch] as dropped, as [countDropped] does, and settles it. A close that gave up during its write may have
-     * reported it as pending already.
+     * Counts [lost], entries of [batch], as dropped, as [countDropped] does, and settles the batch. A close that gave up
+     * during its write may have reported it as pending already.
      */
-    private fun loseAll(batch: Batch, byClose: Boolean = false) {
+    private fun lose(
+        batch: Batch,
+        lost: List<LogEntry>,
+        byClose: Boolean,
+    ) {
         // Settled in the step that counts it, so a close reading both never counts a drop as dropped and as pending.
         lock.withLock {
-            countDropped(batch.entries, byClose, isReported = byClose && reportedAbandons > batch.abandonsBefore)
+            countDropped(lost, byClose, isReported = byClose && reportedAbandons > batch.abandonsBefore)
             settle(batch)
         }
         if (byClose) afterCloseDropCounted()

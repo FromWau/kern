@@ -11,7 +11,7 @@ import com.fromwau.kern.text.InternalKernApi
 public interface BatchSink : LogSink {
     /**
      * Writes [entries] in order. An error fails them all: the sink's [onFailure] retries or drops them together, and
-     * [SinkError.Rejected] drops them all.
+     * [SinkError.Rejected] drops them all, or those it names.
      */
     public fun writeBatch(entries: List<LogEntry>, config: SinkConfig): EmptyResult<SinkError>
 

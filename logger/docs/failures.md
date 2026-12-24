@@ -10,9 +10,10 @@ Part of [`logger`](../README.md).
 - Under `Drop` the sink is not called while the backoff runs, so a sink that times out on every call cannot slow
   anything down.
 - Under `Retry` later entries wait in line behind the failed one. A flush or close makes the sink try again at once.
-- A sink that returns `SinkError.Rejected` says that the entries of that call will never be accepted. They are lost and
-  counted, under `Retry` too, and the next ones go out at once. It starts no backoff under `Drop` either, since the sink
-  still works. [What a server refuses](your-own-sink.md#what-a-server-refuses) has an example.
+- A sink that returns `SinkError.Rejected` says that the entries of that call, or those it names, will never be
+  accepted. They are lost and counted, under `Retry` too, and the next ones go out at once. It starts no backoff under
+  `Drop` either, since the sink still works. [What a server refuses](your-own-sink.md#what-a-server-refuses) has an
+  example.
 
 ### A server that is down
 

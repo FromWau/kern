@@ -15,6 +15,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
@@ -109,6 +110,133 @@ class RejectedTest {
         assertEquals(listOf("good 3", "good 4", "good 5"), remote.landed.filter { it.startsWith("good") })
         assertEquals(3, installed.health.value.dropped)
         assertEquals(installed.closeFailed(SinkError.Lost(3)), logger.awaitClosed())
+    }
+
+    /** Rejects the entries [isRefused] says and takes the others of the call. */
+    private fun rejectOnly(entries: List<LogEntry>, isRefused: (LogEntry) -> Boolean): SinkError? =
+        entries.filter(isRefused).takeIf { it.isNotEmpty() }?.let { SinkError.Rejected(BadRequest, it) }
+
+    private val LogEntry.isBad: Boolean get() = message.startsWith("bad")
+
+    @Test
+    fun `a rejection that names its entries costs those and no other of its call`() = runTest {
+        val remote = SendRecorder(
+            "server",
+            slowRetry,
+            batch = 3,
+            onSend = { _, entries -> rejectOnly(entries) { it.isBad } },
+        )
+        val installed = logger.addOrFail(remote.sink)
+
+        listOf("good 1", "bad", "good 2", "good 3", "good 4", "good 5").forEach { log.i { it } }
+
+        assertEquals(lost(1), logger.awaitFlushed())
+        assertEquals(1, installed.health.value.dropped)
+        val sentToServer = remote.sent.flatten().ofTheApp()
+        assertEquals(listOf("good 1", "bad", "good 2", "good 3", "good 4", "good 5"), sentToServer)
+        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.awaitClosed())
+        assertEquals(1, remote.sent.flatten().saidDropped())
+    }
+
+    @Test
+    fun `a sink that suspends and names its refused entries gets none of that call again though a warning was in it`() =
+        runTest {
+            val remote = SendRecorder(
+                "server",
+                slowRetry,
+                batch = 5,
+                onSend = { _, entries -> rejectOnly(entries) { it.isBad } },
+            )
+            val installed = logger.addOrFail(remote.sink)
+            installed.lose(3)
+
+            listOf("good 1", "bad", "good 2").forEach { log.i { it } }
+            assertEquals(lost(4), logger.awaitFlushed())
+
+            assertEquals(listOf("good 1", "bad", "good 2"), remote.sent.flatten().ofTheApp())
+            assertEquals(3, remote.sent.flatten().saidDropped())
+            assertEquals(1, installed.pendingGap)
+        }
+
+    @Test
+    fun `a warning among the refused entries is counted for a later one and costs no entry`() = runTest {
+        val takesWarnings = atomic(false)
+        val sink = BatchRecorder(
+            "server",
+            slowRetry,
+            failWith = { _, batch ->
+                rejectOnly(batch) { it.isBad || it.tag == INTERNAL_TAG && !takesWarnings.value }
+            },
+        )
+        val installed = logger.addOrFail(sink)
+        installed.lose(3)
+
+        log.i { "good" }
+        assertEquals(lost(3), logger.awaitFlushed())
+        assertEquals(3, installed.pendingGap)
+        assertEquals(3, installed.health.value.dropped)
+
+        takesWarnings.value = true
+        assertEquals(installed.closeFailed(SinkError.Lost(3)), logger.awaitClosed())
+        assertEquals(0, installed.pendingGap)
+    }
+
+    @Test
+    fun `a batching sink is told to give up the entries it named alone`() = runTest {
+        val sink = BatchRecorder(
+            "server",
+            slowRetry,
+            failWith = { _, batch -> rejectOnly(batch) { it.isBad } },
+        )
+        val _ = logger.addOrFail(sink)
+
+        listOf("good 1", "bad", "good 2").forEach { log.i { it } }
+        assertEquals(lost(1), logger.awaitFlushed())
+
+        assertEquals(listOf("bad"), sink.givenUp.flatten().ofTheApp())
+    }
+
+    @Test
+    fun `a rejection that names an entry of no call or none at all loses nothing`() = runTest {
+        val foreign = LogEntry(Instant.fromEpochSeconds(0), "app", LogLevel.INFO, "foreign")
+        val named = listOf(emptyList(), listOf(foreign))
+        val remote = SendRecorder(
+            "server",
+            slowRetry,
+            batch = 1,
+            onSend = { call, _ -> SinkError.Rejected(BadRequest, named[(call - 1) % 2]) },
+        )
+        val installed = logger.addOrFail(remote.sink)
+
+        listOf("a", "b").forEach { log.i { it } }
+
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(0, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `health recovers with a call that took some of its entries`() = runTest {
+        val remote = SendRecorder(
+            "server",
+            slowRetry,
+            batch = 2,
+            onSend = { _, entries -> rejectOnly(entries) { it.isBad } },
+        )
+        val installed = logger.addOrFail(remote.sink)
+
+        listOf("good", "bad").forEach { log.i { it } }
+        assertEquals(lost(1), logger.awaitFlushed())
+
+        assertNull(installed.health.value.failingSince)
+        assertEquals(1, installed.health.value.failures)
+    }
+
+    @Test
+    fun `a rejection says how many entries it names and not what is in them`() {
+        val secret = LogEntry(Instant.fromEpochSeconds(0), "app", LogLevel.INFO, "secret")
+
+        assertEquals("Rejected(error=BadRequest)", "${SinkError.Rejected(BadRequest)}")
+        assertEquals("Rejected(error=BadRequest, entries=1)", "${SinkError.Rejected(BadRequest, listOf(secret))}")
     }
 
     @Test
