@@ -189,7 +189,8 @@ take it.
 - `Output` comes in the order it was written, across both streams.
 - `Output` is a slice as the system handed it over, not a line. It is decoded as UTF-8: a character split between two
   slices is held until it is whole. Bytes that are not UTF-8 become `�` (U+FFFD), one for each maximal subpart as the
-  Unicode standard recommends, so the same bytes give the same text on every platform however they are split.
+  Unicode standard recommends, so the same bytes give the same text on every platform however they are split. The
+  three bytes of half a surrogate pair (`ED A0 80`) are that half.
 - Everything the child wrote before it ended comes before `Exited`, and before a `Failed` from waiting for it.
 - `Exited` and `OutputClosed` come once each, in the order they happened. A background job the child left running
   keeps the output open past the exit, and what it writes comes between the two.

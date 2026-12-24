@@ -5,7 +5,8 @@ private val ENCODED_REPLACEMENT = byteArrayOf(0xEF.toByte(), 0xBF.toByte(), 0xBD
 private const val MAX_UNFINISHED = 3
 private val CONTINUATION = 0x80..0xBF
 
-// The second byte after these leads is narrowed to rule out overlong forms, surrogates and code points past U+10FFFF.
+// The second byte after these leads is narrowed to rule out overlong forms, surrogates where none is kept, and code
+// points past U+10FFFF.
 private val AFTER_E0 = 0xA0..0xBF
 private val AFTER_ED = 0x80..0x9F
 private val AFTER_F0 = 0x90..0xBF
@@ -15,10 +16,11 @@ private val AFTER_F4 = 0x80..0x8F
  * Decodes UTF-8 arriving in arbitrary chunks, holding back the start of a character until the rest comes.
  *
  * Each maximal subpart of an ill-formed sequence becomes one U+FFFD, as the Unicode standard and WHATWG recommend, so
- * the text is the same on every platform however the bytes are split.
+ * the text is the same on every platform however the bytes are split. With [keepsSurrogates], a surrogate's three bytes
+ * are no such sequence but that surrogate, as [encodeUtf8] writes it.
  */
 @InternalKernApi
-public class Utf8Stream {
+public class Utf8Stream(private val keepsSurrogates: Boolean = true) {
     private var codePoint = 0
     private var missing = 0
     private var nextAllowed = CONTINUATION
@@ -34,7 +36,7 @@ public class Utf8Stream {
         }
         // The platform decoders agree on well-formed input and are far faster than a loop per byte; only their
         // replacement of ill-formed input differs, so input that shows a U+FFFD its bytes do not spell out is decoded
-        // here instead.
+        // here instead, a surrogate's bytes among them.
         val cut = end - unfinishedTail(bytes, start, end)
         val decoded = bytes.decodeToString(start, cut)
         if (decoded.count { it == REPLACEMENT } == bytes.encodedReplacements(start, cut)) {
@@ -138,7 +140,7 @@ public class Utf8Stream {
 
     private fun secondAfter(lead: Int): IntRange = when (lead) {
         0xE0 -> AFTER_E0
-        0xED -> AFTER_ED
+        0xED -> if (keepsSurrogates) CONTINUATION else AFTER_ED
         0xF0 -> AFTER_F0
         0xF4 -> AFTER_F4
         else -> CONTINUATION

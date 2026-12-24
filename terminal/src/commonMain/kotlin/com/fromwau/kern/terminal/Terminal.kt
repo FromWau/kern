@@ -53,8 +53,8 @@ public interface Terminal {
     public fun err(bytes: ByteArray)
 
     /**
-     * Writes [text] to standard output as UTF-8, each unpaired surrogate as U+FFFD, through [out] for bytes. No
-     * newline is added, so include one when you want one.
+     * Writes [text] to standard output as UTF-8, each unpaired surrogate as its own three bytes, through [out]
+     * for bytes. No newline is added, so include one when you want one.
      */
     public fun out(text: String): Unit = out(text.encodeUtf8())
 

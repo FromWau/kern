@@ -47,11 +47,11 @@ class WideInputTest {
     }
 
     @Test
-    fun `the first half of a pair at the end of the input comes as the replacement character`() {
+    fun `the first half of a pair at the end of the input comes as its own bytes`() {
         val read = bytesOf(WideInput(console("a${Char(0xD83D)}")))
 
-        val replacement = listOf(0xEF, 0xBF, 0xBD).map(Int::toByte)
-        assertEquals(listOf('a'.code.toByte()) + replacement, (read as Result.Success).value.toList())
+        val half = listOf(0xED, 0xA0, 0xBD).map(Int::toByte)
+        assertEquals(listOf('a'.code.toByte()) + half, (read as Result.Success).value.toList())
     }
 
     @Test
@@ -67,8 +67,8 @@ class WideInputTest {
 
         val read = bytesOf(input)
 
-        val replacement = listOf(0xEF, 0xBF, 0xBD).map(Int::toByte)
-        assertEquals(listOf('a'.code.toByte()) + replacement, (read as Result.Success).value.toList())
+        val half = listOf(0xED, 0xA0, 0xBD).map(Int::toByte)
+        assertEquals(listOf('a'.code.toByte()) + half, (read as Result.Success).value.toList())
         assertEquals(2, calls)
     }
 

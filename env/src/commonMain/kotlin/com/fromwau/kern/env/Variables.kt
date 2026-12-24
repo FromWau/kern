@@ -9,7 +9,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
-import com.fromwau.kern.text.wellFormed
+import com.fromwau.kern.text.hasUnpairedSurrogate
 
 /**
  * Environment variables, read one by name or all at once, the shape of Rust's `std::env::var_os`, `vars_os`, `var` and
@@ -137,7 +137,7 @@ internal fun variableNamed(
     name.isEmpty() || '=' in name || '\u0000' in name -> null
     host == HostOs.Windows -> all().entries.firstOrNull { sameNameOnWindows(it.key.toWideString(), name) }?.value
     // A C string would carry a lone surrogate as U+FFFD, the name of another variable; its own units name it exactly.
-    name.wellFormed() != name -> all()[OsString(name)]
+    name.hasUnpairedSurrogate() -> all()[OsString(name)]
     else -> exact(name)
 }
 

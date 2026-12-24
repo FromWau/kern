@@ -73,7 +73,9 @@ These hold for every call on this page.
 - A read that got every byte answers them even when closing the file fails afterwards, as Rust's `fs::read` does.
 - A file longer than `maxBytes` is `TooLarge`. `readPrefix(maxBytes)` reads at most that much and is never
   `TooLarge`.
-- `readText` decodes UTF-8 and reads bytes that are not valid UTF-8 as U+FFFD. `readBytes` hands back the bytes.
+- `readText` decodes UTF-8 and reads bytes that are not valid UTF-8 as U+FFFD. `readBytes` hands back the bytes. Half of a
+  surrogate pair on its own, as a string cut through an emoji has, is written by `writeText` as its own three bytes and
+  read back as it was; such a file is not valid UTF-8, and another program may refuse it.
 - `orIfNotFound { value }` turns a `NotFound` into success with `value`, and leaves every other answer as it is.
   `value` is asked for only then.
 - `orNullIfNotFound()` turns a `NotFound` into success with `null`.

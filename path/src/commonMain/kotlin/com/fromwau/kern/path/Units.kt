@@ -1,6 +1,7 @@
 package com.fromwau.kern.path
 
 import com.fromwau.kern.text.decodeUtf8
+import com.fromwau.kern.text.encodeUtf8
 
 /** How many units a surrogate's three-byte form takes. */
 internal const val SURROGATE_SIZE = 3
@@ -14,23 +15,7 @@ private val CONTINUATION = 0x80..0xBF
  * This text as generalised UTF-8: a pair as its four-byte form and a lone surrogate as its three-byte form, never as
  * U+FFFD or `?`, so two different strings are never one name. On Windows this is WTF-8.
  */
-internal fun String.toUnits(): ByteArray {
-    val units = ByteArray(length * SURROGATE_SIZE)
-    var size = 0
-    var index = 0
-    while (index < length) {
-        val char = this[index]
-        val code = if (char.isHighSurrogate() && index + 1 < length && this[index + 1].isLowSurrogate()) {
-            index++
-            0x10000 + (char.code - 0xD800 shl 10) + (this[index].code - 0xDC00)
-        } else {
-            char.code
-        }
-        size = units.putCodePoint(size, code)
-        index++
-    }
-    return units.copyOf(size)
-}
+internal fun String.toUnits(): ByteArray = encodeUtf8()
 
 /** The text these units spell, or null when they are not valid UTF-8; a surrogate's three-byte form is not valid. */
 internal fun ByteArray.exactTextOrNull(): String? {
@@ -59,22 +44,7 @@ internal fun ByteArray.isWellFormedWtf8(): Boolean {
 internal fun ByteArray.isRefusedAsNotWtf8(flavour: Flavour): Boolean = flavour == Flavour.Windows && !isWellFormedWtf8()
 
 /** The UTF-16 these WTF-8 units spell, each lone surrogate kept and each ill-formed part one U+FFFD. */
-internal fun ByteArray.wtf8ToUtf16(): String {
-    val text = StringBuilder(size)
-    var start = 0
-    var index = 0
-    // A surrogate's lead byte ED is never a continuation, so cutting there splits no well-formed sequence.
-    while (index < size) {
-        if (isSurrogateAt(index)) {
-            text.append(decodeUtf8(start, index)).append(codePointAt(index, SURROGATE_SIZE).toChar())
-            index += SURROGATE_SIZE
-            start = index
-        } else {
-            index++
-        }
-    }
-    return text.append(decodeUtf8(start, size)).toString()
-}
+internal fun ByteArray.wtf8ToUtf16(): String = decodeUtf8()
 
 /** The lead surrogate these units end with, or null. */
 internal fun ByteArray.trailingLeadSurrogateOrNull(): Char? {
@@ -172,27 +142,4 @@ private fun ByteArray.codePointAt(
     var code = if (length == 1) unitAt(index) else unitAt(index) and (0x7F shr length)
     for (next in index + 1 until index + length) code = code shl 6 or (unitAt(next) and 0x3F)
     return code
-}
-
-/** Writes [code] as generalised UTF-8 at [index] and answers the index after it. */
-private fun ByteArray.putCodePoint(
-    index: Int,
-    code: Int,
-): Int {
-    val length = when {
-        code < 0x80 -> 1
-        code < 0x800 -> 2
-        code < 0x10000 -> 3
-        else -> 4
-    }
-    if (length == 1) {
-        this[index] = code.toByte()
-        return index + 1
-    }
-    // The lead is `length` ones then a zero, as UTF-8's leads are.
-    this[index] = ((0xFF00 shr length) or (code shr (6 * (length - 1)))).toByte()
-    for (offset in 1 until length) {
-        this[index + offset] = (0x80 or ((code shr (6 * (length - 1 - offset))) and 0x3F)).toByte()
-    }
-    return index + length
 }

@@ -15,11 +15,11 @@ on each compiler backend: the JVM, Kotlin/Native on linuxX64, Node.js for JS and
 
 - **Invalid UTF-8** becomes `�` (U+FFFD), one for each maximal subpart of an ill-formed sequence, as the Unicode
   standard and WHATWG recommend. A character split between two reads is held until the rest arrives, so the same
-  bytes give the same text however they are split. The JVM's own decoder gives one `�` for an encoded surrogate
-  (`ED A0 80`), where this gives three.
+  bytes give the same text however they are split.
 - **A line** ends at `\n` or `\r\n`, which it leaves out. A lone `\r` stays in the line, and the last line comes even
   without a `\n` after it. `terminal` splits standard input into lines with it, and `fs` a file `openRead()` opened,
   both through one buffer that lines and raw reads share.
-- **An unpaired surrogate** in text becomes `�`, as its UTF-8 decodes everywhere else, both when text is written as
-  UTF-8 and when its UTF-8 bytes are counted. The JVM's own encoder writes it as `?`. `terminal`, `fs`, `exec` and
-  `logger-file` write text with it; `logger` and `env` replace unpaired surrogates with it.
+- **An unpaired surrogate** in text is kept: it is written as its own three bytes (`ED A0 80` for U+D800), as WTF-8
+  does, and those bytes read back as that surrogate, so any text comes back from its bytes as it was. Such bytes are not
+  valid UTF-8, and another program may refuse or replace them. The two halves of a pair written one after the other read
+  back as the pair. A path or name shown to people has `�` there instead, since `path` keeps the name itself exactly.

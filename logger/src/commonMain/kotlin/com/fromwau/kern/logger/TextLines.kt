@@ -1,7 +1,6 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.terminal.escapeControls
-import com.fromwau.kern.text.wellFormed
 
 // Not in Rendering.kt, whose formats would then load in the log call that reports a throw.
 
@@ -15,5 +14,4 @@ internal fun String.escapedLines(): String =
 
 internal fun String.indented(): String = replace("\n", "\n$INDENT")
 
-// Lone surrogates go first: escapeControls() would spell each as the three octal bytes of a replacement character.
-internal fun String.escaped(keepLayout: Boolean = false): String = wellFormed().escapeControls(keepLayout)
+internal fun String.escaped(keepLayout: Boolean = false): String = escapeControls(keepLayout)

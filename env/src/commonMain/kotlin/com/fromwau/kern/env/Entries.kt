@@ -4,7 +4,7 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.fromSystemBytes
 import com.fromwau.kern.path.toCBytesOrNull
 import com.fromwau.kern.text.InternalKernApi
-import com.fromwau.kern.text.wellFormed
+import com.fromwau.kern.text.hasUnpairedSurrogate
 
 /** Why a name cannot name an environment variable. */
 public enum class NameProblem {
@@ -17,7 +17,7 @@ public enum class NameProblem {
     /** NUL ends the C string an entry is. */
     HoldsNul,
 
-    /** UTF-8 would turn it into U+FFFD, and so into another name. */
+    /** Half of a surrogate pair on its own: not valid UTF-8, so other programs could not read the name. */
     UnpairedSurrogate,
 }
 
@@ -27,7 +27,7 @@ public fun nameProblemOf(name: String): NameProblem? = when {
     name.isEmpty() -> NameProblem.Empty
     '=' in name -> NameProblem.HoldsEquals
     '\u0000' in name -> NameProblem.HoldsNul
-    name.wellFormed() != name -> NameProblem.UnpairedSurrogate
+    name.hasUnpairedSurrogate() -> NameProblem.UnpairedSurrogate
     else -> null
 }
 

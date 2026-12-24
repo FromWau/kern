@@ -38,7 +38,6 @@ internal fun Int.escapeInto(out: StringBuilder) {
     for (byte in utf8()) out.append('\\').append((byte.toInt() and 0xFF).toString(8).padStart(3, '0'))
 }
 
-// A lone surrogate has no UTF-8 of its own; encodeUtf8 writes U+FFFD's bytes for it, as on every platform.
 private fun Int.utf8(): ByteArray = buildString { appendPoint(this@utf8) }.encodeUtf8()
 
 /** This text's code points; a lone surrogate stands for itself. */

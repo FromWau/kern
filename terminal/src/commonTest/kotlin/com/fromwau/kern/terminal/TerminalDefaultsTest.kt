@@ -40,6 +40,6 @@ class TerminalDefaultsTest {
         terminal.err("${Char(0xD800)}")
         terminal.out(OsString.fromEncodedBytesOrNull(byteArrayOf(0x61)) ?: error("not a name"))
 
-        assertEquals(listOf("out:c3 a9", "err:ef bf bd", "out:61"), written)
+        assertEquals(listOf("out:c3 a9", "err:ed a0 80", "out:61"), written)
     }
 }

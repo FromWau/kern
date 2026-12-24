@@ -16,20 +16,13 @@ class TextBytesTest {
     fun cleanup() = dir.deleteTree()
 
     @Test
-    fun `a lone surrogate in the text of a file is written as the bytes of the replacement character`() {
+    fun `a lone surrogate in the text of a file is written as its own bytes and read back`() {
         val file = dir / "text"
         file.writeText("a${Char(0xD800)}").assertSuccess()
 
-        val expected = byteArrayOf(0x61, 0xEF.toByte(), 0xBF.toByte(), 0xBD.toByte())
+        val expected = byteArrayOf(0x61, 0xED.toByte(), 0xA0.toByte(), 0x80.toByte())
         assertContentEquals(expected, file.readBytes().assertSuccess())
-    }
-
-    @Test
-    fun `an encoded surrogate reads as one replacement character per byte`() {
-        val file = dir / "bytes"
-        file.writeBytes(byteArrayOf(0x61, 0xED.toByte(), 0xA0.toByte(), 0x80.toByte())).assertSuccess()
-
-        assertEquals("a���", file.readText().assertSuccess())
+        assertEquals("a${Char(0xD800)}", file.readText().assertSuccess())
     }
 
     @Test

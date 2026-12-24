@@ -44,8 +44,16 @@ class Utf8StreamTest {
     }
 
     @Test
-    fun `a surrogate prefix is two replacement characters at once`() {
+    fun `a surrogate prefix is held until its last byte comes`() {
         val stream = Utf8Stream()
+        assertEquals("", stream.feed(bytes(0xED, 0xA0), 2))
+        assertEquals("${Char(0xD800)}", stream.feed(bytes(0x80), 1))
+        assertEquals("", stream.end())
+    }
+
+    @Test
+    fun `a surrogate prefix is two replacement characters at once where none is kept`() {
+        val stream = Utf8Stream(keepsSurrogates = false)
         assertEquals("\uFFFD\uFFFD", stream.feed(bytes(0xED, 0xA0), 2))
         assertEquals("", stream.end())
     }
@@ -58,12 +66,12 @@ class Utf8StreamTest {
     }
 
     @Test
-    fun `a surrogate prefix alone is two replacement characters however split`() =
-        assertEverySplit("\uFFFD\uFFFD", 0xED, 0xA0)
+    fun `a surrogate prefix alone is one replacement character however split`() =
+        assertEverySplit("\uFFFD", 0xED, 0xA0)
 
     @Test
-    fun `an encoded surrogate is three replacement characters however split`() =
-        assertEverySplit("\uFFFD\uFFFD\uFFFD", 0xED, 0xA0, 0x80)
+    fun `an encoded surrogate is that surrogate however split`() =
+        assertEverySplit("${Char(0xD800)}", 0xED, 0xA0, 0x80)
 
     @Test
     fun `an overlong three-byte prefix is two replacement characters however split`() =
@@ -89,7 +97,7 @@ class Utf8StreamTest {
 
     @Test
     fun `a bad sequence between text keeps the text however split`() =
-        assertEverySplit("a\uFFFD\uFFFD\uFFFDb", 0x61, 0xED, 0xA0, 0x80, 0x62)
+        assertEverySplit("a\uFFFD\uFFFD\uFFFDb", 0x61, 0xE0, 0x80, 0x80, 0x62)
 
     @Test
     fun `a broken sequence before a valid character keeps the character however split`() =

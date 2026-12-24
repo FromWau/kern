@@ -19,7 +19,7 @@ internal class WideInput(private val readChars: (CharArray) -> Result<Int, ReadE
     // A pair's first half at the end of one read waits for its second half in the next.
     private var highSurrogate: Char? = null
 
-    // The end that turned a lone first half into U+FFFD is still owed once those bytes are out.
+    // The end that gave out a lone first half is still owed once those bytes are out.
     private var endOwed = false
 
     /** Moves the next bytes into [buffer]: how many, 0 at the end of the input, or why the read failed. */
@@ -35,7 +35,7 @@ internal class WideInput(private val readChars: (CharArray) -> Result<Int, ReadE
             }
             val lone = highSurrogate
             if (count == 0 && lone != null) {
-                // Its second half never comes, and alone it encodes as U+FFFD.
+                // Its second half never comes, so it goes out alone.
                 pending = lone.toString().encodeUtf8()
                 taken = 0
                 highSurrogate = null

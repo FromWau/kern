@@ -32,7 +32,8 @@ interface Terminal {
 - A line ends at `\n` or `\r\n`, which it leaves out, so a file written on Windows reads like one written on Linux. A
   lone `\r` stays in the line, and the last line comes even without a `\n` after it.
 - Lines are decoded as UTF-8. Bytes that are no valid UTF-8 become `�` (U+FFFD), one for each bad sequence, the same
-  on every platform, and the line still comes.
+  on every platform, and the line still comes. The three bytes of half a surrogate pair, as `out(text)` writes one,
+  come as that half.
 - A failed read is the last item, the same `ReadError` as `readIn()` gives.
 - `maxLineBytes` limits one line, not counting its ending. A longer line is `ReadError.TooLarge`, the last item. Leave
   it out to allow any line one array can hold, up to about 2 GiB.

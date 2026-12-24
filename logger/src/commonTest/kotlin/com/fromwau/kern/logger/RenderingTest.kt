@@ -44,14 +44,14 @@ class RenderingTest {
     }
 
     @Test
-    fun `a lone surrogate is escaped in json and replaced in text while a whole pair is kept`() {
+    fun `a lone surrogate is escaped in json and in text while a whole pair is kept`() {
         val damaged = entry.copy(message = "cut ${Char(0xD83D)} whole ${Char(0xD83D)}${Char(0xDE00)}")
 
         val json = damaged.toJsonLine()
         assertContains(json, "cut \\ud83d whole ${Char(0xD83D)}${Char(0xDE00)}")
         assertEquals(damaged.message, Json.parseToJsonElement(json).jsonObject["message"]?.jsonPrimitive?.content)
         val text = damaged.toTextLine(TimeZone.UTC.asLocalClock())
-        assertContains(text, "cut ${Char(0xFFFD)} whole ${Char(0xD83D)}${Char(0xDE00)}")
+        assertContains(text, "cut \\355\\240\\275 whole ${Char(0xD83D)}${Char(0xDE00)}")
     }
 
     @Test

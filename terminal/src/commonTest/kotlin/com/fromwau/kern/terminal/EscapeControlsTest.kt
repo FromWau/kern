@@ -98,8 +98,12 @@ class EscapeControlsTest {
             prints || (keepLayout && (this == "\n" || this == "\t")) -> this
             code in letters -> "\\${letters[code]}"
             else -> {
-                val wellFormed = if (isPair || !first().isSurrogate()) this else "\uFFFD"
-                wellFormed.encodeToByteArray().joinToString("") { byte ->
+                val bytes = if (isPair || !first().isSurrogate()) {
+                    encodeToByteArray()
+                } else {
+                    byteArrayOf(0xED.toByte(), (0x80 or (code shr 6 and 0x3F)).toByte(), (0x80 or (code and 0x3F)).toByte())
+                }
+                bytes.joinToString("") { byte ->
                     "\\" + (byte.toInt() and 0xFF).toString(8).padStart(3, '0')
                 }
             }

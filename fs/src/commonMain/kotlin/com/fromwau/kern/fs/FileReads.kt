@@ -24,7 +24,7 @@ public fun Path.exists(): Boolean = refusedPath() == null && followedExists(this
 
 /**
  * The whole file as UTF-8 text, read the way [readBytes] reads it; bytes that are not valid UTF-8 read as
- * U+FFFD. Use [readBytes] to decode the file some other way, or to refuse one that is not UTF-8.
+ * U+FFFD, but for an unpaired surrogate as [writeText] writes it, which reads as itself. Use [readBytes] to decode the file some other way, or to refuse one that is not UTF-8.
  *
  * @param maxBytes the largest file read, in bytes; a larger one is [FileError.TooLarge]. Null reads the whole
  *   file, however large.

@@ -77,7 +77,7 @@ internal fun osStringOrNull(
 }
 
 internal fun OsString.lossy(flavour: Flavour): String = when (flavour) {
-    Flavour.Posix -> units.decodeUtf8()
+    Flavour.Posix -> units.decodeUtf8(keepsSurrogates = false)
     Flavour.Windows -> units.wtf8ToUtf16().wellFormed()
 }
 

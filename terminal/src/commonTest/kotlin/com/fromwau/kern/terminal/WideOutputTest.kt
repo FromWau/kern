@@ -39,10 +39,10 @@ class WideOutputTest {
     }
 
     @Test
-    fun `an unpaired surrogate goes out as the replacement character as it does in UTF-8`() {
+    fun `an unpaired surrogate goes out as it is`() {
         val console = Console()
         assertNull(writeWide("a${Char(0xD800)}b", Stream.Out, console::write))
-        assertEquals("a�b", console.text.toString())
+        assertEquals("a${Char(0xD800)}b", console.text.toString())
     }
 
     @Test

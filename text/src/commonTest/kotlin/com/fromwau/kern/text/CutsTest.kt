@@ -37,6 +37,6 @@ class CutsTest {
         assertEquals(listOf("a", "a", "a", "a$high$low"), (1..4).map { "a$high$low".takeUtf8Bytes(it + 1) })
 
     @Test
-    fun `a lone surrogate counts the three bytes of its replacement character`() =
+    fun `a lone surrogate counts its three bytes`() =
         assertEquals(listOf("a", "a$high"), listOf(3, 4).map { "a${high}b".takeUtf8Bytes(it) })
 }

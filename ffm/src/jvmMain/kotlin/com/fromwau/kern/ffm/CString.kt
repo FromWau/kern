@@ -5,7 +5,7 @@ import com.fromwau.kern.text.encodeUtf8
 import java.lang.foreign.Arena
 import java.lang.foreign.MemorySegment
 
-/** [text] as a NUL-terminated UTF-8 C string in [arena], each unpaired surrogate as U+FFFD, as native passes it. */
+/** [text] as a NUL-terminated UTF-8 C string in [arena], each unpaired surrogate as its own three bytes. */
 @InternalKernApi
 public fun cString(
     arena: Arena,

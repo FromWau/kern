@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.text.encodeUtf8
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -32,7 +33,7 @@ private val LONGEST_WAIT: Duration = 1.seconds
  * for.
  */
 internal actual fun printToStandardError(text: String) {
-    val bytes = "$text\n".encodeToByteArray()
+    val bytes = "$text\n".encodeUtf8()
     var written = 0
     var giveUp = TimeSource.Monotonic.markNow() + LONGEST_WAIT
     while (written < bytes.size && takesMoreBefore(giveUp)) {
