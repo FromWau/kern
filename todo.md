@@ -463,10 +463,11 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
 `kotlin.concurrent.atomics`, never `@Volatile`. The fields that load `logger` and `logger-file` on the JVM are guarded
 by a lock instead: on JDK 17 the first atomic made on a full stack broke `AtomicReference` for the whole program.
 
-One field is left, the owner's to decide:
+One field stays volatile:
 
-- [ ] `Path.parsedPath` (`path`): an atomic makes each `Path` 48 bytes instead of 32, and making one 6 ns instead of 2
-  (`parentOrNull` 12 instead of 7.5). Parsing one costs 62 ns either way. Recommended: leave it.
+- [x] `Path.parsedPath` (`path`): an atomic makes each `Path` 48 bytes instead of 32, and making one 6 ns instead of 2
+  (`parentOrNull` 12 instead of 7.5). Parsing one costs 62 ns either way. **Decided: A** (2026-12-24): it stays
+  `@Volatile`, the one exception, as threads that race only parse the same bytes again.
 - [x] `InstalledSink.failedWithoutRoom` (`logger`): counts a failed log call where a full stack has no room for a call.
   **Closed** (2026-12-24): an `Int` under `synchronized` on the JVM and Android, whose monitor instructions make no
   call. 720,000 counts at the end of the stack from 16 threads, on six JDKs in three modes: an atomic threw 12 to
