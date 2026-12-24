@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger.file
 
 import com.fromwau.kern.fs.AppendFile
@@ -30,6 +32,9 @@ import com.fromwau.kern.result.onSuccess
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -48,12 +53,8 @@ private const val LOADING_STACK = 1024 * 1024L
 
 private const val LOADING_MILLIS = 5_000L
 
-@Volatile
+/** Only [loadingThread] uses it, under its lock. */
 private var loading: LoadingThread? = null
-
-// A field, or the compiler could leave out an array that nothing reads.
-@Volatile
-private var heapRoom: ByteArray? = null
 
 internal actual fun loadFileSink() {
     if (Thread.currentThread() is LoadingThread) return
@@ -67,9 +68,9 @@ internal actual fun loadFileSink() {
 }
 
 @Synchronized
-private fun loadingThread(): LoadingThread = loading?.takeUnless { it.hasFailed } ?: run {
-    heapRoom = ByteArray(LOADING_HEAP)
-    heapRoom = null
+private fun loadingThread(): LoadingThread = loading?.takeUnless { it.hasFailed.load() } ?: run {
+    // In an atomic, or the compiler could leave out an array that nothing reads.
+    AtomicReference<ByteArray?>(null).store(ByteArray(LOADING_HEAP))
     LoadingThread().also {
         it.start()
         loading = it
@@ -78,9 +79,7 @@ private fun loadingThread(): LoadingThread = loading?.takeUnless { it.hasFailed 
 
 // A thread of its own, so a small stack or a file system that does not answer costs the caller no more than the wait.
 private class LoadingThread : Thread(null, null, "kern-logger-file-loading", LOADING_STACK) {
-    @Volatile
-    var hasFailed = false
-        private set
+    val hasFailed = AtomicBoolean(false)
 
     init {
         isDaemon = true
@@ -90,7 +89,7 @@ private class LoadingThread : Thread(null, null, "kern-logger-file-loading", LOA
         try {
             rehearse()
         } catch (_: Throwable) {
-            hasFailed = true
+            hasFailed.store(true)
         }
     }
 }
