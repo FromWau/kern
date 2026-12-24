@@ -29,7 +29,7 @@ import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.test.runTest
 
 class SinkFailureTest {
-    private val reports = mutableListOf<String>()
+    private val reports = Reports()
     private val logger = testLogger(reports)
     private val noBackoff = SinkFailure.Drop(backoff = Duration.ZERO)
 

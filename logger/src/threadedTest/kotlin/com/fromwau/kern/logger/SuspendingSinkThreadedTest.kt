@@ -163,7 +163,7 @@ class SuspendingSinkThreadedTest {
 
     @Test
     fun `a removed sink let go of in its warning is reported as hung in a send`() = runTest {
-        val reports = mutableListOf<String>()
+        val reports = Reports()
         val logger = testLogger(reports, retireTimeout = 200.milliseconds)
         val remote = SendRecorder(timeout = 1.milliseconds, onSend = { call, _ ->
             if (call == 1) refused else null.also { release.await(20.seconds) }

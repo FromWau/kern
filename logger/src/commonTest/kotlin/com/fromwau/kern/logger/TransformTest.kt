@@ -13,7 +13,7 @@ import kotlinx.coroutines.test.runTest
 
 @OptIn(InternalKernApi::class)
 class TransformTest {
-    private val reports = mutableListOf<String>()
+    private val reports = Reports()
     private val logger = testLogger(reports)
     private val log = logger.tag("app")
 

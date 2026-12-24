@@ -40,7 +40,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** What a collector or a configure lambda of the app's does never holds up the logger. */
 class ForeignCodeThreadedTest {
     // Not removed from after a test, as that would wait for a lock a failing test left taken.
-    private val reports = mutableListOf<String>()
+    private val reports = Reports()
     private val logger = testLogger(reports)
     private val log = logger.tag("app")
     private val app = CoroutineScope(Dispatchers.Default)

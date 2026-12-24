@@ -1222,7 +1222,7 @@ class ThreadedTest {
 
     @Test
     fun `an abandoned sink whose write then fails counts nothing again and reports no failure`() = runTest {
-        val reports = mutableListOf<String>()
+        val reports = Reports()
         val logger = testLogger(reports, retireTimeout = 300.milliseconds)
         (val release, val installed) = removeWhileHung(logger) { onWrite ->
             Recorder(name = "hung", onWrite = onWrite, failWith = { _, _ -> refused })

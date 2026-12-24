@@ -131,7 +131,7 @@ class ReplacedWorkerThreadedTest {
 
     @Test
     fun `a write and a close that wait for coroutines of their own are left alone`() = runTest {
-        val reports = mutableListOf<String>()
+        val reports = Reports()
         val logger = testLogger(reports)
         val written = atomic(emptyList<String>())
         val closes = atomic(0)

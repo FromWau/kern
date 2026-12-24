@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.ZERO
 
 class BoundFieldsJvmTest {
-    private val reports = mutableListOf<String>()
+    private val reports = Reports()
     private val logger = testLogger(reports)
 
     @AfterTest

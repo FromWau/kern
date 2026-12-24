@@ -360,7 +360,7 @@ private const val STACK_TRACE_THREW = "kern.logger: could not render the entry's
 
 /** [block]'s result, and each report of a throw while it rendered, which would otherwise go to standard error. */
 private fun <T> renderingReports(block: () -> T): Rendered<T> {
-    val reports = mutableListOf<String>()
+    val reports = Reports()
     return Rendered(withRenderingReportsTo({ reports += it }, block), reports)
 }
 

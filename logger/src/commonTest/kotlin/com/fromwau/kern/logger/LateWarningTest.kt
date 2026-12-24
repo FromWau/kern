@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 
 /** Once the time of a close is over, a suspending sink gets no new call for what was queued before. */
 class LateWarningTest {
-    private val reports = mutableListOf<String>()
+    private val reports = Reports()
     private val logger = testLogger(reports)
     private val log = logger.tag("app")
 

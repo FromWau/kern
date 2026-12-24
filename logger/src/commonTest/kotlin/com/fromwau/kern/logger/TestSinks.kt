@@ -134,7 +134,7 @@ internal class BatchRecorder(
  * keeps failing gives up after [retireTimeout], so one left retrying cannot keep a Node.js test run alive for long.
  */
 internal fun testLogger(
-    reports: MutableList<String> = mutableListOf(),
+    reports: MutableList<String> = Reports(),
     retireTimeout: Duration = 500.milliseconds,
 ): Logger = Logger().also { logger ->
     // Sinks fail on their own workers, so two reports can arrive at once.

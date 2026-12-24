@@ -207,7 +207,7 @@ class LoggerTest {
 
     @Test
     fun `a fields map that throws while it is copied is reported and the entry is still logged`() = runTest {
-        val reports = mutableListOf<String>()
+        val reports = Reports()
         val logger = testLogger(reports)
         val sink = Recorder()
         val _ = logger.addOrFail(sink)

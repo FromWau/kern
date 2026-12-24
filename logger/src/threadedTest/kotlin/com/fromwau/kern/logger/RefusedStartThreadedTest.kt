@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
 
 /** A task that cannot start, as where no thread can be had, holds up nothing while standard error blocks. */
 class RefusedStartThreadedTest {
-    private val reports = mutableListOf<String>()
+    private val reports = Reports()
     private val logger = testLogger(reports)
     private val sink = Recorder("kept")
     private val release = Gate()

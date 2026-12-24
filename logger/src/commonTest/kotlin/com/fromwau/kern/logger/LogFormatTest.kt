@@ -12,7 +12,7 @@ import kotlin.time.Instant
 import kotlinx.coroutines.test.runTest
 
 class LogFormatTest {
-    private val reports = mutableListOf<String>()
+    private val reports = Reports()
     private val logger = testLogger(reports)
 
     private val entry = LogEntry(

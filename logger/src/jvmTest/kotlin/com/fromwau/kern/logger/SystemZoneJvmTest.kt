@@ -10,7 +10,7 @@ import kotlin.time.Instant
 class SystemZoneJvmTest {
     @Test
     fun `a system zone the JVM cannot read falls back to UTC with a note`() {
-        val reports = mutableListOf<String>()
+        val reports = Reports()
         val unreadable = DateTimeException("Invalid ID for region-based ZoneId")
 
         val clock = kotlinxSystemClock({ throw unreadable }, OnceNote { message, _ -> reports += message })

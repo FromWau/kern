@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class BoundFieldsThreadedTest {
-    private val reports = mutableListOf<String>()
+    private val reports = Reports()
     private val logger = testLogger(reports)
 
     // Not the scope of a test, which would wait for a thread that hangs. IO, since the calls block their threads.

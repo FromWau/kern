@@ -17,7 +17,7 @@ import kotlin.time.Duration.Companion.ZERO
 import kotlinx.coroutines.test.runTest
 
 class BoundFieldsTest {
-    private val reports = mutableListOf<String>()
+    private val reports = Reports()
     private val logger = testLogger(reports)
     private val sink = TestSink()
 

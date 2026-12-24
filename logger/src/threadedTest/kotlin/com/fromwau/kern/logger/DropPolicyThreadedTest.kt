@@ -358,7 +358,7 @@ class DropPolicyThreadedTest {
 
     @Test
     fun `the quiet time of a drop report counts from the last drop and not from the first`() = runTest {
-        val reports = mutableListOf<String>()
+        val reports = Reports()
         val logger = testLogger(reports)
         logger.dropReportQuiet.store(1500.milliseconds)
         (val installed) = fullSink(drop = DropPolicy.LeastSevere, logger = logger)
@@ -375,7 +375,7 @@ class DropPolicyThreadedTest {
 
     @Test
     fun `an abandoned sink and a close that ran out of time each say what was lost`() = runTest {
-        val reports = mutableListOf<String>()
+        val reports = Reports()
         val logger = testLogger(reports, retireTimeout = 200.milliseconds)
         (val sink = sink, val slow = installed) = fullSink("slow", DropPolicy.LeastSevere, logger)
         val _ = withContext(Dispatchers.Default) { slow.close(50.milliseconds) }
@@ -556,7 +556,7 @@ class DropPolicyThreadedTest {
     @Test
     fun `a call waiting for a sink that is abandoned does not report a full queue`() = runTest {
         repeat(10) { round ->
-            val reports = mutableListOf<String>()
+            val reports = Reports()
             val logger = testLogger(reports, retireTimeout = 50.milliseconds)
             (val sink, val installed) = fullSink("hung $round", DropPolicy.Wait(15.seconds), logger)
             withContext(Dispatchers.Default) {

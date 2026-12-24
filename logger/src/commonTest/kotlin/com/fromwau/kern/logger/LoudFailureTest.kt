@@ -19,7 +19,7 @@ import kotlinx.coroutines.test.runTest
 
 /** A throw from a sink, or from a value it renders, is written with its stack trace to the other sinks and stderr. */
 class LoudFailureTest {
-    private val reports = mutableListOf<String>()
+    private val reports = Reports()
     private val logger = testLogger(reports)
     private val noBackoff = SinkFailure.Drop(backoff = Duration.ZERO)
 
