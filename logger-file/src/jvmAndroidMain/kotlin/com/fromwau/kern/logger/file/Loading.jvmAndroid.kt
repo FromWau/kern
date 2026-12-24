@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalAtomicApi::class)
-
 package com.fromwau.kern.logger.file
 
 import com.fromwau.kern.fs.AppendFile
@@ -32,9 +30,6 @@ import com.fromwau.kern.result.onSuccess
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.AtomicReference
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -53,8 +48,10 @@ private const val LOADING_STACK = 1024 * 1024L
 
 private const val LOADING_MILLIS = 5_000L
 
-/** Only [loadingThread] uses it, under its lock. */
+// Guarded by the lock of this file, as LoadingThread.hasFailed is. No atomic, as in the logger's StackRoom: on JDK 17
+// the first one made on a full stack breaks its class for good, for the whole program.
 private var loading: LoadingThread? = null
+private var heapRoom: ByteArray? = null
 
 internal actual fun loadFileSink() {
     if (Thread.currentThread() is LoadingThread) return
@@ -68,18 +65,29 @@ internal actual fun loadFileSink() {
 }
 
 @Synchronized
-private fun loadingThread(): LoadingThread = loading?.takeUnless { it.hasFailed.load() } ?: run {
-    // In an atomic, or the compiler could leave out an array that nothing reads.
-    AtomicReference<ByteArray?>(null).store(ByteArray(LOADING_HEAP))
+private fun loadingThread(): LoadingThread = loading?.takeUnless { it.hasFailed } ?: run {
+    keep(ByteArray(LOADING_HEAP))
+    keep(null)
     LoadingThread().also {
         it.start()
         loading = it
     }
 }
 
+/** Holds on to [room] until the next call: the compiler could leave out an array that nothing keeps. */
+@Synchronized
+private fun keep(room: ByteArray?) {
+    heapRoom = room
+}
+
+@Synchronized
+private fun markFailed(thread: LoadingThread) {
+    thread.hasFailed = true
+}
+
 // A thread of its own, so a small stack or a file system that does not answer costs the caller no more than the wait.
 private class LoadingThread : Thread(null, null, "kern-logger-file-loading", LOADING_STACK) {
-    val hasFailed = AtomicBoolean(false)
+    var hasFailed = false
 
     init {
         isDaemon = true
@@ -89,7 +97,7 @@ private class LoadingThread : Thread(null, null, "kern-logger-file-loading", LOA
         try {
             rehearse()
         } catch (_: Throwable) {
-            hasFailed.store(true)
+            markFailed(this)
         }
     }
 }
