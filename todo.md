@@ -445,8 +445,10 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
 - **176, every Kotlin target tested in CI.** Owner (2026-12-16): "all targets that kotlin offers we support. and need to
   be tested via CI". A target Kotlin deprecates is dropped in that upgrade.
   - Decided, Q1 A: an Apple device target counts as tested when CI links it and its simulator twin runs.
-  - To decide, one at a time. Q2: js and wasmJs in one environment each (Node.js, as now), also in Chromium through
-    Kotlin's experimental Playwright DSL (recommended), or in every engine and d8. Q3: which modules stay narrow on purpose.
+  - **Q2 decided** (2026-12-24), owner: "web targets are for every major browser engine. so chromium, gecko and (if we
+    have time webkit and maybe even ladybird)". JS and Wasm tests run on Node.js and in the browsers, through Kotlin's
+    experimental Playwright DSL, in CI's Linux job; off by default elsewhere.
+  - To decide, one at a time. Q3: which modules stay narrow on purpose.
     Q4: Android host tests or the emulator. Q5: `iosX64`, which no module builds and which needs an Intel macOS runner
     (`macos-26-intel`, `macos-15-intel`). Q6: the gaps without a stated reason.
   - Gaps counted on 2026-12-16, before the logger work, so count again first: `iosX64` nowhere; d8 nowhere; browser test
