@@ -19,7 +19,7 @@ log.info("{} started with {} connections", "main", 10)
 ```
 
 ```
-2026-08-11T14:34:56.789+02:00 INFO    com.example.db.Pool - main started with 10 connections
+2026-08-11T14:34:56.789+02:00 INFO    com.example.db.Pool - main started with 10 connections thread=main
 ```
 
 The rest of this page covers the setup, what an entry holds, levels, the `MDC`, SLF4J's warnings and R8.
@@ -54,7 +54,7 @@ log.atWarn().addMarker(MarkerFactory.getMarker("SLOW")).addKeyValue("ms", 1200).
 ```
 
 ```
-2026-08-11T14:34:56.789+02:00 WARN    com.example.db.Pool - query took long request=r1 marker=SLOW ms=1200
+2026-08-11T14:34:56.789+02:00 WARN    com.example.db.Pool - query took long request=r1 marker=SLOW ms=1200 thread=http-7
 ```
 
 | SLF4J                             | in the `LogEntry`                                                               |
@@ -65,13 +65,14 @@ log.atWarn().addMarker(MarkerFactory.getMarker("SLOW")).addKeyValue("ms", 1200).
 | `addKeyValue`                     | a field for each, with its value as passed                                      |
 | a marker                          | the field `marker`: its name, or a list when the call has several               |
 | the `MDC` of the thread           | a field for each value                                                          |
+| the thread's name                 | the field `thread`; none for a thread without a name                            |
 
-- **The thread's name is not in the entry**, and a `LogFormat` cannot ask for it, since it runs on a thread of the
-  logger's. On a thread you start yourself, `MDC.put("thread", Thread.currentThread().name)` adds it as a field to all
-  that is logged there through SLF4J.
+- **The field `thread` can be left out for a sink** by the sink's
+  [`transform`](../logger/README.md#changing-or-skipping-entries): `{ it.copy(fields = it.fields - "thread") }`.
 - **Of nested markers only the outer one's name is kept.** Markers added to it with `add` are left out.
 
-When two of them have the same key, a key-value pair wins over the marker, and the marker over the `MDC`.
+When two of them have the same key, a key-value pair wins over the marker, and the marker over the `MDC`. The name of the
+thread gives way to a `thread` from any of them.
 
 An argument whose `toString()` throws is written as `[FAILED toString()]`, and SLF4J prints the stack trace to standard
 error. A marker whose `getName()` throws costs the entry its fields: it has `fields=<fields threw ...>` instead, and

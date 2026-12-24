@@ -77,7 +77,7 @@ class MessagesTest {
         assertEquals(listOf("null", "null", "null"), written.map { it.message })
         assertNull(written[0].throwable)
         assertSame(cause, written[1].throwable)
-        assertEquals(mapOf<String, Any?>("port" to 80), written[2].fields)
+        assertEquals(mapOf<String, Any?>("port" to 80), written[2].ownFields)
     }
 
     @Test
@@ -112,6 +112,6 @@ class MessagesTest {
 
         val entry = sink.written().single()
         assertEquals("port 80", entry.message)
-        assertEquals(mapOf<String, Any?>("tls" to true), entry.fields)
+        assertEquals(mapOf<String, Any?>("tls" to true), entry.ownFields)
     }
 }

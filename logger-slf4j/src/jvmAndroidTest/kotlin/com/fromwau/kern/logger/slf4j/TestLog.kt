@@ -32,6 +32,10 @@ internal fun TestSink.written(): List<LogEntry> {
     return received
 }
 
+/** The fields the call and its `MDC` gave the entry, without the name of the thread that ran the test. */
+internal val LogEntry.ownFields: Map<String, Any?>
+    get() = fields - "thread"
+
 /** What [block] prints to standard error, kept out of the test's output. */
 internal fun printedToStderr(block: () -> Unit): String {
     val real = System.err

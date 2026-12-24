@@ -61,7 +61,7 @@ To change levels while the program runs, call `configure` again.
 
 Replace `logback-classic` with [`logger-slf4j`](../../logger-slf4j/README.md). What your libraries log then reaches the
 same sinks, under the logger's name as the tag. Your own code can move over one class at a time, since what it still
-logs through SLF4J arrives too.
+logs through SLF4J arrives too. Each of these entries names its thread in the field `thread`, as `%thread` did.
 
 A text line cuts a tag after 35 characters, which can cost a long class name its end. JSON has the whole tag.
 
@@ -95,7 +95,8 @@ val line = LogFormat { entry ->
   another entry. It also writes each backslash as two, so `C:\logs` is logged as `C:\\logs`: change the searches and
   alerts that look for a backslash.
 
-It runs on the sink's worker, so it cannot ask for the thread that logged. Add that as a field where you need it:
+It runs on the sink's worker, so it cannot ask for the thread that logged. Entries that come through
+`logger-slf4j` have it as a field already. Add it to your own where you need it:
 
 ```kotlin
 val log = Log.tag("Checkout").fields { "thread" to Thread.currentThread().name }
@@ -108,6 +109,7 @@ val log = Log.tag("Checkout").fields { "thread" to Thread.currentThread().name }
 - **Rolling by day or hour.** `rolling` goes by size alone. logrotate rolls by time.
 - **A pattern language** such as `%d %-5level %logger - %msg%n`.
 - **A configuration file**, and with it a reload when that file changes. Read your own file and call `configure`.
-- **The caller's class, method and line** in an entry, or its thread's name.
+- **The caller's class, method and line** in an entry. The thread's name is only in entries that come through
+  `logger-slf4j`.
 - **Markers.** `logger-slf4j` keeps those of a library as a field.
 - **Sinks for mail, syslog, sockets or a database.** [Write one](../README.md#a-sink-of-your-own).

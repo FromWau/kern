@@ -46,10 +46,10 @@ class ReadmeSnippetsJvmTest {
         val sink = onlySink()
 
         val log = LoggerFactory.getLogger("com.example.db.Pool")   // in the library
-        log.info("{} started with {} connections", "main", 10)
+        thread(name = "main") { log.info("{} started with {} connections", "main", 10) }.join()
 
         assertEquals(
-            listOf("INFO    com.example.db.Pool - main started with 10 connections"),
+            listOf("INFO    com.example.db.Pool - main started with 10 connections thread=main"),
             sink.written().asText(),
         )
     }
@@ -59,27 +59,15 @@ class ReadmeSnippetsJvmTest {
         val sink = onlySink()
         val log = LoggerFactory.getLogger("com.example.db.Pool")
 
-        MDC.put("request", "r1")
-        log.atWarn().addMarker(MarkerFactory.getMarker("SLOW")).addKeyValue("ms", 1200).log("query took long")
-
-        assertEquals(
-            listOf("WARN    com.example.db.Pool - query took long request=r1 marker=SLOW ms=1200"),
-            sink.written().asText(),
-        )
-    }
-
-    @Test
-    fun `a thread that puts its name in the MDC has it in what it logs`() {
-        val sink = onlySink()
-        val log = LoggerFactory.getLogger("com.example.db.Pool")
-
-        thread(name = "worker-1") {
-            log.info("before")
-            MDC.put("thread", Thread.currentThread().name)
-            log.info("after")
+        thread(name = "http-7") {
+            MDC.put("request", "r1")
+            log.atWarn().addMarker(MarkerFactory.getMarker("SLOW")).addKeyValue("ms", 1200).log("query took long")
         }.join()
 
-        assertEquals(listOf(emptyMap(), mapOf<String, Any?>("thread" to "worker-1")), sink.written().map { it.fields })
+        assertEquals(
+            listOf("WARN    com.example.db.Pool - query took long request=r1 marker=SLOW ms=1200 thread=http-7"),
+            sink.written().asText(),
+        )
     }
 
     @Test

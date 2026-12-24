@@ -34,7 +34,7 @@ review reports, and the probes. See its README.
 
 ### Do this first, in this order
 
-1. The decisions W7 to W10, W3b and W3c (list below), one at a time, and build each. Then the full gate (command below), a
+1. The decisions W8 to W10, W3b and W3c (list below), one at a time, and build each. Then the full gate (command below), a
    review by someone who did not write it until a round finds nothing big, and a push.
 2. Look at macOS CI. `fs` for macOS does not compile on Linux (the `openat` cinterop is skipped although the build says
    SUCCESSFUL), so macOS CI is its only proof.
@@ -129,11 +129,12 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
 - **W6: A** (2026-12-24). `LoggerConfig(sinks, onReport = ...)` gets typed reports in place of standard error (a sink
   failed, a sink drops entries, something threw). Without it, standard error as now. If the function throws, the logger
   prints both. Built, not yet reviewed.
+- **W7: A** (2026-12-24). `logger-slf4j` adds the calling thread's name as the field `thread`. One from the `MDC`, a
+  marker or the call wins. Your own `Log` lines stay without. Built, not yet reviewed.
 
 Still open:
 
-- W7 the thread's
-  name on SLF4J lines; W8 growing backoff; W9 colour for a format of your own; W10 `log.child("walk")`.
+- W8 growing backoff; W9 colour for a format of your own; W10 `log.child("walk")`.
 - Settled, no question: the burst loss of `FileSink` (L4, L5 and the `Wait` recipe in the README), `fields { }` on one
   thread at a time (the fixed form), U+202E (L8).
 - To build without asking:

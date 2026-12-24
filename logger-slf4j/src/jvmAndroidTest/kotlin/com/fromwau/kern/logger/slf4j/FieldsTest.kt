@@ -31,7 +31,7 @@ class FieldsTest {
     private fun fieldsOf(block: () -> Unit): Map<String, Any?> {
         val sink = onlySink()
         block()
-        return sink.written().single().fields
+        return sink.written().single().ownFields
     }
 
     @Test
@@ -67,13 +67,14 @@ class FieldsTest {
     }
 
     @Test
-    fun `an entry SLF4J kept while it started has its own time and not the MDC of the thread that replays it`() {
+    fun `an entry SLF4J kept while it started has its own time and thread and not the MDC of the one that replays it`() {
         val sink = onlySink()
         val kept = SubstituteLoggingEvent().apply {
             level = Level.WARN
             message = "early {}"
             argumentArray = arrayOf(1)
             timeStamp = 1_000
+            threadName = "http-7"
             addMarker(audit)
         }
         MDC.put("request", "of another thread")
@@ -86,7 +87,7 @@ class FieldsTest {
                 tag = "app.Service",
                 level = LogLevel.WARN,
                 message = "early 1",
-                fields = mapOf("marker" to "AUDIT"),
+                fields = mapOf("marker" to "AUDIT", "thread" to "http-7"),
             ),
             sink.written().single(),
         )
@@ -134,6 +135,37 @@ class FieldsTest {
             "pair",
             fieldsOf { log.atInfo().addMarker(audit).addKeyValue("marker", "pair").log("x") }["marker"],
         )
+    }
+
+    /** The field `thread` of what [block] logs on a new thread called [name]. */
+    private fun threadOf(name: String, block: () -> Unit): Any? {
+        val sink = onlySink()
+        Thread(null, block, name).apply { start() }.join()
+        val fields = sink.written().single().fields
+        return if ("thread" in fields) fields["thread"] else "no field"
+    }
+
+    @Test
+    fun `an entry names the thread that logged it`() {
+        assertEquals("http-7", threadOf("http-7") { log.info("plain") })
+        assertEquals("http-7", threadOf("http-7") { log.atInfo().addKeyValue("port", 80).log("fluent") })
+    }
+
+    @Test
+    fun `a thread in the MDC or the call wins over the name of the thread`() {
+        val inMdc = threadOf("http-7") {
+            MDC.put("thread", "of the MDC")
+            log.info("x")
+        }
+
+        assertEquals("of the MDC", inMdc)
+        assertEquals("of the call", threadOf("http-7") { log.atInfo().addKeyValue("thread", "of the call").log("x") })
+        assertEquals(null, threadOf("http-7") { log.atInfo().addKeyValue("thread", null as Any?).log("x") })
+    }
+
+    @Test
+    fun `a thread without a name adds no field`() {
+        assertEquals("no field", threadOf("") { log.info("x") })
     }
 
     @Test

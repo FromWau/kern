@@ -51,12 +51,14 @@ internal class KernLogger(name: String) : LegacyAbstractLogger(), LoggingEventAw
     /** Takes what the fluent API logs, and what other threads logged while SLF4J was starting. */
     override fun log(event: LoggingEvent) {
         val call = NormalizedParameters.normalize(event)
-        val fields = CallFields(
-            markers = event.markers.orEmpty().filterNotNull(),
-            pairs = event.keyValuePairs.orEmpty(),
+        val markers = event.markers.orEmpty().filterNotNull()
+        val pairs = event.keyValuePairs.orEmpty()
+        val fields = if (event is SubstituteLoggingEvent) {
             // SLF4J replays such an event on a thread that did not log it.
-            hasOwnMdc = event !is SubstituteLoggingEvent,
-        )
+            CallFields(markers, pairs, hasOwnMdc = false, threadName = event::getThreadName)
+        } else {
+            CallFields(markers, pairs)
+        }
         val at = event.timeStamp.takeIf { it > 0 }?.let(Instant::fromEpochMilliseconds)
         Log.log(name, event.level.toKern(), call.throwable, fields = fields, at = at) {
             messageOf(call.message, call.arguments)

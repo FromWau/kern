@@ -29,13 +29,13 @@ internal object FirstUseProgram {
         val start = CyclicBarrier(THREADS)
         val started = CyclicBarrier(THREADS)
         List(THREADS) { id ->
-            thread {
+            thread(name = "t$id") {
                 val _ = start.await()
-                MDC.put("thread", "$id")
+                MDC.put("id", "$id")
                 val log = LoggerFactory.getLogger("t$id")
                 log.info("early")
                 val _ = started.await()
-                MDC.put("thread", "$id")
+                MDC.put("id", "$id")
                 if (log.isForgotten()) println("forgotten t$id") else log.info("late")
             }
         }.forEach { it.join() }
@@ -102,8 +102,8 @@ class NewProcessJvmTest {
     }
 
     @Test
-    fun `a first use on several threads at once prints their lines with only their own values`() {
-        val line = Regex("""INFO +t(\d) - (early|late)(?: thread=(\d))?$""")
+    fun `a first use on several threads at once prints their lines with only their own values and threads`() {
+        val line = Regex("""INFO +t(\d) - (early|late)(?: id=(\d))? thread=t(\d)$""")
         linesOf(FirstUseProgram::class).forEach { lines ->
             val printed = lines.mapNotNull { line.find(it)?.groupValues }
             val forgotten = lines.filter { it.startsWith("forgotten t") }.map { it.removePrefix("forgotten t") }
@@ -113,6 +113,7 @@ class NewProcessJvmTest {
             assertEquals(late.map { it[1] }, late.map { it[3] })
             val early = printed.filter { it[2] == "early" }
             assertEquals(early.distinctBy { it[1] }, early)
+            assertEquals(printed.map { it[1] }, printed.map { it[4] })
             assertEquals(emptyList(), early.filter { it[3].isNotEmpty() && it[3] != it[1] })
         }
     }
