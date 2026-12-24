@@ -64,6 +64,25 @@ class TaskFailuresTest {
     }
 
     @Test
+    fun `a report that ended halfway leaves the thread of its task free for the next one`() {
+        val here = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
+        }
+        var isMarked: Boolean? = null
+        try {
+            isReporting = true
+            val _ = scope.launchTask(here) {
+                isMarked = isReporting
+                isReporting = true
+            }
+
+            assertEquals(listOf<Boolean?>(false, false), listOf(isMarked, isReporting))
+        } finally {
+            isReporting = false
+        }
+    }
+
+    @Test
     fun `a report that cannot start is tried once by each task and costs none of them`() = runTest {
         val _ = assertFails { scope.launchTask(Refusing()) {} }
 

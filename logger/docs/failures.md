@@ -250,6 +250,8 @@ Log.configure { config ->
 - It is called as often as the lines are written: once for a sink that keeps failing, not once per entry.
 - It runs where the trouble is met, on a sink's worker or in a log call, and possibly on several threads at once. Keep it
   short, and do not flush or close the logger in it.
+- On the JVM a full memory or stack can end it halfway. What the logger later reports from that thread of yours may then
+  go to standard error instead.
 - It may log. What its own log calls cause goes to standard error, so it never calls itself. When it throws, the logger
   writes both the report and the throw there.
 - `configure { LoggerConfig(sinks) }` sets it back to standard error; `config.copy(sinks = ...)` keeps it.

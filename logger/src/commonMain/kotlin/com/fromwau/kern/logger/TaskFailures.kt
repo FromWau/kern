@@ -48,6 +48,9 @@ internal fun CoroutineScope.launchTask(
     dispatcher: CoroutineDispatcher,
     block: suspend CoroutineScope.() -> Unit,
 ): Job = launch(dispatcher) {
+    // On the JVM a full heap can end a call into onReport without its finally, in a task before this one or in this
+    // one. What the logger reports later from this pooled thread would then never reach onReport.
+    isReporting = false
     val failures = coroutineContext[CoroutineExceptionHandler] as? TaskFailures ?: return@launch block()
     failures.reportKept(scope = this@launchTask)
     try {
@@ -56,5 +59,7 @@ internal fun CoroutineScope.launchTask(
         throw e
     } catch (e: Throwable) {
         failures.report(e)
+    } finally {
+        isReporting = false
     }
 }
