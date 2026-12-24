@@ -246,6 +246,22 @@ class RejectedTest {
     }
 
     @Test
+    fun `a rejection whose list holds something else than entries costs no entry and the sink goes on`() = runTest {
+        @Suppress("UNCHECKED_CAST")
+        val named = listOf("bad") as List<LogEntry>
+        val sink = BatchRecorder(failWith = { call, _ -> SinkError.Rejected(BadRequest, named).takeIf { call == 1 } })
+        val installed = logger.addOrFail(sink)
+
+        log.i { "first" }
+        val _ = logger.awaitFlushed()
+        log.i { "after" }
+
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(listOf("after"), sink.batches.flatten().ofTheApp())
+        assertEquals(0, installed.queued)
+    }
+
+    @Test
     fun `a blocking flush returns though the list of a rejection cannot be read`() {
         val installed = logger.addOrFail(BatchRecorder(failWith = { _, entries -> rejectInCleared(entries) }))
         log.i { "bad" }

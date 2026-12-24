@@ -78,7 +78,8 @@ internal fun LogEntry.isIn(entries: List<LogEntry>): Boolean = entries.any { it 
 internal fun SinkError?.answerTo(entries: List<LogEntry>): SinkError? {
     val named = (this as? SinkError.Rejected)?.entries ?: return this
     val read = try {
-        named.toList()
+        // Their own of them, so that nothing else the list may hold is met later.
+        named.toList().filter { it.isIn(entries) }
     } catch (_: Throwable) {
         entries
     }

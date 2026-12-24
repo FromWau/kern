@@ -64,7 +64,7 @@ class TaskFailuresTest {
     }
 
     @Test
-    fun `a report that ended halfway leaves the thread of its task free for the next one`() {
+    fun `a task clears the mark of a report that ended halfway only where it has a thread of its own`() {
         val here = object : CoroutineDispatcher() {
             override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
         }
@@ -76,7 +76,8 @@ class TaskFailuresTest {
                 isReporting = true
             }
 
-            assertEquals(listOf<Boolean?>(false, false), listOf(isMarked, isReporting))
+            // Without threads a flush inside onReport runs the task in place, and onReport must not call itself.
+            assertEquals(listOf<Boolean?>(!hasThreads, !hasThreads), listOf(isMarked, isReporting))
         } finally {
             isReporting = false
         }
