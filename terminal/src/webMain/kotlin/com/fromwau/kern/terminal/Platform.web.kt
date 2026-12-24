@@ -5,6 +5,7 @@ package com.fromwau.kern.terminal
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.isNode
+import com.fromwau.kern.host.nodeModuleOrNull
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
@@ -18,6 +19,8 @@ import kotlin.js.ExperimentalWasmJsInterop
  * would end the process unhandled, so it is kept instead and reported from the next write on.
  */
 internal actual fun platformIo(): PlatformIo = if (isNode()) nodePlatformIo() else browserPlatformIo()
+
+private val nodeFs: JsAny? by lazy { nodeModuleOrNull("fs") }
 
 private fun nodePlatformIo(): PlatformIo {
     keepNodeStreamErrors()
@@ -56,7 +59,7 @@ private class NodeStream(private val stream: Stream) {
 
     fun write(bytes: ByteArray) {
         if (failure != null) return
-        if (!nodeWriteThrew(stdout = stream == Stream.Out, latin1 = bytes.toLatin1())) return
+        if (!nodeWriteThrew(nodeFs, stdout = stream == Stream.Out, latin1 = bytes.toLatin1())) return
         thrown = failureKeptAt(THROWN_ERROR) ?: WriteError.Unknown(stream)
     }
 
@@ -75,7 +78,7 @@ private fun ByteArray.toLatin1(): String = CharArray(size) { (this[it].toInt() a
 
 /** Reads the next bytes of [fd] into [buffer] with Node's synchronous read: how many, 0 at its end, or why not. */
 internal fun nodeReadChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> {
-    val chunk = nodeReadLatin1(fd, buffer.size) ?: return Err(nodeReadError())
+    val chunk = nodeReadLatin1(nodeFs, fd, buffer.size) ?: return Err(nodeReadError())
     for (index in chunk.indices) buffer[index] = chunk[index].code.toByte()
     return Ok(chunk.length)
 }
@@ -84,10 +87,13 @@ internal fun nodeReadChunk(fd: Int, buffer: ByteArray): Result<Int, ReadError> {
 // unchanged.
 // A non-blocking descriptor with nothing yet answers EAGAIN, reported as on every other platform. Windows ends a pipe
 // with the code EOF rather than a read of 0 bytes.
-private fun nodeReadLatin1(fd: Int, size: Int): String? = js(
+private fun nodeReadLatin1(
+    fs: JsAny?,
+    fd: Int,
+    size: Int,
+): String? = js(
     """(() => {
         const key = Symbol.for('kern.terminal.readError');
-        const fs = typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('fs') : require('fs');
         const buffer = Buffer.alloc(size);
         try {
             const count = fs.readSync(fd, buffer, 0, size, null);
@@ -106,9 +112,12 @@ private fun nodeReadError(): ReadError = readErrorOf(
 )
 
 // Asked of the descriptor rather than process.stdin, whose first use turns standard input into a stream.
-private fun nodeIsATty(fd: Int): Boolean = js(
-    "(typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('tty') : require('tty')).isatty(fd)",
-)
+private fun nodeIsATty(fd: Int): Boolean = nodeModuleOrNull("tty")?.let { isATty(it, fd) } ?: false
+
+private fun isATty(
+    tty: JsAny,
+    fd: Int,
+): Boolean = js("tty.isatty(fd)")
 
 private fun nodeIsTty(stdout: Boolean): Boolean = js("(stdout ? process.stdout : process.stderr).isTTY === true")
 
@@ -122,7 +131,11 @@ private fun nodeColumns(): Int = js("process.stdout.columns || process.stderr.co
  * Writes the bytes [latin1] spells, one per character, to standard output or error, and whether the write threw,
  * keeping what it threw at [THROWN_ERROR].
  */
-private fun nodeWriteThrew(stdout: Boolean, latin1: String): Boolean = js(
+private fun nodeWriteThrew(
+    fs: JsAny?,
+    stdout: Boolean,
+    latin1: String,
+): Boolean = js(
     """(() => {
         const s = stdout ? process.stdout : process.stderr;
         try {
@@ -132,7 +145,6 @@ private fun nodeWriteThrew(stdout: Boolean, latin1: String): Boolean = js(
                 s.write(bytes);
                 return false;
             }
-            const fs = typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('fs') : require('fs');
             let pause = null;
             for (let at = 0; at < bytes.length;) {
                 try {

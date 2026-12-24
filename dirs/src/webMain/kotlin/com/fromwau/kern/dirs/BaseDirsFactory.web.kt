@@ -4,7 +4,7 @@ package com.fromwau.kern.dirs
 
 import com.fromwau.kern.env.SystemVariables
 import com.fromwau.kern.host.hostOs
-import com.fromwau.kern.host.isNode
+import com.fromwau.kern.host.nodeModuleOrNull
 import com.fromwau.kern.path.NodeBuffer
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toNodeBuffer
@@ -36,23 +36,23 @@ public actual class BaseDirsFactory(
 internal actual fun currentPlatformFactory(strict: Boolean): BaseDirsFactory = BaseDirsFactory(strict = strict)
 
 // The home Node's os module names, from the account database on POSIX and the profile folder on Windows.
-internal actual fun platformAccountHome(): Path? = if (isNode()) nodeHomedir()?.let(::Path)?.asRoot() else null
+internal actual fun platformAccountHome(): Path? =
+    nodeModuleOrNull("os")?.let(::nodeHomedir)?.let(::Path)?.asRoot()
 
 internal actual fun folderStatusOrNull(path: Path): FolderStatus? {
-    if (!isNode()) return null
+    val fs = nodeModuleOrNull("fs") ?: return null
     // "<0 or 1 for a folder> <owner's uid> <mode>", or null when the path cannot be read.
-    val fields = nodeStatus(path.toNodeBuffer())?.split(' ') ?: return null
+    val fields = nodeStatus(fs, path.toNodeBuffer())?.split(' ') ?: return null
     return FolderStatus(isDirectory = fields[0] == "1", ownerId = fields[1].toLong(), mode = fields[2].toInt())
 }
 
-// A Node before 20.16 has no getBuiltinModule; its CommonJS require finds the same modules.
-private fun nodeHomedir(): String? = js(
-    "(() => { try { const os = typeof process.getBuiltinModule === 'function' ? " +
-        "process.getBuiltinModule('os') : require('os'); return os.homedir() } catch (e) { return null } })()",
-)
+private fun nodeHomedir(os: JsAny): String? =
+    js("(() => { try { return os.homedir() } catch (e) { return null } })()")
 
-private fun nodeStatus(path: NodeBuffer): String? = js(
-    "(() => { try { const fs = typeof process.getBuiltinModule === 'function' ? " +
-        "process.getBuiltinModule('fs') : require('fs'); const s = fs.statSync(path); " +
+private fun nodeStatus(
+    fs: JsAny,
+    path: NodeBuffer,
+): String? = js(
+    "(() => { try { const s = fs.statSync(path); " +
         "return (s.isDirectory() ? '1' : '0') + ' ' + s.uid + ' ' + s.mode } catch (e) { return null } })()",
 )

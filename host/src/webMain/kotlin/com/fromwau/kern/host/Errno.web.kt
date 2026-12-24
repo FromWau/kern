@@ -9,14 +9,11 @@ import com.fromwau.kern.text.InternalKernApi
 public actual fun Errno.valueHere(): Int? = nodeErrnos[this]
 
 private val nodeErrnos: Map<Errno, Int> by lazy {
-    if (!isNode()) return@lazy emptyMap()
-    Errno.entries.mapNotNull { errno -> nodeErrno(errno.name)?.let { errno to it } }.toMap()
+    val os = nodeModuleOrNull("os") ?: return@lazy emptyMap()
+    Errno.entries.mapNotNull { errno -> nodeErrno(os, errno.name)?.let { errno to it } }.toMap()
 }
 
-private fun nodeErrno(name: String): Int? = js(
-    """(() => {
-        const errno = (typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('os') : require('os'))
-            .constants.errno[name];
-        return errno === undefined ? null : errno;
-    })()""",
-)
+private fun nodeErrno(
+    os: JsAny,
+    name: String,
+): Int? = js("os.constants.errno[name] === undefined ? null : os.constants.errno[name]")

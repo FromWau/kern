@@ -5,6 +5,7 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.host.nodeModuleOrNull
 import com.fromwau.kern.path.NodeBuffer
 import kotlinx.io.IOException
 
@@ -63,7 +64,7 @@ private fun <T : JsAny> FfiOutcome<T>.callsOrThrow(libraries: String): T = when 
 
 /** What [open] made of `node:ffi`, or why there was none to give it. */
 private fun <T : JsAny> ffiOutcome(open: (ffi: JsAny) -> FfiOpening): FfiOutcome<T> {
-    val ffi = builtinModuleOrNull("node:ffi") ?: return FfiOutcome.Unavailable(NativeUnavailable.NodeWithoutFfi)
+    val ffi = nodeModuleOrNull("node:ffi") ?: return FfiOutcome.Unavailable(NativeUnavailable.NodeWithoutFfi)
     val opening = open(ffi)
     val calls = opening.calls
     return when {

@@ -4,6 +4,7 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.NativeUnavailable
 import com.fromwau.kern.host.isNode
+import com.fromwau.kern.host.nodeModuleOrNull
 import com.fromwau.kern.path.NodeBuffer
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
@@ -24,17 +25,8 @@ internal val nodePath: NodePath by lazy { nodeModule("path").unsafeCast<NodePath
 /** The Node built-in module [name], which every Node has; off Node throws [NativeUnavailableFailure]. */
 private fun nodeModule(name: String): JsAny {
     if (!isNode()) throw NativeUnavailableFailure(NativeUnavailable.Browser)
-    return builtinModuleOrNull(name) ?: error("Node has no built-in module $name")
+    return nodeModuleOrNull(name) ?: error("Node has no built-in module $name")
 }
-
-/**
- * The Node built-in module [name], or null when this Node has none by that name. A Node before 20.16 has no
- * `getBuiltinModule`; its CommonJS `require` finds the same modules, and throws for a missing one.
- */
-internal fun builtinModuleOrNull(name: String): JsAny? = js(
-    "(() => { try { return (typeof process.getBuiltinModule === 'function' ? " +
-        "process.getBuiltinModule(name) : require(name)) || null } catch (e) { return null } })()",
-)
 
 /** The part of Node's `fs` module kern calls. */
 internal external interface NodeFs : JsAny {

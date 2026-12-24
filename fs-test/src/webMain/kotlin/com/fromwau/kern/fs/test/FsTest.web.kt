@@ -10,6 +10,7 @@ import com.fromwau.kern.fs.pathError
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.host.nodeModuleOrNull
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -29,7 +30,7 @@ internal fun Path.mkfifoOn(host: HostOs): EmptyResult<FileError> {
     // spawnSync passes its arguments as strings, so a path that is no exact text cannot reach mkfifo.
     val text = toStringOrNull() ?: return Err(FileError.InvalidName(this, NameProblem.NotUtf8))
     parentsMade()?.let { return Err(it) }
-    return made(this, runMkfifo(text, NO_MKFIFO))
+    return made(this, runMkfifo(nodeModuleOrNull("child_process"), text, NO_MKFIFO))
 }
 
 // As Windows native answers: a mkfifo command on the PATH there, as Git's, would make no FIFO.
@@ -55,13 +56,11 @@ private fun made(
 // The mkfifo command, as the JVM runs it: null when it passed, [missing] when there is no such command, else the code
 // of its spawn error, or EIO.
 private fun runMkfifo(
+    childProcess: JsAny?,
     path: String,
     missing: String,
 ): String? = js(
     """(() => {
-        const childProcess = typeof process.getBuiltinModule === 'function'
-            ? process.getBuiltinModule('child_process')
-            : require('child_process');
         const run = childProcess.spawnSync('mkfifo', [path], { timeout: 30000 });
         if (run.error && run.error.code === 'ENOENT') return missing;
         if (run.error) return typeof run.error.code === 'string' ? run.error.code : 'EIO';
