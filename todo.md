@@ -463,12 +463,17 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
 `kotlin.concurrent.atomics`, never `@Volatile`. The fields that load `logger` and `logger-file` on the JVM are guarded
 by a lock instead: on JDK 17 the first atomic made on a full stack broke `AtomicReference` for the whole program.
 
-Two fields are left, both the owner's to decide:
+One field is left, the owner's to decide:
 
 - [ ] `Path.parsedPath` (`path`): an atomic makes each `Path` 48 bytes instead of 32, and making one 6 ns instead of 2
   (`parentOrNull` 12 instead of 7.5). Parsing one costs 62 ns either way. Recommended: leave it.
-- [ ] `InstalledSink.failedWithoutRoom` (`logger`): counts a failed log call where a full stack has no room for a call.
-  As an atomic, 2 of 20,000 overflows threw out of the log call; as a field none did. Recommended: leave it.
+- [x] `InstalledSink.failedWithoutRoom` (`logger`): counts a failed log call where a full stack has no room for a call.
+  **Closed** (2026-12-24): an `Int` under `synchronized` on the JVM and Android, whose monitor instructions make no
+  call. 720,000 counts at the end of the stack from 16 threads, on six JDKs in three modes: an atomic threw 12 to
+  60,000 times, a volatile field missed 4,473 to 27,776, this did neither. The old `Long` also threw on JS, where adding
+  to one is a call. Checked on each target: `CountWithoutRoom*Test` on JVM, JS and Android (API 30 emulator);
+  `FullStack*Test` pins that a full stack ends the process on Linux, and on macOS and Windows in CI. On Wasm the
+  overflow passes every `catch` (probe). iOS starts no process, so nothing there tests it.
 
 Measured, three rounds in turns at load 5 to 10, so rough: a call that no sink takes went from 0.58 to 0.77 ns, in every
 round. The other log calls and the drain show no clear change.
