@@ -201,7 +201,8 @@ class FileErrorTest {
 
     @Test
     fun `a path printed for Windows escapes what is not text in its root and keeps its separators`() {
-        val share = "\uD800x"
+        // Built from its code: Kotlin/JS writes a literal lone surrogate into its output as `?`.
+        val share = "${Char(0xD800)}x"
 
         val printed = Path("\\\\server\\$share\\a", Flavour.Windows).namesCutToPrint()
 

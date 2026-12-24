@@ -36,7 +36,8 @@ class TerminalDefaultsTest {
         }
 
         terminal.out("é")
-        terminal.err("\uD800")
+        // Built from its code: Kotlin/JS writes a literal lone surrogate into its output as `?`.
+        terminal.err("${Char(0xD800)}")
         terminal.out(OsString.fromEncodedBytesOrNull(byteArrayOf(0x61)) ?: error("not a name"))
 
         assertEquals(listOf("out:c3 a9", "err:ef bf bd", "out:61"), written)
