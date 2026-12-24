@@ -482,7 +482,8 @@ One field stays volatile:
 Measured, three rounds in turns at load 5 to 10, so rough: a call that no sink takes went from 0.58 to 0.77 ns, in every
 round. The other log calls and the drain show no clear change.
 
-- [ ] Whether 0.2 ns for a filtered call is fine. Recommended: yes.
+- [x] Whether 0.2 ns for a filtered call is fine. **Closed** (2026-12-24): yes, it is what "all of them" costs there: 0.2 ms
+  for a million filtered calls.
 
 Left from the ninth review:
 
