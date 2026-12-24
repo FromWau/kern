@@ -27,13 +27,21 @@ public class FullStack {
             case "write" -> { out.println("deep"); out.flush(); }
             case "lock" -> { synchronized (worked) { worked.notifyAll(); } }
             case "thread" -> { Thread t = new Thread(() -> { }); t.start(); t.join(); }
+            // First uses of many classes, as a library's first call on a full stack has.
+            case "load" -> {
+                java.time.ZonedDateTime.now().format(java.time.format.DateTimeFormatter.ISO_INSTANT);
+                java.util.regex.Pattern.compile("(a|b)+").matcher("ab").matches();
+                new java.math.BigDecimal("1.5").toPlainString();
+                java.util.stream.IntStream.range(0, 3).mapToObj(i -> "x" + i).toList();
+                new java.util.concurrent.ConcurrentSkipListMap<String, String>().put("a", "b");
+            }
             default -> { }
         }
     }
 
     public static void main(String[] args) throws Exception {
         out = new PrintStream(new FileOutputStream(java.io.File.createTempFile("deep", ".txt")), true);
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < Integer.parseInt(args[2]); i++) {
             Thread deep = new Thread(null, () -> {
                 try { recurse(args[0]); } catch (StackOverflowError e) { }
             }, "deep", Long.parseLong(args[1]));

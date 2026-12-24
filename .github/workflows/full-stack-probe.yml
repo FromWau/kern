@@ -13,27 +13,37 @@ jobs:
   probe:
     name: Probe ${{ matrix.runner }}
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     steps:
       - uses: actions/checkout@v7
       - shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          "CPU: $((Get-CimInstance Win32_Processor).Name)"
+          $cpu = (Get-CimInstance Win32_Processor).Name
+          "CPU: $cpu"
+          if ($cpu -notmatch 'INTEL') { exit 0 }
           & "$env:JAVA_HOME_17_X64\bin\javac.exe" -d out .github/probe/FullStack.java
-          foreach ($jdk in $env:JAVA_HOME_17_X64, $env:JAVA_HOME_25_X64) {
-            foreach ($work in 'none', 'throw', 'format', 'write', 'lock') {
-              foreach ($stack in 250000, 600000) {
-                $ends = 1..6 | ForEach-Object {
-                  $null = & "$jdk\bin\java.exe" -Xmx256m -cp out FullStack $work $stack 2>&1
-                  $LASTEXITCODE
-                }
-                "RESULT $(Split-Path (Split-Path $jdk) -Leaf) $work $stack exits: $($ends -join ' ')"
-              }
+          function Probe($jdk, $work, $stack, $rounds, $flags) {
+            $ends = 1..20 | ForEach-Object {
+              $null = & "$jdk\bin\java.exe" -Xmx256m @flags -cp out FullStack $work $stack $rounds 2>&1
+              $LASTEXITCODE
+            }
+            $died = ($ends | Where-Object { $_ -eq -1073741571 }).Count
+            "RESULT $(Split-Path (Split-Path $jdk) -Leaf) $work $stack x$rounds $flags died $died of 20"
+          }
+          foreach ($stack in 250000, 600000) {
+            foreach ($jdk in $env:JAVA_HOME_17_X64, $env:JAVA_HOME_21_X64, $env:JAVA_HOME_25_X64) {
+              foreach ($work in 'none', 'lock', 'load', 'throw') { Probe $jdk $work $stack 1 @() }
+              Probe $jdk 'load' $stack 5 @()
+            }
+            foreach ($flags in @('-XX:StackShadowPages=40'), @('-XX:StackYellowPages=7'), @('-XX:StackRedPages=5'), @('-Xint')) {
+              Probe $env:JAVA_HOME_17_X64 'lock' $stack 1 $flags
+              Probe $env:JAVA_HOME_17_X64 'load' $stack 1 $flags
+              Probe $env:JAVA_HOME_25_X64 'load' $stack 1 $flags
             }
           }
           exit 0
