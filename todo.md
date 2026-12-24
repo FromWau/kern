@@ -34,8 +34,8 @@ review reports, and the probes. See its README.
 
 ### Do this first, in this order
 
-1. The decisions are all made (list below). The `@Volatile` fields become atomics (end of this file), then the full gate
-   (command below), a review by someone who did not write it until a round finds nothing big, and a push.
+1. The decisions are all made (list below), but for two small ones about `@Volatile` (end of this file). Next the full
+   gate (command below), a review by someone who did not write it until a round finds nothing big, and a push.
 2. Look at macOS CI. `fs` for macOS does not compile on Linux (the `openat` cinterop is skipped although the build says
    SUCCESSFUL), so macOS CI is its only proof.
 3. A third blind QA round of `logger`.
@@ -451,11 +451,21 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
 
 ### `@Volatile` fields become atomics (the owner's preference, 2026-12-24)
 
-New code uses `kotlin.concurrent.atomics`, never `@Volatile`. Still there: 72 in main source sets, mostly `logger`, then
-`process-test`, `process`, `logger-file`, `terminal`, `fs` and `path`; 11 in tests. Not a plain rename in `logger`: some
-are written with a full heap or stack, so each atomic must exist before that, and `LoggerLoadingJvmTest`,
-`FullHeapJvmTest` and the cold tests must stay green. Measure the log call before and after. **Decided: A** (2026-12-24): all of
-them, as a change of its own after W9, W10, W3b and W3c, before the independent review.
+**Decided: A** (2026-12-24): all of them. **Built, not yet reviewed**: `13e52549` to `9354cf7d` on `dev`. New code uses
+`kotlin.concurrent.atomics`, never `@Volatile`. The fields that load `logger` and `logger-file` on the JVM are guarded
+by a lock instead: on JDK 17 the first atomic made on a full stack broke `AtomicReference` for the whole program.
+
+Two fields are left, both the owner's to decide:
+
+- [ ] `Path.parsedPath` (`path`): an atomic makes each `Path` 48 bytes instead of 32, and making one 6 ns instead of 2
+  (`parentOrNull` 12 instead of 7.5). Parsing one costs 62 ns either way. Recommended: leave it.
+- [ ] `InstalledSink.failedWithoutRoom` (`logger`): counts a failed log call where a full stack has no room for a call.
+  As an atomic, 2 of 20,000 overflows threw out of the log call; as a field none did. Recommended: leave it.
+
+Measured, three rounds in turns at load 5 to 10, so rough: a call that no sink takes went from 0.58 to 0.77 ns, in every
+round. The other log calls and the drain show no clear change.
+
+- [ ] Whether 0.2 ns for a filtered call is fine. Recommended: yes.
 
 ### `process`: ending after a stop signal can wait for the app's own C output (by reading, not reproduced)
 
