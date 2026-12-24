@@ -19,7 +19,7 @@ private fun returns(block: () -> Unit): Boolean = js("(() => { try { block(); re
 // Mocha has every error keep its whole stack trace, which takes milliseconds this deep. 10 is Node's own limit.
 private fun keepShortStackTraces(): Unit = js("{ Error.stackTraceLimit = 10; }")
 
-class FullStackWebTest {
+class FullStackNodeTest {
     // In a process of its own, as no other test may have used the logger there.
     @Test
     fun `a logger first used on a full stack works from then on`() = inChild(First.LOG)
@@ -85,7 +85,7 @@ class FullStackWebTest {
     private fun inChild(first: First) {
         when (childOf) {
             "" -> {
-                val child = runInChild(first.name, "FullStackWebTest", STACK_KILOBYTES)
+                val child = runInChild(first.name, "FullStackNodeTest", STACK_KILOBYTES)
                 assertFalse(child.hasFailed, child.output)
             }
             first.name -> useOnFullStack(first)

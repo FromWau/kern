@@ -19,7 +19,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Runs under Node, where the test task's output is captured rather than a terminal. */
-class PlatformWebTest {
+class PlatformNodeTest {
 
     @Test
     fun `writes to both streams land`() {

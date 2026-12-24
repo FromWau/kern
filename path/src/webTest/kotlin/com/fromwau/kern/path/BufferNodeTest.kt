@@ -6,7 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
-class NodeBufferTest {
+class BufferNodeTest {
     @Test
     fun `a Buffer from Node keeps bytes that are not UTF-8`() {
         val name = bufferOf("636166e9").toOsString()

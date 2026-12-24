@@ -28,7 +28,7 @@ import kotlinx.io.writeString
 
 // One folder per test process, so two concurrent runs, such as jvmTest beside linuxX64Test, never share files. It
 // sits directly in the temp directory, so the last cleanup leaves nothing behind.
-private val runDir: Path = scratchDir()
+private val runDir: Path by lazy { scratchDir() }
 
 /** A fresh, empty directory under this test process's run folder. Delete it with [deleteTree] in an `@AfterTest`. */
 internal fun newTempDir(): Path = (runDir / Uuid.random().toString()).also(::createDirectoriesRaw)

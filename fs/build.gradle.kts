@@ -132,6 +132,11 @@ plugins.withType<WasmNodeJsPlugin> { the<WasmNodeJsEnvSpec>().version = nodeWith
 wasiTestPreopen()
 
 tasks.withType<KotlinJsTest>().configureEach {
+    // A browser has no files, so every other test would fail on its scratch folder.
+    if (name.endsWith("BrowserTest")) {
+        filter.includeTestsMatching("*.BrowserGateTest.*")
+        filter.excludeTestsMatching("*.on Node the gate lets a path through*")
+    }
     // node:ffi warns that it is experimental on first use.
     nodeJsArgs += "--disable-warning=ExperimentalWarning"
     // Node awaits it before it loads the tests, so none of them is timed while Python starts.

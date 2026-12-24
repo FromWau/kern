@@ -1,8 +1,16 @@
+import java.util.concurrent.atomic.AtomicBoolean
+import org.gradle.api.GradleException
 import org.gradle.api.NamedDomainObjectContainer
+import org.gradle.api.Project
+import org.gradle.api.logging.StandardOutputListener
 import org.gradle.api.plugins.ExtensionAware
+import org.gradle.kotlin.dsl.withType
+import org.jetbrains.kotlin.gradle.ExperimentalJsTestDsl
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSet
+import org.jetbrains.kotlin.gradle.targets.js.dsl.KotlinJsTargetDsl
+import org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest
 
 /**
  * Every target, for a module with no platform code of its own: its common code behaves alike on every target of one
@@ -23,24 +31,74 @@ fun KotlinMultiplatformExtension.kernEveryTarget() {
     kernWebTargets()
 }
 
-/** JS, Wasm and WASI, for the browser and Node.js: JS and Wasm tests run on Node.js, WASI's on wasmtime. */
+/** JS, Wasm and WASI, for the browser and Node.js: JS and Wasm tests run on both, WASI's on wasmtime. */
 fun KotlinMultiplatformExtension.kernWebTargets() {
     jsAndWasm()
     wasiOnWasmtime()
 }
 
+/**
+ * The browser engines `-Pkern.browsers=chromium,firefox,webkit` names for the JS and Wasm tests. None by default: each
+ * is a download of several hundred megabytes.
+ */
+private fun Project.testBrowsers(): Set<String> =
+    providers.gradleProperty("kern.browsers").orNull.orEmpty().split(',').filter(String::isNotBlank).toSet()
+
 private fun KotlinMultiplatformExtension.jsAndWasm() {
-    // Tests run on Node.js only: the browser targets share every line of web code with it, and a browser test
-    // task needs a browser installed.
-    js {
-        browser { testTask { enabled = false } }
-        nodejs()
+    js { onNodeAndInBrowsers() }
+    wasmJs { onNodeAndInBrowsers() }
+}
+
+@OptIn(ExperimentalJsTestDsl::class)
+private fun KotlinJsTargetDsl.onNodeAndInBrowsers() {
+    val browsers = project.testBrowsers()
+    // By name: a `...NodeTest` drives Node.js itself, a `...BrowserTest` pins what only a browser does.
+    nodejs { testRuns.getByName("test").filter { excludeTestsMatching("*BrowserTest.*") } }
+    browser {
+        testRuns.getByName("test").filter { excludeTestsMatching("*NodeTest.*") }
+        test {
+            // Declared where none is to run too: Kotlin's npm lock file holds the packages of whatever is declared.
+            if (browsers.isEmpty()) chromium()
+            for (browser in browsers) {
+                when (browser) {
+                    "chromium" -> chromium()
+                    "firefox" -> firefox()
+                    "webkit" -> webkit()
+                    else -> error("-Pkern.browsers: no engine $browser, only chromium, firefox and webkit")
+                }
+            }
+            // Kotlin's default is a new folder of some 35 MB in the temp folder for each run, which nothing deletes.
+            val profiles = project.layout.buildDirectory.dir("browser-data/${this@onNodeAndInBrowsers.name}")
+            browserRunners.configureEach { browserDataDir.set(profiles.map { it.dir(name) }) }
+        }
     }
-    wasmJs {
-        browser { testTask { enabled = false } }
-        nodejs()
+    project.tasks.withType<KotlinJsTest>()
+        .named { it == "${name}BrowserTest" }
+        .configureEach { failWhereTestsDidNotLoad() }
+    if (browsers.isEmpty()) {
+        // Not `enabled = false`, which would take their packages out of the lock file.
+        project.tasks
+            .matching { it.name.isOfBrowserTests() }
+            .configureEach { onlyIf("-Pkern.browsers names one") { false } }
     }
 }
+
+/**
+ * Fails a browser test run whose tests did not all load. Kotlin's runner only prints that, runs those that loaded
+ * before, often none, and passes.
+ */
+private fun KotlinJsTest.failWhereTestsDidNotLoad() {
+    val unloaded = AtomicBoolean()
+    doFirst {
+        val listener = StandardOutputListener { if ("Failed to load Kotlin" in it) unloaded.set(true) }
+        logging.addStandardOutputListener(listener)
+        logging.addStandardErrorListener(listener)
+    }
+    doLast { if (unloaded.get()) throw GradleException("$path: tests did not load, see the error printed above") }
+}
+
+private fun String.isOfBrowserTests(): Boolean =
+    startsWith("kotlinInstallPlaywright") || endsWith("BrowserTest") || startsWith("prepareWebpackBundleForKotlin")
 
 /** kern:logger's targets on top of the kern-module convention's, which kern:logger-test shares. */
 fun KotlinMultiplatformExtension.kernLoggerTargets() {

@@ -10,7 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
 
-// A browser is Node with no process global, which is what isNode() reads; the test puts it back before it ends.
+// On Node too: without the process global, which is what isNode() reads, it answers as a browser does.
 class BrowserHelpersTest {
     @Test
     fun `chmod and setModifiedAt answer Unsupported Browser where there is no Node`() {
@@ -32,7 +32,7 @@ private inline fun <T> withoutNode(block: () -> T): T {
     }
 }
 
-private fun hideProcess(): JsAny =
-    js("(() => { const p = globalThis.process; globalThis.process = undefined; return p })()")
+private fun hideProcess(): JsAny? =
+    js("(() => { const p = globalThis.process; globalThis.process = undefined; return p || null })()")
 
-private fun restoreProcess(process: JsAny): Unit = js("globalThis.process = process")
+private fun restoreProcess(process: JsAny?): Unit = js("globalThis.process = process")

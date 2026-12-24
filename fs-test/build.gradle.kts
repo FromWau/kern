@@ -92,6 +92,8 @@ wasiTestPreopen()
 // Node runs on the build host, and a Windows host has no mkfifo command to make a FIFO with.
 val hostHasMkfifo = !providers.systemProperty("os.name").get().startsWith("Windows")
 tasks.withType<KotlinJsTest>().configureEach {
+    // A browser has no files, so every other test would fail on its scratch folder.
+    if (name.endsWith("BrowserTest")) filter.includeTestsMatching("*.BrowserHelpersTest.*")
     if (!hostHasMkfifo) filter.excludeTestsMatching("com.fromwau.kern.fs.test.MkfifoTest")
     // node:ffi warns that it is experimental on first use.
     nodeJsArgs += "--disable-warning=ExperimentalWarning"

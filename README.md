@@ -65,14 +65,15 @@ Every kern function that returns a value marks it as one to use. With Kotlin's r
 `Result` warns. `onSuccess`, `onError`, `bind`, `collect` and the `result-test` assertions are exempt. See
 [must-use results](result/README.md#must-use-results).
 
-**Targets:** JVM, Android and linuxX64 in a local build, and the web (JS and Wasm, tested on Node.js, and WASI,
-tested on wasmtime) where a module has code for it. A release also publishes the targets kern's CI tests on GitHub
-Actions, where a module has code for them: linuxArm64, Windows native (mingwX64), and macOS, iOS, tvOS and watchOS.
+**Targets:** JVM, Android and linuxX64 in a local build, and the web (JS and Wasm, tested on Node.js and in Chromium,
+Firefox and WebKit, and WASI, tested on wasmtime) where a module has code for it. A release also publishes the targets
+kern's CI tests on GitHub Actions, where a module has code for them: linuxArm64, Windows native (mingwX64), and macOS,
+iOS, tvOS and watchOS.
 These modules differ:
 
 - `result`, `result-test`, `result-coroutines`, `text`, `fuzzy` and `number` build every Kotlin target that is not
-  deprecated. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64, Node.js for JS and
-  Wasm, and wasmtime for WASI.
+  deprecated. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64, Node.js and the
+  browsers for JS and Wasm, and wasmtime for WASI.
 - `logger-slf4j` builds for the JVM and Android only.
 - `exec`, `exec-coroutines`, `exec-test` and `socket` build for the JVM, linuxX64 and linuxArm64 only.
 - `fs` and `fs-test` build the web targets too, and make files on Node.js and under WASI, in the folders the host
@@ -81,7 +82,9 @@ These modules differ:
 - `process` has no Apple targets, and `permissions` no iOS ones.
 
 A local build leaves the extra targets off; one line in `gradle.properties` turns each group on:
-`kern.linuxArm64Target=true`, `kern.mingwTarget=true` or `kern.appleTargets=true`.
+`kern.linuxArm64Target=true`, `kern.mingwTarget=true` or `kern.appleTargets=true`. The browser tests need a download
+of several hundred megabytes for each engine, so they run only when asked for:
+`./gradlew jsBrowserTest wasmJsBrowserTest -Pkern.browsers=chromium,firefox,webkit`.
 
 ## Requirements
 

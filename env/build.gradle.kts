@@ -83,6 +83,8 @@ tasks.withType<KotlinNativeSimulatorTest>().configureEach {
     environment("SIMCTL_CHILD_KERN_ENV_EQ", withEquals)
 }
 tasks.withType<KotlinJsTest>().configureEach {
+    // A browser has no environment to set them in; VariablesBrowserTest pins that.
+    if (name.endsWith("BrowserTest")) filter.excludeTestsMatching("*.a variable this process started with is read*")
     environment("KERN_ENV_PROBE", probe)
     environment("KERN_ENV_EQ", withEquals)
 }

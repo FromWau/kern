@@ -194,6 +194,33 @@ jobs:
             **/build/test-results/
           retention-days: 14
 
+  # One job per engine, so each is its own check. Ladybird is missing: Kotlin runs its browser tests through Playwright,
+  # which has no Ladybird.
+  browsers-x64:
+    name: JS and wasmJs in ${{ matrix.browser }} (x64)
+    needs: warm-up-x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-build
+      # Gradle downloads the browser, but not the system libraries it needs.
+      - run: ./gradlew kotlinNpmInstall
+      - run: build/js/node_modules/.bin/playwright install-deps ${{ matrix.browser }}
+      - run: ./gradlew jsBrowserTest wasmJsBrowserTest -Pkern.browsers=${{ matrix.browser }} --continue
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() && !env.ACT }}
+        with:
+          name: reports-linux-x64-${{ matrix.browser }}
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 14
+
   wasmtime-x64:
     name: WASI on wasmtime (x64)
     needs: warm-up-x64

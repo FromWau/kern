@@ -20,7 +20,7 @@ import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 
 /** What a wait for the console of a real Node.js program says, by what reads the pipe behind it. */
-class NodePipeWebTest {
+class PipeNodeTest {
     // Far more than a pipe holds, and fewer than a sink's queue drops.
     private val lines = List(5_000) { "line $it ${"x".repeat(200)}" }
 
@@ -32,7 +32,7 @@ class NodePipeWebTest {
         check: (PipedResult) -> Unit,
     ): TestResult = runTest {
         when (childOf) {
-            "" -> check(runPiped(name, "NodePipeWebTest", reader))
+            "" -> check(runPiped(name, "PipeNodeTest", reader))
             name -> {
                 reportToParent("begins")
                 before()

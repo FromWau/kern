@@ -446,13 +446,19 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
   be tested via CI". A target Kotlin deprecates is dropped in that upgrade.
   - Decided, Q1 A: an Apple device target counts as tested when CI links it and its simulator twin runs.
   - **Q2 decided** (2026-12-24), owner: "web targets are for every major browser engine. so chromium, gecko and (if we
-    have time webkit and maybe even ladybird)". JS and Wasm tests run on Node.js and in the browsers, through Kotlin's
-    experimental Playwright DSL, in CI's Linux job; off by default elsewhere.
+    have time webkit and maybe even ladybird)". **Built**: `-Pkern.browsers=chromium,firefox,webkit` runs the JS and Wasm
+    tests in them, through Kotlin's experimental Playwright DSL; off by default. CI has one Linux job per engine. A
+    `...NodeTest` runs on Node.js only, a `...BrowserTest` in browsers only; `fs` and `fs-test` run only their test that a
+    browser has no files. WebKit needs Ubuntu's libraries, so it runs in CI, not on Arch.
+  - [ ] Ladybird (alpha since 2026-11-23) has WebDriver, but Playwright and so Kotlin's DSL do not drive it: it needs a
+    runner of our own.
+  - [ ] Kotlin's browser runner prints "Failed to load Kotlin ... tests entry point" and passes with the tests that loaded
+    before, often none. `failWhereTestsDidNotLoad` in `KernTargets.kt` fails the task on that line. Report it to JetBrains.
   - To decide, one at a time. Q3: which modules stay narrow on purpose.
     Q4: Android host tests or the emulator. Q5: `iosX64`, which no module builds and which needs an Intel macOS runner
     (`macos-26-intel`, `macos-15-intel`). Q6: the gaps without a stated reason.
-  - Gaps counted on 2026-12-16, before the logger work, so count again first: `iosX64` nowhere; d8 nowhere; browser test
-    tasks off; Android only compiled in 22 modules; tvOS and watchOS missing in 11 modules with Apple code; `process`
+  - Gaps counted on 2026-12-16, before the logger work, so count again first: `iosX64` nowhere; d8 nowhere;
+    Android only compiled in 22 modules; tvOS and watchOS missing in 11 modules with Apple code; `process`
     without Apple; the logger family without WASI; logger-sentry's Apple tests not linked; fs-coroutines, logger-file and
     permissions without web; exec and socket Linux only; ffm JVM only.
 - **169, env's Android JNI to FFM** once Android offers `java.lang.foreign` (owner: FFI is preferred over JNI). The native
@@ -493,10 +499,9 @@ Left from the ninth review:
   and no longer to `onReport`, where the host goes on after the error, as a browser does. Clearing it at each task, as
   before, let `onReport` call itself.
 
-- [ ] **A browser app on JS cannot bundle `host`, `terminal` or `dirs`, nor what is built on them**: webpack ends with
-  "Can't resolve 'os'" (`fs`, `tty`), as `require('os')` stands in their main code as text. Reproduced with webpack on
-  `kern-host.js` and `kern-env.js` alone (2026-12-24); `kern-text.js` bundles. No test bundles for a browser, see Q2 of
-  176. Next: a test that bundles, seen failing, then the fix.
+- [x] **A browser app on JS could not bundle `host`, `terminal` or `dirs`, nor what is built on them**: webpack ended
+  with "Can't resolve 'os'", as `require('os')` stood in their main code as text. **Fixed**: `nodeModuleOrNull` in `host`
+  is the one place that loads a Node module, by a name no bundler reads. The browser tests bundle every module.
 - [ ] On Windows a full stack can end the whole program (exit -1073741571, `STATUS_STACK_OVERFLOW`), with no error to
   catch. Seen once in CI (run 51585881335, `ColdStackOverflowJvmTest` on JDK 25 and `NewProcessJvmTest` on JDK 17). Plain
   Java with no kern code does it too (probe in 6d875548, since removed), only on Intel runners and only where

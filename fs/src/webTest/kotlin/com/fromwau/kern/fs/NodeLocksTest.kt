@@ -177,4 +177,6 @@ private external interface PythonLocks : JsAny {
     fun free()
 }
 
-private val pythonLocks: PythonLocks = js("globalThis.kernPythonLocks")
+private val pythonLocks: PythonLocks by lazy { pythonLocks() }
+
+private fun pythonLocks(): PythonLocks = js("globalThis.kernPythonLocks")

@@ -26,7 +26,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 
 /** What a flush or close says of console lines that Node.js has taken but not written yet. */
-class NodeHandoverTest {
+class HandoverNodeTest {
     private val reports = Reports()
     private val logger = testLogger(reports)
     private val log = logger.tag("app")

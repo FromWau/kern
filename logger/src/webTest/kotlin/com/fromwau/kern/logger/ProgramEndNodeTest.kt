@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
  * How long a Node.js program that never closes its logger goes on after its main, each in a process of its own. A
  * test's `program` is that main: its runner ends the process no sooner than Node.js does by itself.
  */
-class ProgramEndWebTest {
+class ProgramEndNodeTest {
     private val retry = SinkFailure.Retry(100.milliseconds)
 
     /** What [program] printed of its writes, once its process has ended by itself. */
@@ -24,7 +24,7 @@ class ProgramEndWebTest {
             if (childOf == name) program()
             return null
         }
-        val child = runInChild(name, "ProgramEndWebTest")
+        val child = runInChild(name, "ProgramEndNodeTest")
         assertFalse(child.hasFailed, child.output)
         return child.output.lines().map { it.trim() }.filter { it.startsWith("write ") }
     }
