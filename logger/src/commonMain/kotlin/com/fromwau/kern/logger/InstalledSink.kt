@@ -1183,22 +1183,26 @@ public class InstalledSink internal constructor(
      * Waits for a retry, unless a close gave up on the queue while this write ran: then the entries that just failed
      * are its drop, dropped and settled here.
      */
-    private fun beginRetryWait(batch: Batch): Boolean = lock.withLock {
-        if (closeGaveUpSince(batch.abandonsBefore)) {
-            loseAll(batch, byClose = true)
-            true
-        } else {
-            batch.retryAt = TimeSource.Monotonic.markNow() + nextPause()
-            retryWaiting = batch
-            false
+    private fun beginRetryWait(batch: Batch): Boolean {
+        // Before lock, as it takes lifeLock. A removal that comes later wakes the worker, which starts the pauses over.
+        val isDraining = drainingDeadline() != null
+        return lock.withLock {
+            if (closeGaveUpSince(batch.abandonsBefore)) {
+                loseAll(batch, byClose = true)
+                true
+            } else {
+                batch.retryAt = TimeSource.Monotonic.markNow() + nextPause(isDraining)
+                retryWaiting = batch
+                false
+            }
         }
     }
 
     /** How long to wait for the retry after the failure that is now counted. Guarded by [lock]. */
-    private fun nextPause(): Duration {
+    private fun nextPause(isDraining: Boolean): Duration {
         if (onFailure !is SinkFailure.Retry || onFailure.atMost == null) return onFailure.backoff
         // A flush or close has only so much time, and so has a removed sink.
-        if (waiters.load() > 0 || drainingDeadline() != null) failedInARow.store(0)
+        if (waiters.load() > 0 || isDraining) failedInARow.store(0)
         return onFailure.pauseAfter(failedInARow.fetchAndAdd(1), spread = Random.nextDouble())
     }
 
