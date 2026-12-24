@@ -39,7 +39,11 @@ review reports, and the probes. See its README.
    - **Sixth review** (2026-12-24, `00574922..3286ae1e`, so W5 to W10, W3b, W3c and the atomics): nothing critical, three
      important findings and four minor ones, all seven fixed on `dev`. The important ones: a blocking flush on JS and
      Wasm made the pause of `Retry` grow, a worker that failed after a partial rejection counted the taken entries as
-     lost, and a failed log call could throw on a full stack. These fixes are not reviewed yet.
+     lost, and a failed log call could throw on a full stack. All seven are fixed.
+   - **Seventh review** (2026-12-24, those fixes): one important find, a regression of theirs, fixed: a sink whose
+     `Rejected.entries` throws when read got stuck for good, and `flush` threw on JS. The list is now read once, right
+     after the call. Left: nothing tests the lock order in `beginRetryWait`; on a thread of the app the mark
+     `isReporting` can stay set after a full stack or heap (`failures.md` says so).
 2. Look at macOS CI. `fs` for macOS does not compile on Linux (the `openat` cinterop is skipped although the build says
    SUCCESSFUL), so macOS CI is its only proof.
 3. A third blind QA round of `logger`.
@@ -83,7 +87,7 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
   With `LeastSevere` the wrong count (1 run in 5 on the first machine) never showed on this one, before or after.
 - **A line neither written nor counted**, and the call throws: only with compiler flags that force the frame of
   `Logger.logEntry` to end, 6 of 24 JVMs, 0 of 24 without. Left: its `catch` is gone with the frame.
-- **`Logger.logEntry` must stay small** (49 bytes of bytecode since the split into `logOrCount`): HotSpot inlines no
+- **`Logger.logEntry` must stay small** (about 68 bytes of bytecode): HotSpot inlines no
   method above 325, and a filtered call then gets 2.5 times slower.
 - **`awaitFlushed` and `awaitClosed` with no byte of heap free** can still lose the coroutine that calls them, by
   exclusion inside the coroutine library; `full-memory.md` says so. `flush` and `close` are not affected.
