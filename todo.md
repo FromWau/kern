@@ -489,6 +489,13 @@ Left from the ninth review:
   and no longer to `onReport`, where the host goes on after the error, as a browser does. Clearing it at each task, as
   before, let `onReport` call itself.
 
+- [ ] On Windows a full stack can end the whole program (exit -1073741571, `STATUS_STACK_OVERFLOW`), with no error to
+  catch. Seen once in CI (run 51585881335, `ColdStackOverflowJvmTest` on JDK 25 and `NewProcessJvmTest` on JDK 17). Plain
+  Java with no kern code does it too (probe in 6d875548, since removed), only on Intel runners and only where
+  the stack fills several times: 65 of 160 runs on JDK 17, 58 of 160 on JDK 21, 0 of 160 on JDK 25, on 8 Intel machines;
+  never on the 9 AMD ones of the first probe. Open: why JDK 25 did it in the logger's test, whether a stack setting of
+  Java's helps, and what the two tests do on such a runner (asked).
+
 ### Text keeps a lone surrogate (S1, the owner's decision, 2026-12-24)
 
 - [x] **Decided: B, and built.** Text written as UTF-8 keeps half of a surrogate pair as its three WTF-8 bytes
