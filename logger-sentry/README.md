@@ -73,9 +73,12 @@ for Apple but runs none of its tests there.
 
 Add the sink only while Sentry runs, as [consent](#consent) shows. Then nothing fails.
 
-Otherwise some writes fail. That happens until `Sentry.init` has run, after `Sentry.close()`, and on a target where
-Sentry does nothing. There every write of an entry that reaches a destination fails with `SinkError.Dropped`,
-carrying `SentryError.NotEnabled`.
+Otherwise every write of an entry that reaches a destination fails, carrying `SentryError.NotEnabled`:
+
+- Until `Sentry.init` has run and after `Sentry.close()` with `SinkError.Dropped`, so `Retry` waits for Sentry to start.
+- On a target where Sentry does nothing with `SinkError.Rejected`, which `Retry` does not wait for.
+
+With the default `onFailure`, and on such a target with any:
 
 - Those entries are dropped and counted in `health.dropped`, so a flush or close reports them as lost.
 - If entries were dropped, the logger's own `WARN` entry comes before the sink's first write after Sentry starts:

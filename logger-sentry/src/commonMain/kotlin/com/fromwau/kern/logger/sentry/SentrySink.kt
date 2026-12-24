@@ -47,9 +47,10 @@ public sealed interface SentryError : ResultError {
  * An entry takes at most 8 KiB on an event and on a log and 2 KiB on a breadcrumb; over that, the longest values are
  * cut first.
  *
- * Until `Sentry.init` has run, after `Sentry.close()`, and on a target without a Sentry SDK, a write that reaches a
- * destination fails with [SinkError.Dropped] carrying [SentryError.NotEnabled]. So add the sink once Sentry runs,
- * and remove it before Sentry closes, as when the user grants and revokes consent.
+ * Until `Sentry.init` has run and after `Sentry.close()`, a write that reaches a destination fails with
+ * [SinkError.Dropped] carrying [SentryError.NotEnabled]. On a target without a Sentry SDK, where [sendsHere] is false,
+ * it fails with [SinkError.Rejected], so [SinkFailure.Retry] does not wait for what cannot come. So add the sink once
+ * Sentry runs, and remove it before Sentry closes, as when the user grants and revokes consent.
  *
  * @param name names the sink in errors and health; unique within a logger's config.
  * @param events the least severe entry sent as an event; `OFF` sends none.
@@ -82,6 +83,8 @@ public class SentrySink(
         val toBreadcrumb = entry.level.reaches(breadcrumbs)
         val toLog = entry.level.reaches(logs)
         if (!toEvent && !toBreadcrumb && !toLog) return Ok(Unit)
+        // No Sentry.init helps there, so nothing may wait for one.
+        if (!sendsHere) return Err(SinkError.Rejected(SentryError.NotEnabled))
         if (!Sentry.isEnabled()) return Err(SinkError.Dropped(SentryError.NotEnabled))
 
         val sent = SentryEntry(entry, tags, user)

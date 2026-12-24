@@ -34,8 +34,8 @@ review reports, and the probes. See its README.
 
 ### Do this first, in this order
 
-1. The decision W3c (list below), one at a time, and build each. Then the full gate (command below), a
-   review by someone who did not write it until a round finds nothing big, and a push.
+1. The decisions are all made (list below). The `@Volatile` fields become atomics (end of this file), then the full gate
+   (command below), a review by someone who did not write it until a round finds nothing big, and a push.
 2. Look at macOS CI. `fs` for macOS does not compile on Linux (the `openat` cinterop is skipped although the build says
    SUCCESSFUL), so macOS CI is its only proof.
 3. A third blind QA round of `logger`.
@@ -120,8 +120,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   and the next go out at once. Built and reviewed. Two questions came out of it:
   - **W3b: A** (2026-12-24). `SinkError.Rejected(error, entries = null)`: with `entries` only those of the call are lost
     and counted, the others count as written. Built, not yet reviewed.
-  - **W3c:** `SentrySink` where `sendsHere` is false fails every write for good, so with `Retry` its queue waits for ever.
-    Return `Rejected` there?
+  - **W3c: A** (2026-12-24). Where `sendsHere` is false, `SentrySink` returns `Rejected(NotEnabled)`, so `Retry` waits for
+    nothing. Built, not yet reviewed.
 - **W4: A** (2026-12-23). No new API; `sinks.md` shows `installed.close(Duration.ZERO)` before the removal. Such a close
   first tried to send once or twice more; since `b7493cc8` it writes nothing that was queued. Done.
 - **W5: A** (2026-12-24). `DropPolicy.Wait` waits on an interrupted thread too, up to `max`, and the thread keeps its
@@ -142,7 +142,6 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
 
 Still open:
 
-- W3c, above.
 - Settled, no question: the burst loss of `FileSink` (L4, L5 and the `Wait` recipe in the README), `fields { }` on one
   thread at a time (the fixed form), U+202E (L8).
 - To build without asking:
