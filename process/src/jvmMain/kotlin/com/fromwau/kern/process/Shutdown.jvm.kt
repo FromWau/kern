@@ -8,6 +8,7 @@ import com.fromwau.kern.result.map
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
 import sun.misc.Signal
@@ -17,15 +18,9 @@ private val requested = AtomicBoolean(false)
 private val handlerThread = AtomicReference<Thread?>(null)
 private val handlerDone = CountDownLatch(1)
 
-@Volatile
-private var handlerExitCode = 0
-
-@Volatile
-private var threadsAtRequest: Set<Thread> = emptySet()
-
-@Volatile
-private var threadsAtKernExit: Set<Thread> = emptySet()
-
+private val handlerExitCode = AtomicInteger(0)
+private val threadsAtRequest = AtomicReference<Set<Thread>>(emptySet())
+private val threadsAtKernExit = AtomicReference<Set<Thread>>(emptySet())
 private val kernExitThread = AtomicReference<Thread?>(null)
 
 /** The shutdown hook the last install created, for tests to check it is registered only when the install succeeded. */
@@ -103,7 +98,7 @@ private fun onSignal(
         {
             // Even when printing what the handler threw fails, the process must still end with the request's code.
             exitAfterHandler(request, onRequest) { exitCode ->
-                handlerExitCode = exitCode
+                handlerExitCode.set(exitCode)
                 handlerDone.countDown()
                 exitProcess(exitCode)
             }
@@ -119,7 +114,7 @@ private fun onSignal(
 
 private fun onStopSignal(stop: RecordedStop, request: ShutdownRequest) {
     // Set before the request is visible, so the hook never sees a request without it.
-    threadsAtRequest = Thread.getAllStackTraces().keys
+    threadsAtRequest.set(Thread.getAllStackTraces().keys)
     stop.onRequest(request)?.let(Runtime.getRuntime()::halt)
     val exit = Thread({ exitOnceMainReturned(stop.exitCodeFor(request)) }, "kern stop exit")
     exit.isDaemon = true
@@ -132,7 +127,7 @@ private fun exitOnceMainReturned(exitCode: Int) {
     // The launcher's DestroyJavaVM thread appears only once main has returned, to wait for the non-daemon threads.
     while (liveThreads().none { it.isDestroyJavaVm() }) Thread.sleep(50)
     // No hook runs before this exit starts, so every thread alive now is the app's own and is cut off.
-    threadsAtKernExit = Thread.getAllStackTraces().keys
+    threadsAtKernExit.set(Thread.getAllStackTraces().keys)
     exitProcess(exitCode)
 }
 
@@ -146,7 +141,7 @@ private fun endStopped(stop: RecordedStop) {
         // Hooks start during the exit, so threads running before it are cut off. For an exit another thread started,
         // the request is the latest point known to come before it, and daemon pools started since must not hang it.
         val kernExit = ending === kernExitThread.get()
-        val earlier = if (kernExit) threadsAtKernExit else threadsAtRequest
+        val earlier = (if (kernExit) threadsAtKernExit else threadsAtRequest).get()
         Thread.getAllStackTraces()
             .keys
             .filter { it !== ending && it !== Thread.currentThread() && it !in earlier && (kernExit || !it.isDaemon) }
@@ -184,8 +179,8 @@ private fun awaitHandler() {
         when (handlerThread.get()?.exitRole()) {
             ExitRole.Owner -> return
             // Done: kern's own exit lost to another one. Not done: the handler's own exit lost, and the other one wins.
-            ExitRole.Blocked -> if (handlerDone.count == 0L) Runtime.getRuntime().halt(handlerExitCode) else return
-            null -> if (handlerDone.await(50, TimeUnit.MILLISECONDS)) Runtime.getRuntime().halt(handlerExitCode)
+            ExitRole.Blocked -> if (handlerDone.count == 0L) Runtime.getRuntime().halt(handlerExitCode.get()) else return
+            null -> if (handlerDone.await(50, TimeUnit.MILLISECONDS)) Runtime.getRuntime().halt(handlerExitCode.get())
         }
     }
 }
