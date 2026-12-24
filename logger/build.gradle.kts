@@ -78,8 +78,8 @@ kotlin {
             // health.
             api(project(":result"))
             api(libs.kotlinx.coroutines.core)
-
-            implementation(project(":terminal"))
+            // api: a LogFormat may return Styled text, and LogLevel.style is a Style.
+            api(project(":terminal"))
 
             implementation(libs.kotlinx.atomicfu)
             implementation(libs.kotlinx.datetime)

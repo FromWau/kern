@@ -6,14 +6,18 @@ package com.fromwau.kern.logger
  * lambda:
  *
  * ```kotlin
- * import com.fromwau.kern.terminal.escapeControls   // needs the dependency com.fromwau.kern:terminal
+ * import com.fromwau.kern.terminal.escapeControls
  *
  * val short = LogFormat { entry -> "${entry.level} ${entry.message.escapeControls()}" }
+ * val coloured = LogFormat { entry -> entry.level.style("${entry.level}") + " ${entry.message.escapeControls()}" }
  * ```
  *
+ * A console sink writes the styles of a [com.fromwau.kern.terminal.Styled] line as colour, where its [ColorMode] says
+ * so. Every other sink gets the text without them, and a [String] is never coloured.
+ *
  * The line holds only what you put in it, so write [LogEntry.fields], [LogEntry.throwable] and [LogEntry.error] too, or
- * they are lost. The sink adds one line break after it and changes nothing else: [SinkConfig.timestamp] and [ColorMode]
- * have no effect on it. Keep [com.fromwau.kern.terminal.escapeControls] around text you do not control, or a line
+ * they are lost. The sink adds one line break after it and changes nothing else: [SinkConfig.timestamp] has no
+ * effect on it. Keep [com.fromwau.kern.terminal.escapeControls] around text you do not control, or a line
  * break in it starts a line that reads like another entry.
  *
  * A sink runs it on its own worker, so a format that several sinks share may run on several threads at once. When it
@@ -23,9 +27,10 @@ package com.fromwau.kern.logger
 public fun interface LogFormat {
     /**
      * [entry] as the sink writes it, without the line break after it. Called by you, a format of your own that throws
-     * throws here too; only a sink falls back to [TEXT].
+     * throws here too; only a sink falls back to [TEXT]. [TEXT] is styled for the entry's level: `toString()` gives the
+     * plain line.
      */
-    public fun render(entry: LogEntry): String
+    public fun render(entry: LogEntry): CharSequence
 
     public companion object {
         /**
@@ -58,7 +63,10 @@ public fun interface LogFormat {
     }
 }
 
-/** Whether a [LogFormat.TEXT] line on a console is wrapped in ANSI colour. A line of any other format never is. */
+/**
+ * Whether a console sink writes the styles of a line as ANSI colour. [LogFormat.TEXT] is styled for its level, a format
+ * of your own as you wrote it, and [LogFormat.JSON] never.
+ */
 public enum class ColorMode {
     /**
      * Colour when the stream is a terminal, unless the environment's colour variables say otherwise, as

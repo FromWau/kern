@@ -74,8 +74,8 @@ the `MDC`, [read it in the block](fields.md#fields-from-the-mdc).
 
 ## A pattern as code
 
-There is no pattern language. A `LogFormat` builds the line instead. The example needs
-`implementation("com.fromwau.kern:terminal:$kernVersion")` in your build, for `escapeControls()`:
+There is no pattern language. A `LogFormat` builds the line instead. For `%highlight`, put the piece in
+`entry.level.style(...)`, as [a format of your own](../README.md#a-format-of-your-own) shows.
 
 ```kotlin
 import com.fromwau.kern.terminal.escapeControls

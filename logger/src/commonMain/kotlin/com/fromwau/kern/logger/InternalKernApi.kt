@@ -81,9 +81,21 @@ public fun <T> withRenderingReportsTo(report: (String) -> Unit, block: () -> T):
  */
 @InternalKernApi
 public fun lineRenderer(format: LogFormat): (entry: LogEntry, timestamp: Timestamp) -> String {
+    val render = renderer(format, isStyled = false)
+    return { entry, timestamp -> render(entry, timestamp).toString() }
+}
+
+/** [lineRenderer] for a console: the line keeps the styles its [format] gave it. */
+internal fun styledRenderer(format: LogFormat): (entry: LogEntry, timestamp: Timestamp) -> CharSequence =
+    renderer(format, isStyled = true)
+
+private fun renderer(
+    format: LogFormat,
+    isStyled: Boolean,
+): (entry: LogEntry, timestamp: Timestamp) -> CharSequence {
     if (!hasMadeLogger) makeRoomForLogger()
     val localClock by lazy(LazyThreadSafetyMode.PUBLICATION) { systemLocalClock() }
-    return { entry, timestamp -> entry.orReducedLine { render(format, localClock, timestamp) } }
+    return { entry, timestamp -> entry.orReducedLine { render(format, localClock, timestamp, isStyled) } }
 }
 
 /** Whether an entry at this level reaches a sink set to [threshold], ranked by severity as the logger ranks it. */

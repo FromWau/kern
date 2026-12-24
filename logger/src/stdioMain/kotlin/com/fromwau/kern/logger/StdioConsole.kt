@@ -16,7 +16,8 @@ import kotlin.concurrent.Volatile
 private val streamLocks: Map<Stream, Lock> = Stream.entries.associateWith { Lock() }
 
 /**
- * Writes each entry as a line to [stream] of a terminal of its own, coloured for its severity when [color] allows it.
+ * Writes each entry as a line to [stream] of a terminal of its own, with the styles of its [format] when [color] allows
+ * them.
  * A [LogFormat.JSON] line is never coloured, so it stays one parseable object per line. A terminal keeps a stream's
  * first failed write and writes nothing after it, so [close] puts a new one from [newTerminal] in its place, and the
  * next entry after a close is written again. Every console writer of a stream takes that stream's one lock per line.
@@ -27,7 +28,7 @@ internal class ConsoleWriter(
     private val color: ColorMode,
     private val newTerminal: () -> Terminal = ::defaultTerminal,
 ) : EntryWriter {
-    private val render = lineRenderer(format)
+    private val render = styledRenderer(format)
 
     // Made on the first write after construction or a close; a close never runs during a write.
     @Volatile
@@ -35,7 +36,7 @@ internal class ConsoleWriter(
 
     override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> {
         (val terminal, val inColorMode) = opened ?: open().also { opened = it }
-        val line = colorize(render(entry, config.timestamp), entry.level) + "\n"
+        val line = consoleLine(render(entry, config.timestamp))
         val failure = streamLocks.getValue(stream).withLock {
             if (stream == Stream.Out) inColorMode.out(line) else inColorMode.err(line)
             terminal.writeResult(stream).errorOrNull()
@@ -51,8 +52,8 @@ internal class ConsoleWriter(
     private fun open(): Opened {
         val terminal = newTerminal()
         val colours = terminal.withAnsi(
-            out = colors(format, color, terminal.ansi),
-            err = colors(format, color, terminal.errAnsi),
+            out = color.colors(terminal.ansi),
+            err = color.colors(terminal.errAnsi),
         )
         return Opened(terminal, colours)
     }

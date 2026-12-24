@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.terminal.Styled
 import com.fromwau.kern.text.InternalKernApi
 import com.fromwau.kern.text.takeWhole
 import com.fromwau.kern.text.wellFormed
@@ -43,9 +44,9 @@ private data class JsonLine(
 internal object TextFormat : LogFormat {
     private val localClock by lazy(LazyThreadSafetyMode.PUBLICATION) { systemLocalClock() }
 
-    override fun render(entry: LogEntry): String {
+    override fun render(entry: LogEntry): Styled {
         if (!hasRendered) renderSample()
-        return entry.toTextLine(localClock)
+        return entry.level.style(entry.toTextLine(localClock))
     }
 
     override fun toString(): String = "TEXT"
@@ -60,21 +61,35 @@ internal object JsonFormat : LogFormat {
     override fun toString(): String = "JSON"
 }
 
-/** This entry in [format], or as text when a format that is not kern's throws, which is reported as its own. */
+/**
+ * This entry in [format], or as text when a format that is not kern's throws, which is reported as its own. With
+ * [isStyled] it may be [Styled], and is a [String] otherwise.
+ */
 internal fun LogEntry.render(
     format: LogFormat,
     localClock: LocalClock,
     timestamp: Timestamp,
-): String {
-    if (format == LogFormat.TEXT) return toTextLine(localClock, timestamp)
+    isStyled: Boolean = false,
+): CharSequence {
+    if (format == LogFormat.TEXT) return textLine(localClock, timestamp, isStyled)
     // Never through the text below: a JSON log is one object per line whatever fails.
     if (format == LogFormat.JSON) return toJsonLine()
     return try {
-        format.render(this)
+        val line = format.render(this)
+        if (isStyled && line is Styled) line else line.toString()
     } catch (e: Throwable) {
         reportRenderingThrew("the entry: its LogFormat threw", e)
-        toTextLine(localClock, timestamp)
+        textLine(localClock, timestamp, isStyled)
     }
+}
+
+private fun LogEntry.textLine(
+    localClock: LocalClock,
+    timestamp: Timestamp,
+    isStyled: Boolean,
+): CharSequence {
+    val line = toTextLine(localClock, timestamp)
+    return if (isStyled) level.style(line) else line
 }
 
 internal fun LogEntry.toTextLine(localClock: LocalClock, timestamp: Timestamp = Timestamp.On): String = buildString {
@@ -156,7 +171,7 @@ private inline fun LogEntry.orReduced(render: () -> String): String = try {
 }
 
 /** [orReduced] for a whole line, which then starts with the time in UTC, the level and the tag. */
-internal inline fun LogEntry.orReducedLine(render: LogEntry.() -> String): String = try {
+internal inline fun LogEntry.orReducedLine(render: LogEntry.() -> CharSequence): CharSequence = try {
     render()
 } catch (e: Throwable) {
     "$timestamp ${level.name} ${tag.take(TAG_COLUMN).escaped()} - ${reducedBy(e).escaped()}"

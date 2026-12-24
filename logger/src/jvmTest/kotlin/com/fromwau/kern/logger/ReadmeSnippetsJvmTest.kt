@@ -7,6 +7,7 @@ import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.terminal.escapeControls
+import com.fromwau.kern.terminal.yellow
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -300,6 +301,14 @@ class ReadmeSnippetsJvmTest {
 
         val entry = LogEntry(Instant.fromEpochSeconds(0), "Scanner", LogLevel.INFO, "one\ntwo")
         assertEquals("INFO one\\ntwo", short.render(entry))
+    }
+
+    @Test
+    fun `a short format colours the level alone`() {
+        val short = LogFormat { entry -> entry.level.style("${entry.level}") + " ${entry.message.escapeControls()}" }
+
+        val entry = LogEntry(Instant.fromEpochSeconds(0), "Scanner", LogLevel.WARN, "one\ntwo")
+        assertEquals(yellow("WARN") + " one\\ntwo", short.render(entry))
     }
 
     @Test

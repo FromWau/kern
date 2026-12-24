@@ -30,7 +30,7 @@ class LogFormatTest {
 
     @Test
     fun `render gives the line a built-in sink writes`() {
-        assertEquals(entry.toTextLine(systemLocalClock()), LogFormat.TEXT.render(entry))
+        assertEquals(entry.toTextLine(systemLocalClock()), LogFormat.TEXT.render(entry).toString())
         assertEquals(entry.toJsonLine(), LogFormat.JSON.render(entry))
     }
 

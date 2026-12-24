@@ -68,7 +68,7 @@ internal fun useEverythingOnce() {
         if (stream == Stream.Out) terminal.out("") else terminal.err("")
         val _ = terminal.writeResult(stream).errorOrNull()
     }
-    LogLevel.entries.forEach { val _ = colorize("", it) }
+    LogLevel.entries.forEach { val _ = consoleLine(it.style("unseen")).render(ansi = true) }
     // What println needs, which the JDK also uses to print an uncaught failure, such as one of a full heap.
     val _ = Charset.defaultCharset().newEncoder().encode(CharBuffer.wrap("unseen".toCharArray()))
     // The class each write of JDK 25's own System.out goes through. This file is none, so nothing is written.

@@ -47,12 +47,13 @@ dependencies {
 KMP consumers put it in `commonMain`. It needs what [every kern module needs](../README.md#requirements). Everything is
 in one package, `com.fromwau.kern.logger`.
 
-Your compile classpath gets [`kern:result`](../result/README.md) and `kotlinx-coroutines-core`, because `Result` and
-`StateFlow` are part of the API. On native, `kern:result` brings `kotlinx-serialization-core` onto it too.
+Your compile classpath gets [`kern:result`](../result/README.md), `kotlinx-coroutines-core` and
+[`kern:terminal`](../terminal/README.md), because `Result`, `StateFlow` and the styled text of
+[a format of your own](#a-format-of-your-own) are part of the API. On native, `kern:result` brings
+`kotlinx-serialization-core` onto it too.
 
-[`kern:terminal`](../terminal/README.md), [`kern:text`](../text/README.md), `atomicfu`, `kotlinx-datetime` and
-`kotlinx-serialization-json` come along at runtime only. Add `kern:terminal` yourself to match the `WriteError` a
-console sink fails with, or to call `escapeControls()` in [a format of your own](#a-format-of-your-own).
+[`kern:text`](../text/README.md), `atomicfu`, `kotlinx-datetime` and `kotlinx-serialization-json` come along at runtime
+only.
 
 Two sinks live in modules of their own. The log file sink, `FileSink`, is in [`logger-file`](../logger-file/README.md).
 That page covers rolling, rotation, deletion and failures. `SentrySink`, which sends entries to Sentry, is
@@ -643,8 +644,7 @@ Both timestamps are ISO 8601.
 ### A format of your own
 
 `LogFormat { entry -> line }` builds any other line. `StdoutSink`, `StderrSink` and `FileSink` take it as their
-`format`. The example needs `implementation("com.fromwau.kern:terminal:$kernVersion")` in your build, since
-`escapeControls()` is in `kern:terminal`:
+`format`:
 
 ```kotlin
 import com.fromwau.kern.terminal.escapeControls
@@ -654,16 +654,28 @@ Log.configure { it.copy(sinks = listOf(ConfiguredSink(StderrSink(format = short)
     .onError { error -> println("keeping the old format: $error") }
 ```
 
+For colour, return styled text from [`kern:terminal`](../terminal/README.md#colour). `level.style` is the colour kern's
+own text lines have for that level:
+
+```kotlin
+val short = LogFormat { entry -> entry.level.style("${entry.level}") + " ${entry.message.escapeControls()}" }
+```
+
+- `StdoutSink` and `StderrSink` write the styles as colour where their `ColorMode` says so. A file, a pipe under `AUTO`
+  and any other sink get the text without them. A plain `String` is never coloured.
+- Start with the styled piece, or write `plain("text ", styled)`: a string template and a `String` before the `+` drop
+  the styles.
 - Return the line without its line break. The sink adds that and changes nothing else.
 - Keep the call to [`escapeControls()`](../terminal/docs/quoting.md) for text you do not control. It is what stops a
   line break in that text from starting a line that looks like another entry. Line breaks of your own are up to you.
 - The line holds only what you put in it. `entry.fields`, `entry.throwable` and `entry.error` are lost unless you write
   them, as [Coming from Logback](docs/coming-from-logback.md#a-pattern-as-code) shows.
-- It is never coloured, and `SinkConfig.timestamp` does not change it.
+- `SinkConfig.timestamp` does not change it.
 - When it throws, the sink writes that entry as `TEXT` instead. The throw is written with its stack trace to standard
   error and to the other sinks, once per kind of throw for each sink.
 
 `render(entry)` gives the line of any format, so yours can build on a built-in one: `LogFormat.JSON.render(entry)`.
+`LogFormat.TEXT.render(entry)` is styled for its level; `toString()` gives the plain line.
 
 ## Pages
 
