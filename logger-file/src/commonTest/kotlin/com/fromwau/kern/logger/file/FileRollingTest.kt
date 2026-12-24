@@ -39,6 +39,7 @@ import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.map
 import com.fromwau.kern.result.onSuccess
+import com.fromwau.kern.terminal.escapeControls
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -284,7 +285,8 @@ class FileRollingTest {
         for (number in 1..3) logger.tag("app").i { "00$number" }
         assertEquals(Ok(Unit), logger.close())
 
-        val text = "kern.logger: sink \"file\" $NOT_ROLLED: $failed"
+        // Escaped as standard error gets it, the backslashes of a Windows path included.
+        val text = "kern.logger: sink \"file\" $NOT_ROLLED: ${"$failed".escapeControls()}"
         assertEquals<List<LoggerReport>>(listOf(LoggerReport.SinkTrouble("file", failed, text)), taken)
     }
 

@@ -75,20 +75,24 @@ class FailingCountTest {
     }
 
     @Test
-    fun `a send of which some entries were rejected loses only those though the logger fails right after`() = runTest {
-        for (lostBefore in listOf(0L, 2L)) {
-            val remote = SendRecorder(batch = 5, onSend = { _, entries -> rejectBad(entries) })
-            val installed = logger.addOrFail(remote.sink)
-            // Leaves a warning, which goes out in the same call.
-            if (lostBefore > 0) installed.lose(lostBefore)
+    fun `a send of which some entries were rejected loses only those though the logger fails right after`() =
+        rejectOneOfThree(lostBefore = 0)
 
-            listOf("good 1", "bad", "good 2").forEach { log.i { it } }
-            val _ = logger.awaitFlushed()
+    @Test
+    fun `a send of a warning and entries of which some were rejected loses only those`() =
+        rejectOneOfThree(lostBefore = 2)
 
-            assertEquals(if (lostBefore > 0) 4 else 3, remote.sent.first().size)
-            assertLost(lostBefore + 1, installed)
-            logger.removeOrFail(remote.sink)
-        }
+    private fun rejectOneOfThree(lostBefore: Long) = runTest {
+        val remote = SendRecorder(batch = 5, onSend = { _, entries -> rejectBad(entries) })
+        val installed = logger.addOrFail(remote.sink)
+
+        listOf("good 1", "bad", "good 2").forEach { log.i { it } }
+        // Leaves a warning, which goes out in the same call, as the entries before it still wait for more to come.
+        if (lostBefore > 0) installed.lose(lostBefore)
+        val _ = logger.awaitFlushed()
+
+        assertEquals(if (lostBefore > 0) 4 else 3, remote.sent.first().size)
+        assertLost(lostBefore + 1, installed)
     }
 
     @Test

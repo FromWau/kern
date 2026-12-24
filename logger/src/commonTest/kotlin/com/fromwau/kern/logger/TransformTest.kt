@@ -3,6 +3,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -106,8 +107,8 @@ class TransformTest {
         (1..4).forEach { log.i { "$it" } }
         val flushed = logger.awaitFlushed()
 
-        val givenUp = sink.givenUp.flatten().map { it.message }.filter { it.startsWith("new") }
-        assertEquals(listOf("new 1", "new 4"), givenUp)
+        // The flush ends as the batch is settled, just before the sink is told.
+        eventually { listOf("new 1", "new 4") == sink.givenUp.flatten().map { it.message }.filter { it.startsWith("new") } }
         assertEquals(3, installed.health.value.dropped)
         assertEquals(Err(FlushError.Lost(mapOf("batches" to 3L), emptyMap())), flushed)
     }

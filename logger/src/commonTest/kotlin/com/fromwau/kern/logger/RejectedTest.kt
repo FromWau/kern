@@ -193,6 +193,8 @@ class RejectedTest {
         listOf("good 1", "bad", "good 2").forEach { log.i { it } }
         assertEquals(lost(1), logger.awaitFlushed())
 
+        // The flush ends as the batch is settled, just before the sink is told.
+        eventually { sink.givenUp.isNotEmpty() }
         assertEquals(listOf("bad"), sink.givenUp.flatten().ofTheApp())
     }
 
@@ -459,6 +461,8 @@ class RejectedTest {
 
         assertEquals(listOf("good"), sink.batches.flatten().map { it.message })
         assertEquals(1, installed.pendingGap)
+        // The flush ends as the batch is settled, just before the sink is told.
+        eventually { sink.givenUp.flatten().any { it.tag == INTERNAL_TAG } }
         assertEquals(listOf("bad"), sink.givenUp.flatten().ofTheApp())
         assertEquals(1, sink.givenUp.flatten().count { it.tag == INTERNAL_TAG })
     }
