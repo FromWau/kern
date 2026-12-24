@@ -42,10 +42,17 @@ class WalkIgnoredCaseTest {
     }
 
     @Test
-    fun `what is excluded is left out by every other spelling the file system takes for its name`() {
+    fun `an excluded file is left out by every other spelling the file system takes for its name`() {
         if (!ignoresCase()) return println(CASE_TELLS_APART)
 
-        assertNoSpellingHidesWhatIsExcluded(dir)
+        assertNoSpellingHidesWhatIsExcluded(dir, isFolder = false)
+    }
+
+    @Test
+    fun `an excluded folder is left out by every other spelling the file system takes for its name`() {
+        if (!ignoresCase()) return println(CASE_TELLS_APART)
+
+        assertNoSpellingHidesWhatIsExcluded(dir, isFolder = true)
     }
 
     @Test

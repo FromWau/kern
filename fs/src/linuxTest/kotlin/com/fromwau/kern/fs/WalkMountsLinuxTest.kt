@@ -153,7 +153,9 @@ class WalkMountsLinuxTest {
 
     @Test
     fun `walks a folder that ignores case by every spelling`() {
-        assertNoSpellingHidesWhatIsExcluded(folderIgnoringCase() ?: return, all = true)
+        val folder = folderIgnoringCase() ?: return
+        assertNoSpellingHidesWhatIsExcluded(folder, isFolder = false, all = true)
+        assertNoSpellingHidesWhatIsExcluded(folder, isFolder = true, all = true)
     }
 
     @Test

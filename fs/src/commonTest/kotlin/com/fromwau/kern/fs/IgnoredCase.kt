@@ -396,14 +396,16 @@ internal fun assertKeysBySpellingHideNothingExcluded(dir: Path) {
 }
 
 /**
- * Asserts that a file and a folder of a tree made in [dir], where names differing in case are one, are left out by
- * every other spelling a link or `exclude` has for them. With [all] the file system folds every one of [FOLDED_NAMES].
+ * Asserts that a file, or a folder with [isFolder], of a tree made in [dir], where names differing in case are one, is
+ * left out by every other spelling a link or `exclude` has for it. With [all] the file system folds every one of
+ * [FOLDED_NAMES].
  */
 internal fun assertNoSpellingHidesWhatIsExcluded(
     dir: Path,
+    isFolder: Boolean,
     all: Boolean = false,
 ) {
-    for (isFolder in listOf(false, true)) for ((val listed = first, val spellings = second) in FOLDED_NAMES) {
+    for ((val listed = first, val spellings = second) in FOLDED_NAMES) {
         val root = dir / "spelled$isFolder" / "${FOLDED_NAMES.indexOfFirst { it.first == listed }}"
         val place = root / "in" / listed
         createDirectoriesRaw(if (isFolder) place else root / "in")
