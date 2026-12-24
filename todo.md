@@ -491,6 +491,10 @@ Left from the ninth review:
   and no longer to `onReport`, where the host goes on after the error, as a browser does. Clearing it at each task, as
   before, let `onReport` call itself.
 
+- [ ] **A browser app on JS cannot bundle `host`, `terminal` or `dirs`, nor what is built on them**: webpack ends with
+  "Can't resolve 'os'" (`fs`, `tty`), as `require('os')` stands in their main code as text. Reproduced with webpack on
+  `kern-host.js` and `kern-env.js` alone (2026-12-24); `kern-text.js` bundles. No test bundles for a browser, see Q2 of
+  176. Next: a test that bundles, seen failing, then the fix.
 - [ ] On Windows a full stack can end the whole program (exit -1073741571, `STATUS_STACK_OVERFLOW`), with no error to
   catch. Seen once in CI (run 51585881335, `ColdStackOverflowJvmTest` on JDK 25 and `NewProcessJvmTest` on JDK 17). Plain
   Java with no kern code does it too (probe in 6d875548, since removed), only on Intel runners and only where
