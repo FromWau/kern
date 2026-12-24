@@ -19,8 +19,15 @@ internal fun interface LocalClock {
 internal expect fun systemLocalClock(): LocalClock
 
 // Android has no offset for the last years an Instant can hold and throws, so those get that of the nearest it knows.
-internal fun TimeZone.asLocalClock(): LocalClock =
-    LocalClock { offsetAt(it.coerceIn(Instant.DISTANT_PAST, Instant.DISTANT_FUTURE)) }
+internal fun TimeZone.asLocalClock(): LocalClock = LocalClock { instant ->
+    val known = instant.coerceIn(Instant.DISTANT_PAST, Instant.DISTANT_FUTURE)
+    try {
+        offsetAt(instant)
+    } catch (e: Throwable) {
+        if (known == instant || !e.isPlatformZoneFailure()) throw e
+        offsetAt(known)
+    }
+}
 
 /**
  * The zone kotlinx-datetime reports for the system, or UTC, with one note per process on standard error, when this

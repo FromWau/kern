@@ -55,6 +55,27 @@ class RenderingTest {
     }
 
     @Test
+    fun `a long tag is cut before an emoji that has no room and not through it`() {
+        val tagged = entry.copy(tag = "a".repeat(34) + "\uD83D\uDE00")
+
+        assertContains(tagged.toTextLine(TimeZone.UTC.asLocalClock()), " ${"a".repeat(34)} - ")
+    }
+
+    @Test
+    fun `an entry of a far summer has the summer offset where the platform knows it`() {
+        val zone = TimeZoneContext.Bundled.get("Europe/Vienna")
+        val summer = Instant.parse("+200000-07-01T12:00:00Z")
+        val offset = try {
+            zone.offsetAt(summer)
+        } catch (_: Throwable) {
+            // Android throws for it.
+            zone.offsetAt(Instant.DISTANT_FUTURE)
+        }
+
+        assertEquals(offset, zone.asLocalClock().offsetAt(summer))
+    }
+
+    @Test
     fun `the lines of a text entry after its first are indented with the stack trace among them`() {
         val several = entry.copy(message = "first\nsecond\n\nfourth", throwable = IllegalStateException("boom\nlater"))
 

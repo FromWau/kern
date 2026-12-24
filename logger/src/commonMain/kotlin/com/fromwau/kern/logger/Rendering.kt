@@ -100,7 +100,7 @@ internal fun LogEntry.toTextLine(localClock: LocalClock, timestamp: Timestamp = 
     }
     append(level.name.padEnd(LEVEL_COLUMN))
     append(' ')
-    append(tag.take(TAG_COLUMN).escaped())
+    append(tag.takeWhole(TAG_COLUMN).escaped())
     append(" - ")
     append(escapedBody().indented())
 }
@@ -174,7 +174,7 @@ private inline fun LogEntry.orReduced(render: () -> String): String = try {
 internal inline fun LogEntry.orReducedLine(render: LogEntry.() -> CharSequence): CharSequence = try {
     render()
 } catch (e: Throwable) {
-    "$timestamp ${level.name} ${tag.take(TAG_COLUMN).escaped()} - ${reducedBy(e).escaped()}"
+    "$timestamp ${level.name} ${tag.takeWhole(TAG_COLUMN).escaped()} - ${reducedBy(e).escaped()}"
 }
 
 private fun LogEntry.reducedBy(thrown: Throwable): String {
