@@ -26,7 +26,7 @@ private val rejected: SinkError = SinkError.Rejected(BadRequest)
 
 /** Entries a sink says it will never accept. */
 class RejectedTest {
-    private val reports = mutableListOf<String>()
+    private val reports = Reports()
     private val logger = testLogger(reports)
     private val log = logger.tag("app")
 
@@ -259,6 +259,7 @@ class RejectedTest {
         assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
         assertEquals(listOf("after"), sink.batches.flatten().ofTheApp())
         assertEquals(0, installed.queued)
+        assertEquals(0, installed.health.value.dropped)
     }
 
     @Test
@@ -607,7 +608,7 @@ class RejectedTest {
     @Test
     fun `a warning rejected at a close is reported as any rejected call and is no error of the close`() = runTest {
         for ((val sink = first) in ofEachKind(::rejectWarnings)) {
-            val reports = mutableListOf<String>()
+            val reports = Reports()
             val logger = testLogger(reports)
             val installed = logger.addOrFail(sink)
             installed.lose(3)

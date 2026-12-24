@@ -76,10 +76,11 @@ internal fun LogEntry.isIn(entries: List<LogEntry>): Boolean = entries.any { it 
  * that cannot be read names them all: none may go out twice, and all are counted.
  */
 internal fun SinkError?.answerTo(entries: List<LogEntry>): SinkError? {
-    val named = (this as? SinkError.Rejected)?.entries ?: return this
+    // Of anything, as an unchecked cast may have put something else in it, and on Wasm a cast of that ends the program.
+    val named: List<Any?> = (this as? SinkError.Rejected)?.entries ?: return this
     val read = try {
-        // Their own of them, so that nothing else the list may hold is met later.
-        named.toList().filter { it.isIn(entries) }
+        val own = named.toList()
+        entries.filter { entry -> own.any { it === entry } }
     } catch (_: Throwable) {
         entries
     }
