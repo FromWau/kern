@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -430,6 +431,9 @@ internal object SlowLoaderProgram {
 
     private const val MILLIS_PER_CLASS = 12L
 
+    /** How long the loading is slowed down in all: a sleep can take many times what it is asked for. */
+    private const val SLOW_MILLIS = 9_000L
+
     /** Printed once the loading is well under way. */
     const val LOADING = "loading"
 
@@ -437,13 +441,21 @@ internal object SlowLoaderProgram {
 
     private class Slow(urls: Array<URL>) : URLClassLoader(urls, getPlatformClassLoader()) {
         private val loaded = AtomicInteger(0)
+        private val slowed = AtomicLong(0)
 
         override fun findClass(name: String): Class<*> {
             if (Thread.currentThread().name == "kern-logger-loading") {
                 if (loaded.incrementAndGet() == WELL_UNDER_WAY) println(LOADING)
-                Thread.sleep(MILLIS_PER_CLASS)
+                if (slowed.get() < SLOW_MILLIS) slowDown()
             }
             return super.findClass(name)
+        }
+
+        private fun slowDown() {
+            val start = System.nanoTime()
+            Thread.sleep(MILLIS_PER_CLASS)
+            // No more than a second, as the whole process may have stood still.
+            val _ = slowed.addAndGet(((System.nanoTime() - start) / 1_000_000).coerceAtMost(1_000))
         }
     }
 
