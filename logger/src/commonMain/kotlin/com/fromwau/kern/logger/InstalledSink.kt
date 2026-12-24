@@ -30,8 +30,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.minusAssign
 import kotlin.concurrent.atomics.plusAssign
@@ -99,8 +101,7 @@ public class InstalledSink internal constructor(
 
     private val publishedConfig = Published(configured.config, scope)
 
-    @Volatile
-    private var transform = configured.transform
+    private val transform = AtomicReference(configured.transform)
     private val publishedHealth = Published(SinkHealth(), scope)
 
     // Which lock guards what. Where both are held, lifeLock is taken first.
@@ -121,9 +122,8 @@ public class InstalledSink internal constructor(
     private val waiters = AtomicInt(0)
     private val progress = MutableStateFlow(0L)
 
-    // Whether a signalProgressLater is yet to look. A field, so clearing it takes no call, which a full stack fails.
-    @Volatile
-    private var isSignalling = false
+    // Whether a signalProgressLater is yet to look.
+    private val isSignalling = AtomicBoolean(false)
 
     // Moved by a close that drops entries, by the worker and by a fold of what overflowed.
     private var gap: Gap? = null
@@ -143,12 +143,10 @@ public class InstalledSink internal constructor(
     private val writeStep = if (suspending == null) SinkCall.Step.WRITE else SinkCall.Step.SEND
 
     // The newest entry a flush or close waits for: up to it a suspending sink sends without gathering more.
-    @Volatile
-    private var urgentUpTo = 0L
+    private val urgentUpTo = AtomicLong(0)
 
     // The close the worker has not made yet, and what it answers once it calls the sink no more.
-    @Volatile
-    private var closeRequest: CloseRequest? = null
+    private val closeRequest = AtomicReference<CloseRequest?>(null)
     private var runningClose: CloseRequest? = null
     private var finalOutcome: CloseOutcome? = null
 
@@ -156,13 +154,11 @@ public class InstalledSink internal constructor(
     // before it: what made that one fail may be over.
     private val writesBegun = AtomicLong(0)
 
-    @Volatile
-    private var newestFailedWrite = 0L
+    private val newestFailedWrite = AtomicLong(0)
 
     // Signalled as a removed sink starts a call, so its stall watch need not poll. A new one for each watch, as the one
     // before may still be leaving its own.
-    @Volatile
-    private var callStarts = Mailbox<Unit>()
+    private val callStarts = AtomicReference(Mailbox<Unit>())
 
     /** Completes once this handle makes no further call into [sink], so a new handle for it may start. */
     internal val callsReturned: CompletableJob = Job()
@@ -171,12 +167,10 @@ public class InstalledSink internal constructor(
     private val wakes = AtomicLong(0)
 
     // The send under way with all the sink started for it, so a worker that takes over from one stopped in it ends it.
-    @Volatile
-    private var sending: Job? = null
+    private val sending = AtomicReference<Job?>(null)
 
     // A failure of the worker that could not be reported either, for when it next has nothing to do.
-    @Volatile
-    private var unreportedFailure: Throwable? = null
+    private val unreportedFailure = AtomicReference<Throwable?>(null)
 
     // The last start of a worker that failed, until one runs. Guarded by lock.
     private var failedStart: FailedStart? = null
@@ -349,7 +343,7 @@ public class InstalledSink internal constructor(
          */
         override suspend fun begin(bed: Mailbox<Unit>): Boolean {
             if (predecessor == null || predecessor.isCompleted) return true
-            val call = SinkCall(batch = null, SinkCall.Step.WAIT, owner.callClock)
+            val call = SinkCall(batch = null, SinkCall.Step.WAIT, owner.callClock.load())
             val _ = beginCall(call)
             predecessor.join()
             worker.requirePlace(bed)
@@ -378,7 +372,7 @@ public class InstalledSink internal constructor(
                 // Added back while that close ran: the next entry reopens what the sink needs.
                 if (closeForGood(gapFailure)) return true
             } else {
-                unreportedFailure?.let { reportFailure(it, lost = 0) }
+                unreportedFailure.load()?.let { reportFailure(it, lost = 0) }
                 // Such as what a send started and did not wait for.
                 taskFailures?.reportKept(scope)
                 worker.sleep(bed) { bed.take() }
@@ -390,8 +384,8 @@ public class InstalledSink internal constructor(
             owner.failAt?.invoke(Logger.Step.RECOVERING)
             lock.withLock { runningClose }?.let { endBrokenClose(it, thrown) }
             // What the send started would otherwise go on beside the next one.
-            sending?.cancel()
-            sending = null
+            sending.load()?.cancel()
+            sending.store(null)
             val _ = lifeLock.withLock { (life as? Life.Running)?.let { moveTo(it.withCall(null)) } }
             val lost = lock.withLock {
                 retryWaiting = null
@@ -431,13 +425,13 @@ public class InstalledSink internal constructor(
         }
 
         override fun reportFailure(thrown: Throwable, lost: Int) {
-            unreportedFailure = null
+            unreportedFailure.store(null)
             try {
                 owner.failAt?.invoke(Logger.Step.REPORTING)
                 val loss = if (lost == 0) "" else ", which lost ${entries(lost.toLong())}"
                 reportThrowOnce(ThrowSource.WORKER, "sink \"$name\" goes on after its worker failed$loss", thrown)
             } catch (_: Throwable) {
-                unreportedFailure = thrown
+                unreportedFailure.store(thrown)
             }
         }
 
@@ -483,7 +477,7 @@ public class InstalledSink internal constructor(
             // On a view of its own: one that abandons its sink may wait for a configure, and holds up no other.
             val callLimit = if (suspending == null) timeout else maxOf(timeout, suspending.timeout + CANCEL_GRACE)
             val starts = Mailbox<Unit>()
-            callStarts = starts
+            callStarts.store(starts)
             stallWatch = scope.launchTask(owner.workerDispatcher()) { watchCalls(callLimit, draining.removal, starts) }
         }
     }
@@ -516,7 +510,7 @@ public class InstalledSink internal constructor(
 
     /** Pairs the sink with the settings and transform of [configured], as the logger's config now says. */
     internal fun applyConfig(configured: ConfiguredSink) {
-        transform = configured.transform
+        transform.store(configured.transform)
         publishedConfig.value = configured.config
     }
 
@@ -593,7 +587,7 @@ public class InstalledSink internal constructor(
                 }
             }
         } catch (_: Throwable) {
-            owner.isMendDue = true
+            owner.isMendDue.store(true)
             if (caller != null) leaveLine(caller)
         }
         return waits
@@ -619,7 +613,7 @@ public class InstalledSink internal constructor(
         try {
             offeredWith(outcome)
         } catch (_: Throwable) {
-            owner.isMendDue = true
+            owner.isMendDue.store(true)
         }
     }
 
@@ -640,8 +634,9 @@ public class InstalledSink internal constructor(
     }
 
     // The log calls that failed before the queue had their entry: how many foldFailed has yet to count, since when and
-    // why. A full stack may have no room even for the call that adds to failedCalls. Those go into a field, where
-    // several threads that fail at the very same moment may count as one, and how many of them foldFailed has counted.
+    // why. A full stack may have no room even for the call that adds to failedCalls. Those go into failedWithoutRoom,
+    // a field and no atomic, as a call to that would find no room either. There several threads that fail at the very
+    // same moment may count as one. foldedWithoutRoom is how many of them foldFailed has counted.
     @JvmField
     internal val failedCalls: AtomicLong = AtomicLong(0)
 
@@ -649,21 +644,19 @@ public class InstalledSink internal constructor(
     @JvmField
     internal var failedWithoutRoom: Long = 0
 
-    @Volatile
     @JvmField
-    internal var failedSince: Instant? = null
+    internal val failedSince = AtomicReference<Instant?>(null)
 
-    @Volatile
     @JvmField
-    internal var failedWith: Throwable? = null
+    internal val failedWith = AtomicReference<Throwable?>(null)
     private var foldedWithoutRoom = 0L
 
     /** Counts an entry logged at [time] whose log call failed with [thrown] before it was queued. Never throws. */
     @Suppress("NOTHING_TO_INLINE")
     internal inline fun countFailed(time: Instant?, thrown: Throwable) {
-        if (failedSince == null) failedSince = time
-        failedWith = thrown
         try {
+            if (failedSince.load() == null) failedSince.store(time)
+            failedWith.store(thrown)
             failedCalls += 1
         } catch (_: Throwable) {
             failedWithoutRoom++
@@ -672,11 +665,10 @@ public class InstalledSink internal constructor(
 
     /** Whether [foldOverflow] has something to move, read without a lock since every write asks. */
     private val hasUnfolded: Boolean
-        get() = queue.hasDropped || hasFailedCalls || notInHealth != 0L
+        get() = queue.hasDropped.load() || hasFailedCalls || notInHealth.load() != 0L
 
     /** How many of the entries counted as dropped [SinkHealth.dropped] does not show yet. Written under [lock]. */
-    @Volatile
-    private var notInHealth = 0L
+    private val notInHealth = AtomicLong(0)
 
     private val hasFailedCalls: Boolean
         get() = failedCalls.load() != 0L || failedWithoutRoom != foldedWithoutRoom
@@ -684,7 +676,7 @@ public class InstalledSink internal constructor(
     /** Moves what [countFailed] counted into the pending gap and what the sink lost, and reports the first of it. */
     private fun foldFailed() {
         if (!hasFailedCalls) return
-        val thrown = failedWith
+        val thrown = failedWith.load()
         val count = lock.withLock {
             val calls = failedCalls.load()
             val withoutRoom = failedWithoutRoom
@@ -695,8 +687,8 @@ public class InstalledSink internal constructor(
                 return
             }
             val now = now()
-            val failed = Gap(count, failedSince ?: now, now).plus(gap)
-            failedSince = null
+            val failed = Gap(count, failedSince.load() ?: now, now).plus(gap)
+            failedSince.store(null)
             failedCalls -= calls
             foldedWithoutRoom = withoutRoom
             countLost(count)
@@ -726,7 +718,7 @@ public class InstalledSink internal constructor(
             }
             Offered.Outcome.DroppedFirst -> {
                 // Its worker may have been woken in vain, unless it waits for a retry.
-                if (worker.isAsleep && lock.withLock { retryWaiting == null }) owner.isMendDue = true
+                if (worker.isAsleep && lock.withLock { retryWaiting == null }) owner.isMendDue.store(true)
                 signalProgressLater()
                 val _ = owner.reportFirstDropLater(name) {
                     LossReport(
@@ -808,7 +800,7 @@ public class InstalledSink internal constructor(
                 }
                 if (isDone && heldByNode == 0) owner.pruneDone()
             } catch (_: Throwable) {
-                owner.isMendDue = true
+                owner.isMendDue.store(true)
             }
         }
         if (!isAsked) lines.answer()
@@ -877,7 +869,7 @@ public class InstalledSink internal constructor(
     /** What a flush or close waits for, taken as it starts; it also cuts a Retry backoff short. */
     internal fun beginWait(): Wait {
         foldForCaller()
-        val wait = lock.withLock { newWait().also { urgentUpTo = it.target } }
+        val wait = lock.withLock { newWait().also { urgentUpTo.store(it.target) } }
         // A worker asleep behind entries may have been woken in vain, which no call can tell. Where this fails, the
         // call waits for its timeout and says what is queued.
         if (queued > 0) hurry() else wakeUp()
@@ -909,7 +901,7 @@ public class InstalledSink internal constructor(
     }
 
     /** Whether a write that began after [wait] failed. */
-    private fun hasFailedSince(wait: Wait): Boolean = newestFailedWrite > wait.writesBegun
+    private fun hasFailedSince(wait: Wait): Boolean = newestFailedWrite.load() > wait.writesBegun
 
     private fun stillPending(hasFailed: Boolean): Pending {
         val failure = if (hasFailed) publishedHealth.value.lastError else null
@@ -934,12 +926,12 @@ public class InstalledSink internal constructor(
         try {
             while (!isSettled(wait.target)) {
                 // A write counts as begun before its send has, which takes the worker's next piece.
-                val hasSent = writesBegun.load() > wait.writesBegun && sending != null
+                val hasSent = writesBegun.load() > wait.writesBegun && sending.load() != null
                 if (hasSent && deadline.hasPassedNow() || hasToRetry(wait) || !worker.runNext()) return
             }
         } catch (_: Throwable) {
             // The worker goes on by itself, or the next call puts another in its place.
-            owner.isMendDue = true
+            owner.isMendDue.store(true)
         }
     }
 
@@ -1097,7 +1089,7 @@ public class InstalledSink internal constructor(
 
     /** Whether a close waits for the worker to make it, for a test. */
     internal val isCloseAsked: Boolean
-        get() = closeRequest != null
+        get() = closeRequest.load() != null
 
     /** How many log calls wait for room in the queue right now, for a test. */
     internal val waitingCalls: Int
@@ -1138,7 +1130,7 @@ public class InstalledSink internal constructor(
             wait.giveUp = giveUp
             retryWaiting?.let { batch ->
                 // Counted first, so where that fails it still waits for its retry.
-                countDropped(batch.entries, byClose = true)
+                countDropped(batch.entries.load(), byClose = true)
                 retryWaiting = null
                 queue.settle(batch)
                 takenFromRetry += batch
@@ -1256,8 +1248,8 @@ public class InstalledSink internal constructor(
 
     private fun isGathering(sink: SuspendingSink): Boolean =
         retryWaiting == null &&
-            closeRequest == null &&
-            isSettled(urgentUpTo) &&
+            closeRequest.load() == null &&
+            isSettled(urgentUpTo.load()) &&
             drainingDeadline() == null &&
             queue.isGathering(sink.batch)
 
@@ -1304,14 +1296,14 @@ public class InstalledSink internal constructor(
     /** [tryToWrite] with [attempt] as the call into the sink; inline, so that one may suspend where this is called. */
     private inline fun tryOnce(batch: Batch, attempt: (SinkCall) -> SinkError?): Boolean {
         batch.wakesBefore = wakes.load()
-        batch.isWritten = false
+        batch.isWritten.store(false)
         if (hasUnfolded) foldOverflow()
         if (droppingUntil?.hasNotPassedNow() == true || hasGivenUp()) {
             loseAll(batch)
             return true
         }
 
-        val call = SinkCall(batch, writeStep, owner.callClock)
+        val call = SinkCall(batch, writeStep, owner.callClock.load())
         if (!beginCall(call)) {
             // Let go of in a close between two tries, which counted it.
             if (batch.isTransformed) giveUpInSink(batch)
@@ -1368,7 +1360,7 @@ public class InstalledSink internal constructor(
         if (error is SinkError.Rejected) {
             failedInARow.store(0)
             val refused = error.entries
-            val lost = if (refused == null) batch.entries else batch.entries.filter { it.isIn(refused) }
+            val lost = if (refused == null) batch.entries.load() else batch.entries.load().filter { it.isIn(refused) }
             loseFailed(batch, lost)
             if (lost.size < batch.size) recovered()
             if (lost.isNotEmpty()) giveUpInSink(lost)
@@ -1392,7 +1384,7 @@ public class InstalledSink internal constructor(
     }
 
     /** Ends [batch] and loses [lost] of it, whose write failed: to a close, if one gave up on the queue meanwhile. */
-    private fun loseFailed(batch: Batch, lost: List<LogEntry> = batch.entries) =
+    private fun loseFailed(batch: Batch, lost: List<LogEntry> = batch.entries.load()) =
         lose(batch, lost, byClose = lock.withLock { closeGaveUpSince(batch.abandonsBefore) })
 
     /**
@@ -1400,15 +1392,15 @@ public class InstalledSink internal constructor(
      * unchanged could give away what it was to remove. False when the sink was let go of meanwhile, the batch with it.
      */
     private fun transform(batch: Batch, call: SinkCall): Boolean {
-        val change = transform
+        val change = transform.load()
         if (change == null) {
-            batch.transformedTo(batch.entries)
+            batch.transformedTo(batch.entries.load())
             return true
         }
         val lost = mutableListOf<LogEntry>()
         // As inside a write, so an entry it logs does not come back to this sink.
         val changed = callingSink {
-            batch.entries.mapNotNull { entry ->
+            batch.entries.load().mapNotNull { entry ->
                 if (!goOnWith(call, SinkCall.Step.TRANSFORM)) return false
                 try {
                     change(entry)?.takeIf { it.level != LogLevel.OFF }?.let { withTextKeys(it) }
@@ -1467,7 +1459,7 @@ public class InstalledSink internal constructor(
      * Tells a [BatchSink] that a batch it failed on will not be handed to it again. Always after the batch is
      * settled, which a close or the stall watch may do on its own thread without waiting for the worker.
      */
-    private fun giveUpInSink(batch: Batch) = giveUpInSink(batch.entries)
+    private fun giveUpInSink(batch: Batch) = giveUpInSink(batch.entries.load())
 
     private fun giveUpInSink(entries: List<LogEntry>) {
         val sink = batches ?: return
@@ -1507,7 +1499,7 @@ public class InstalledSink internal constructor(
             running is Life.Running.Draining
         }
         if (draining) {
-            callStarts.put(Unit)
+            callStarts.load().put(Unit)
         }
         return true
     }
@@ -1647,7 +1639,7 @@ public class InstalledSink internal constructor(
         callers: Set<InstalledSink> = emptySet(),
         gapFailure: SinkError? = null,
     ): CloseOutcome {
-        val call = SinkCall(batch = null, SinkCall.Step.CLOSE, owner.callClock)
+        val call = SinkCall(batch = null, SinkCall.Step.CLOSE, owner.callClock.load())
         if (!beginCall(call)) return CloseOutcome.Abandoned
         val closed = closeSink(once, callers, call, gapFailure)
         return if (endCall(call)) CloseOutcome.Closed(closed) else CloseOutcome.Abandoned
@@ -1673,11 +1665,11 @@ public class InstalledSink internal constructor(
     private fun writeEntries(batch: Batch, gapEntry: GapEntry? = null): SinkError? {
         if (loseToClose(batch)) return null
         val error = if (batches == null) {
-            writing { sink.write(batch.entries.single(), publishedConfig.value) }
+            writing { sink.write(batch.entries.load().single(), publishedConfig.value) }
         } else {
-            writeBatch(batches, batch.entries, gapEntry)
+            writeBatch(batches, batch.entries.load(), gapEntry)
         }
-        batch.isWritten = error == null
+        batch.isWritten.store(error == null)
         owner.failAt?.invoke(Logger.Step.WROTE)
         return error
     }
@@ -1720,16 +1712,17 @@ public class InstalledSink internal constructor(
     ): SinkError? {
         writesBegun += 1
         warnUntil = null
-        val gapEntry = takeGapEntryIfDue() ?: return send(sink, batch.entries, batch)
+        val gapEntry = takeGapEntryIfDue() ?: return send(sink, batch.entries.load(), batch)
         val isAlone = hasRejected || batch.size >= sink.batch
         val error = if (isAlone) {
             send(sink, listOf(gapEntry.entry), gapEntry = gapEntry)
         } else {
-            send(sink, listOf(gapEntry.entry) + batch.entries, batch, gapEntry)
+            send(sink, listOf(gapEntry.entry) + batch.entries.load(), batch, gapEntry)
         }
         if (batch.isLostToClose) return null.also { keepUnsent(gapEntry) }
         gapWritten(gapEntry, error.about(gapEntry))
-        return if (goesOnAfterGap(error, isAlone, call, SinkCall.Step.SEND)) send(sink, batch.entries, batch) else error
+        if (!goesOnAfterGap(error, isAlone, call, SinkCall.Step.SEND)) return error
+        return send(sink, batch.entries.load(), batch)
     }
 
     /** This error of a call with [gapEntry] in it, or null when it is a rejection that names only other entries. */
@@ -1760,7 +1753,7 @@ public class InstalledSink internal constructor(
     }
 
     private suspend fun sendGapEntry(sink: SuspendingSink, gapEntry: GapEntry): SinkError? {
-        val call = SinkCall(batch = null, SinkCall.Step.SEND, owner.callClock)
+        val call = SinkCall(batch = null, SinkCall.Step.SEND, owner.callClock.load())
         if (!beginCall(call)) return null
         val error = send(sink, listOf(gapEntry.entry), gapEntry = gapEntry)
         return if (endCall(call)) error.also { gapWrittenAtClose(gapEntry, it) } else null
@@ -1791,18 +1784,21 @@ public class InstalledSink internal constructor(
         val thrown = try {
             val dispatcher = CallingSink(sender)
             withContext(dispatcher) {
-                dispatcher.sending = coroutineContext[Job]
-                sending = dispatcher.sending
+                val job = coroutineContext[Job]
+                dispatcher.sending.store(job)
+                sending.store(job)
                 try {
                     withTimeoutOrNull(sink.timeout) {
-                        dispatcher.timing = coroutineContext[Job]
+                        dispatcher.timing.store(coroutineContext[Job])
                         if (batch != null && loseToClose(batch)) return@withTimeoutOrNull
-                        sent = sink.send(entries, publishedConfig.value).also { if (it is Ok) batch?.isWritten = true }
+                        sent = sink.send(entries, publishedConfig.value).also {
+                            if (it is Ok) batch?.isWritten?.store(true)
+                        }
                         owner.stopWorkerAt?.invoke(Logger.Step.SENT)
                     }
                 } catch (e: Throwable) {
                     // Its scope ends before it throws. Where a full heap kept it from ending, this scope never ends.
-                    if (dispatcher.timing?.isCompleted != true) dispatcher.stopped(coroutineContext)
+                    if (dispatcher.timing.load()?.isCompleted != true) dispatcher.stopped(coroutineContext)
                     throw e
                 }
             }
@@ -1812,7 +1808,7 @@ public class InstalledSink internal constructor(
             e
         }
         worker.requirePlace(sender.bed)
-        sending = null
+        sending.store(null)
         gapBeingWritten = null
         if (batch?.isLostToClose == true) return null
         if (thrown != null) return callingSink { threw(thrown) }
@@ -1901,7 +1897,7 @@ public class InstalledSink internal constructor(
                 gap = grown
                 notInHealth += grown.count - (before?.count ?: 0)
             }
-            if (notInHealth == 0L) return
+            if (notInHealth.load() == 0L) return
             afterOverflowTaken()
             showDropped()
         }
@@ -1911,9 +1907,9 @@ public class InstalledSink internal constructor(
     /** Guarded by [lock]: adds [notInHealth] to [SinkHealth.dropped]. Where that fails, the next fold does. */
     private fun showDropped() {
         owner.failAt?.invoke(Logger.Step.FOLDING)
-        val count = notInHealth
+        val count = notInHealth.load()
         publishedHealth.update { it.copy(dropped = it.dropped + count) }
-        notInHealth = 0
+        notInHealth.store(0)
     }
 
     /** [foldOverflow] for a caller of the app's, which must not get what fails here: the next one then moves it. */
@@ -1921,7 +1917,7 @@ public class InstalledSink internal constructor(
         try {
             foldOverflow()
         } catch (_: Throwable) {
-            owner.isMendDue = true
+            owner.isMendDue.store(true)
         }
     }
 
@@ -1935,7 +1931,7 @@ public class InstalledSink internal constructor(
     private fun failed(error: SinkError, isWrite: Boolean = false) {
         countFailure(error)
         // After health, which a flush that sees this reads the error from.
-        if (isWrite) newestFailedWrite = writesBegun.load()
+        if (isWrite) newestFailedWrite.store(writesBegun.load())
         signalProgress()
         owner.reportFirstFailure(this, error, thrown = null) { "sink \"$name\" failed: ${printed(error)}" }
     }
@@ -1968,7 +1964,7 @@ public class InstalledSink internal constructor(
         "<error threw ${e.className}>"
     }
 
-    private fun loseAll(batch: Batch, byClose: Boolean = false) = lose(batch, batch.entries, byClose)
+    private fun loseAll(batch: Batch, byClose: Boolean = false) = lose(batch, batch.entries.load(), byClose)
 
     /**
      * Counts [lost], entries of [batch], as dropped, as [countDropped] does, and settles the batch. A close that gave up
@@ -2011,7 +2007,7 @@ public class InstalledSink internal constructor(
     /** Guarded by [lock]: ends what the worker took last, whose sink is called no more for it. Returns it if lost. */
     private fun settleOrLose(): Batch? {
         val batch = queue.unsettledBatch ?: return null
-        if (!batch.isWritten) return batch.also { loseAll(it) }
+        if (!batch.isWritten.load()) return batch.also { loseAll(it) }
         settle(batch)
         return null
     }
@@ -2031,8 +2027,7 @@ public class InstalledSink internal constructor(
      * a coroutine that does not start costs nobody else. One at a time, as a full queue drops with every log call.
      */
     private fun signalProgressLater() {
-        if (waiters.load() == 0 || isSignalling) return
-        isSignalling = true
+        if (waiters.load() == 0 || !isSignalling.compareAndSet(expectedValue = false, newValue = true)) return
         try {
             val _ = scope.launchWithRoom {
                 try {
@@ -2041,12 +2036,12 @@ public class InstalledSink internal constructor(
                     delay(SIGNAL_PAUSE)
                 } finally {
                     // Cleared first, so what is dropped from here on starts the next one.
-                    isSignalling = false
+                    isSignalling.store(false)
                     signalProgress()
                 }
             }
         } catch (e: Throwable) {
-            isSignalling = false
+            isSignalling.store(false)
             throw e
         }
     }
@@ -2064,7 +2059,8 @@ public class InstalledSink internal constructor(
             // thread, would otherwise be closed forever.
             runningClose?.let { return it }
             // Shared, so closes that come while the sink hangs do not pile up.
-            val pending = closeRequest ?: CloseRequest(once, emptySet(), deadline).also { closeRequest = it }
+            val pending = closeRequest.load()
+                ?: CloseRequest(once, emptySet(), deadline).also { closeRequest.store(it) }
             pending.once = pending.once && once
             pending.callers += callers
             if (pending.deadline.isBefore(deadline)) pending.deadline = deadline
@@ -2076,7 +2072,7 @@ public class InstalledSink internal constructor(
 
     /** [closeIfRequested] on the worker, which first sends the pending warning of a sink that suspends. */
     private suspend fun closeAsAsked() {
-        val deadline = lock.withLock { closeRequest?.deadline }
+        val deadline = lock.withLock { closeRequest.load()?.deadline }
         owner.failAt?.invoke(Logger.Step.LOOKED)
         // One asked for since then waits for the next round, so none is made without that warning.
         if (deadline == null) return
@@ -2086,7 +2082,7 @@ public class InstalledSink internal constructor(
 
     /** Makes the close asked for, if any. For [gapFailure] see [closeSink]. */
     private fun closeIfRequested(gapFailure: SinkError? = null) {
-        if (closeRequest == null) return
+        if (closeRequest.load() == null) return
         val request = lock.withLock { takeCloseRequest().also { runningClose = it } } ?: return
         val outcome = try {
             callClose(request.once, request.callers, gapFailure)
@@ -2117,7 +2113,7 @@ public class InstalledSink internal constructor(
     }
 
     /** Takes the close asked for, which nobody then changes or joins any more. */
-    private fun takeCloseRequest(): CloseRequest? = lock.withLock { closeRequest.also { closeRequest = null } }
+    private fun takeCloseRequest(): CloseRequest? = lock.withLock { closeRequest.exchange(null) }
 
     /** Answers every close asked for, now and later, with [outcome], once this handle closes the sink no more. */
     private fun endCloseRequests(outcome: CloseOutcome) {

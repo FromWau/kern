@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Err
@@ -5,6 +7,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.terminal.Stream
 import com.fromwau.kern.terminal.WriteError
 import com.fromwau.kern.test.support.eventually
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -245,9 +248,10 @@ class NodeHandoverTest {
         val mayEnd = CompletableDeferred<Unit>()
         val logger = testLogger(retireTimeout = 50.milliseconds)
         // Every call has taken an hour as it begins, so the removal finds this one hanging at once.
-        logger.callClock = object : TimeSource {
+        val anHourAgo = object : TimeSource {
             override fun markNow(): TimeMark = TimeSource.Monotonic.markNow() - 1.hours
         }
+        logger.callClock.store(anHourAgo)
         val removed = logger.addOrFail(throughPlatformSink("stuck") { withContext(NonCancellable) { mayEnd.await() } })
         logger.tag("app").i { "held" }
         val _ = logger.flush()

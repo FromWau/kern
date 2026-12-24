@@ -1,6 +1,10 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
-import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
@@ -59,11 +63,10 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
         var hasBegun: Boolean = false
         var thread: ParkableThread? = null
 
-        @Volatile
-        var isWoken: Boolean = false
+        val isWoken = AtomicBoolean(false)
 
         fun wake() {
-            isWoken = true
+            isWoken.store(true)
             thread?.unpark()
         }
     }
@@ -73,12 +76,10 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
         get() = lock.withLock { waits.size }
 
     /** Runs on the thread each time it wakes, so a test can have it never go on, as on a full heap. */
-    @Volatile
-    internal var afterPark: (() -> Unit)? = null
+    internal val afterPark = AtomicReference<(() -> Unit)?>(null)
 
     /** Runs before a wait is ended, so a test can fail that. */
-    @Volatile
-    internal var beforeEnd: (() -> Unit)? = null
+    internal val beforeEnd = AtomicReference<(() -> Unit)?>(null)
 
     /** Whether a thread serves the waits, for a test. */
     internal val isRunning: Boolean
@@ -192,12 +193,12 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
                 return false
             }
             run.thread = thread
-            run.isWoken = false
+            run.isWoken.store(false)
             lastServed = added
             next
         }
-        parkUntil(thread, until) { run.isWoken }
-        afterPark?.invoke()
+        parkUntil(thread, until) { run.isWoken.load() }
+        afterPark.load()?.invoke()
         return true
     }
 
@@ -226,7 +227,7 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
     private fun resume(wait: Wait) {
         while (!wait.over.isCompleted) {
             try {
-                beforeEnd?.invoke()
+                beforeEnd.load()?.invoke()
                 val _ = wait.over.complete()
             } catch (_: Throwable) {
                 // A full heap can fail this before it did a thing. Where it did, the caller's dispatcher refused it.

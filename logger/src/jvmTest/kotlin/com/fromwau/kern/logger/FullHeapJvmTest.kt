@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
@@ -5,6 +7,8 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import java.util.Random
 import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 import kotlin.test.Test
@@ -16,11 +20,10 @@ import kotlin.time.Duration.Companion.seconds
 internal object FullHeapProgram {
     private const val MILLIS = 3_000L
 
-    @Volatile
-    private var isWritten = false
+    private val isWritten = AtomicBoolean(false)
 
     private fun take(entry: LogEntry): EmptyResult<SinkError> {
-        if (entry.message == "after") isWritten = true
+        if (entry.message == "after") isWritten.store(true)
         return Ok(Unit)
     }
 
@@ -86,7 +89,7 @@ internal object FullHeapProgram {
 
         log.i { "after" }
         val flushed = Log.flush(5.seconds)
-        println(if (isWritten) "fine" else "silent: $flushed")
+        println(if (isWritten.load()) "fine" else "silent: $flushed")
         exitProcess(0)
     }
 }

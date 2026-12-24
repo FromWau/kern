@@ -20,6 +20,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.atomic.AtomicLong
 
 private const val MADE = "the logger is made"
 private const val DONE = "the logger is closed"
@@ -28,11 +29,8 @@ private const val DONE = "the logger is closed"
 internal object LoggerLoadingProgram {
     private val written = AtomicInteger(0)
 
-    @Volatile
-    private var isRefusing = false
-
-    @Volatile
-    private var writeMillis = 0L
+    private val isRefusing = AtomicBoolean(false)
+    private val writeMillis = AtomicLong(0)
 
     private class Plain(
         override val name: String,
@@ -44,8 +42,9 @@ internal object LoggerLoadingProgram {
             entry: LogEntry,
             config: SinkConfig,
         ): EmptyResult<SinkError> {
-            if (writeMillis > 0) Thread.sleep(writeMillis)
-            if (isRefusing) return Err(SinkError.ClosedAlready)
+            val millis = writeMillis.get()
+            if (millis > 0) Thread.sleep(millis)
+            if (isRefusing.get()) return Err(SinkError.ClosedAlready)
             val _ = written.incrementAndGet()
             return Ok(Unit)
         }
@@ -93,10 +92,10 @@ internal object LoggerLoadingProgram {
         // The last logs an entry of the logger about it too.
         check("a flush", logger.flush(5.seconds) == Ok(Flushed.FullyWritten))
         check("a write", written.get() == 12)
-        isRefusing = true
+        isRefusing.set(true)
         log.i { "refused" }
         val _ = logger.flush(5.seconds)
-        isRefusing = false
+        isRefusing.set(false)
         val _ = logger.flush(5.seconds)
         logger.mend()
         // As a full heap does, which is what fails a worker.
@@ -117,14 +116,14 @@ internal object LoggerLoadingProgram {
         val _ = logger.configure { config -> config.copy(sinks = config.sinks.drop(1)) }
         val _ = runBlocking { logger.awaitFlushed(5.seconds) }
         val _ = logger.close(5.seconds)
-        writeMillis = 30
+        writeMillis.set(30)
         val _ = logger.configure { LoggerConfig((full + hanging).map(::ConfiguredSink)) }
         repeat(5) { log.i { "too many" } }
         val _ = logger.flush(1.milliseconds)
         val _ = logger.flush(5.seconds)
         repeat(5) { log.i { "too many" } }
         val _ = logger.close(1.milliseconds)
-        writeMillis = 0
+        writeMillis.set(0)
         logger.holdUntilConfigured()
         log.fields { "held" to true }.i { "held" }
         log.fields("job" to 7).i { "held" }

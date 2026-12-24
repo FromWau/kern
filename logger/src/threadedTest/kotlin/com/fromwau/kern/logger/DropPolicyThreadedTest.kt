@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Err
@@ -5,6 +7,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -357,7 +360,7 @@ class DropPolicyThreadedTest {
     fun `the quiet time of a drop report counts from the last drop and not from the first`() = runTest {
         val reports = mutableListOf<String>()
         val logger = testLogger(reports)
-        logger.dropReportQuiet = 1500.milliseconds
+        logger.dropReportQuiet.store(1500.milliseconds)
         (val installed) = fullSink(drop = DropPolicy.LeastSevere, logger = logger)
         logger.tag("app").i { "drops and is reported" }
         realDelay(1600.milliseconds)

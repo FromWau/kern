@@ -1,5 +1,8 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -60,7 +63,7 @@ class EntryQueueTest {
 
         assertEquals(4, queue.size)
         takesLeft = Int.MAX_VALUE
-        assertEquals(listOf("a", "b", "c"), queue.take(limit = 3)?.entries?.messages())
+        assertEquals(listOf("a", "b", "c"), queue.take(limit = 3)?.entries?.load()?.messages())
         assertEquals(listOf("d"), queue.drained().messages())
     }
 
@@ -72,7 +75,7 @@ class EntryQueueTest {
         val _ = assertFailsWith<RanOut> { queue.take(limit = 1) }
 
         takesLeft = Int.MAX_VALUE
-        assertEquals(listOf("a"), queue.take(limit = 1)?.entries?.messages())
+        assertEquals(listOf("a"), queue.take(limit = 1)?.entries?.load()?.messages())
         assertEquals(listOf("b"), queue.drained().messages())
     }
 

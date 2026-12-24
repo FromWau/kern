@@ -2,7 +2,7 @@
 
 package com.fromwau.kern.logger
 
-import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
@@ -16,9 +16,7 @@ internal class Batch(
     var firstPosition: Long,
 ) {
     /** What the sink is to write of it, and what is lost with it: fewer once the sink's transform left some out. */
-    @Volatile
-    var entries: List<LogEntry> = entries
-        private set
+    val entries: AtomicReference<List<LogEntry>> = AtomicReference(entries)
 
     /** Whether they are what every write hands the sink from now on, which may know them by identity. */
     var isTransformed: Boolean = false
@@ -34,17 +32,16 @@ internal class Batch(
     var wakesBefore: Long = 0
 
     /** Whether the sink has said that it wrote them, so a worker that fails before it settles them loses none. */
-    @Volatile
-    var isWritten: Boolean = false
+    val isWritten = AtomicBoolean(false)
 
     /** Whether a close dropped them before the call that was to write them. */
     var isLostToClose: Boolean = false
 
     val size: Int
-        get() = entries.size
+        get() = entries.load().size
 
     fun transformedTo(entries: List<LogEntry>) {
-        this.entries = entries
+        this.entries.store(entries)
         isTransformed = true
     }
 }
@@ -153,9 +150,7 @@ internal class EntryQueue(
     private var droppedTo = distantPast
 
     /** Whether [takeDropped] has something to take, read without the lock since every write asks. */
-    @Volatile
-    var hasDropped: Boolean = false
-        private set
+    val hasDropped = AtomicBoolean(false)
 
     /** The entries waiting and those taken but not yet settled. */
     val size: Int
@@ -328,14 +323,14 @@ internal class EntryQueue(
 
     /** What was dropped since the last call, with [before]; null for nothing. Takes nothing where it throws. */
     fun takeDropped(before: Gap? = null): Gap? {
-        if (!hasDropped) return null
+        if (!hasDropped.load()) return null
         return lock.withLock {
-            if (droppedCount == 0L) return null
-            val dropped = Gap(droppedCount, droppedFrom, droppedTo).plus(before)
+            val dropped = if (droppedCount == 0L) null else Gap(droppedCount, droppedFrom, droppedTo).plus(before)
+            // Before the fields, as nothing may fail once one of them has changed.
+            hasDropped.store(false)
             droppedCount = 0
             droppedFrom = distantFuture
             droppedTo = distantPast
-            hasDropped = false
             dropped
         }
     }
@@ -406,13 +401,14 @@ internal class EntryQueue(
     }
 
     private fun countDropped(entry: LogEntry): Offered.Outcome {
+        // Before the count, as nothing may fail once that has changed. Without one [takeDropped] finds nothing.
+        hasDropped.store(true)
         val from = minOf(entry.timestamp, droppedFrom)
         val to = maxOf(entry.timestamp, droppedTo)
         onDropped()
         droppedCount++
         droppedFrom = from
         droppedTo = to
-        hasDropped = true
         return if (droppedCount == 1L) Offered.Outcome.DroppedFirst else Offered.Outcome.Dropped
     }
 

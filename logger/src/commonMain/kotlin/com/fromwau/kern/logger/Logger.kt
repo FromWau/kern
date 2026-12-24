@@ -14,9 +14,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.job
-import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.plusAssign
@@ -80,24 +80,19 @@ public class Logger {
     }
 
     // Test seams, set right after construction. Kept out of the constructor, which a user's mistyped call lists.
-    @Volatile
-    internal var report: (String) -> Unit = ::reportToStandardError
+    internal val report = AtomicReference<(String) -> Unit>(::reportToStandardError)
 
-    @Volatile
-    internal var retireTimeout: Duration = 5.seconds
+    internal val retireTimeout = AtomicReference(5.seconds)
 
     /** Times each call into a sink, so a test can have one take long without a machine that stalls counting. */
-    @Volatile
-    internal var callClock: TimeSource = TimeSource.Monotonic
+    internal val callClock = AtomicReference<TimeSource>(TimeSource.Monotonic)
 
     /** Makes the dispatcher of each sink's worker and stall watch, so a test can give it one that fails. */
     internal var workerDispatcher: () -> CoroutineDispatcher = ::sinkDispatcher
 
-    @Volatile
-    internal var dropReportQuiet: Duration = DROP_REPORT_QUIET
+    internal val dropReportQuiet = AtomicReference(DROP_REPORT_QUIET)
 
-    @Volatile
-    internal var fieldsWait: Duration = FIELDS_WAIT
+    internal val fieldsWait = AtomicReference(FIELDS_WAIT)
 
     /** Runs in a log call that found a run of its fields block under way, before it waits for that run. */
     internal var beforeFieldsWait: (() -> Unit)? = null
@@ -171,9 +166,8 @@ public class Logger {
     private val publishedConfig = Published(LoggerConfig(emptyList()), scope)
     private val publishedSinks = Published(emptyList<InstalledSink>(), scope)
 
-    // Read by a log call that failed as well, to count its entry, so a field: a full stack has no room for a call.
-    @Volatile
-    private var delivery = Delivery(emptyList(), emptyList())
+    // Read by a log call that failed as well, to count its entry.
+    private val delivery = AtomicReference(Delivery(emptyList(), emptyList()))
 
     // Removed sinks whose worker may still be draining, so a config adding one back can take its handle back.
     private val retiring = mutableListOf<InstalledSink>()
@@ -205,15 +199,12 @@ public class Logger {
 
     /**
      * Set when a call failed halfway, as it does when it finds the stack or heap full: it may have left a worker
-     * asleep or its list's count off, which the next call mends. A field, so setting it takes no call, which would
-     * fail too.
+     * asleep or its list's count off, which the next call mends. Without a getter, a call more that could fail too.
      */
-    @Volatile
     @JvmField
-    internal var isMendDue: Boolean = false
+    internal val isMendDue = AtomicBoolean(false)
 
-    @Volatile
-    private var isHolding = false
+    private val isHolding = AtomicBoolean(false)
     private val held = ArrayDeque<Held>()
     private var droppedFromThisHold = 0L
     private val publishedHeldDropped = Published(0L, scope)
@@ -325,7 +316,7 @@ public class Logger {
         requireStackRoom()
         val names = mutableSetOf<String>()
         planned.forEach { plan -> namesOf(plan).forEach { if (!names.add(it)) return Err(ConfigError.NameTaken(it)) } }
-        val previous = delivery
+        val previous = delivery.load()
         val before = publishedConfig.value
         val installed: List<InstalledSink>
         val added: List<InstalledSink>
@@ -351,7 +342,7 @@ public class Logger {
             val sinks = publishedSinks.prepare(installed)
             failAt?.invoke(Step.CONFIGURING)
             // Nothing below fails, so no log call ever sends through a list that is then undone.
-            delivery = following
+            delivery.store(following)
             publishedConfig.publish(config)
             publishedSinks.publish(sinks)
         } catch (e: Throwable) {
@@ -365,14 +356,14 @@ public class Logger {
             val _ = retiring.removeAll { it in installed }
         }
         added.forEach { orMendLater { it.worker.start() } }
-        removed.forEach { orMendLater { it.retire(retireTimeout) } }
+        removed.forEach { orMendLater { it.retire(retireTimeout.load()) } }
         orMendLater {
             previous.retire()
             endRetiredLists()
         }
         orMendLater { publishDraining() }
         orMendLater { forgetReports() }
-        if (isMendDue) mend()
+        if (isMendDue.load()) mend()
         Ok(Unit)
     }
 
@@ -383,12 +374,12 @@ public class Logger {
     private fun endRetiredLists() {
         val _ = endingLists.removeAll { list ->
             orMendLater { list.endIfRetired() }
-            list.hasEnded
+            list.hasEnded.load()
         }
         if (!mayEndHalfway) return
         endingLists.forEach { list ->
             // Its watch may have ended halfway too.
-            if (list.isRetired && list.watchedUntil?.hasNotPassedNow() != true) orMendLater { endLater(list) }
+            if (list.isRetired && list.watchedUntil.load()?.hasNotPassedNow() != true) orMendLater { endLater(list) }
         }
     }
 
@@ -398,14 +389,15 @@ public class Logger {
      * the next. Without a delay, as a full heap may have ended the one thread that ends every delay, for good.
      */
     private fun endLater(list: Delivery) {
-        val pause = retireTimeout / LIST_WAITS
+        val timeout = retireTimeout.load()
+        val pause = timeout / LIST_WAITS
         // Before the watch begins, which takes it back where it gives up.
-        list.watchedUntil = TimeSource.Monotonic.markNow() + retireTimeout * 2
+        list.watchedUntil.store(TimeSource.Monotonic.markNow() + timeout * 2)
         try {
             val _ = scope.launchTask(sinkDispatcher()) { watch(list, pause) }
             failAt?.invoke(Step.WATCHED)
         } catch (e: Throwable) {
-            list.watchedUntil = null
+            list.watchedUntil.store(null)
             throw e
         }
     }
@@ -414,15 +406,15 @@ public class Logger {
         repeat(LIST_WAITS) {
             val end = TimeSource.Monotonic.markNow() + pause
             waiter.awaitEnded(listOf(Job()), end)
-            if (list.hasEnded) return
+            if (list.hasEnded.load()) return
             if (end.hasNotPassedNow()) {
                 // No thread could be had to wait on.
-                list.watchedUntil = null
-                isMendDue = true
+                list.watchedUntil.store(null)
+                isMendDue.store(true)
                 return
             }
         }
-        list.isCountOff = true
+        list.isCountOff.store(true)
         list.endIfRetired()
     }
 
@@ -436,7 +428,7 @@ public class Logger {
         removed: List<InstalledSink>,
     ) {
         // A sink taken back is still in retiring, where the mend removes it again.
-        isMendDue = true
+        isMendDue.store(true)
         val _ = retiring.removeAll { it in removed }
         orMendLater {
             following?.let {
@@ -453,7 +445,7 @@ public class Logger {
         try {
             step()
         } catch (_: Throwable) {
-            isMendDue = true
+            isMendDue.store(true)
         }
     }
 
@@ -504,7 +496,7 @@ public class Logger {
      * startup.
      */
     public fun holdUntilConfigured() {
-        lock.withLock { isHolding = true }
+        lock.withLock { isHolding.store(true) }
     }
 
     /**
@@ -709,7 +701,7 @@ public class Logger {
         tag: String,
         level: LogLevel,
     ): Boolean =
-        level != LogLevel.OFF && (isHolding || level.severity >= delivery.levelsOf(tag).lowest)
+        level != LogLevel.OFF && (isHolding.load() || level.severity >= delivery.load().levelsOf(tag).lowest)
 
     // Apart from the rest, whose size would keep the JVM from inlining this check into a call no sink takes. After a
     // change here run the benchmark filteredCall of :logger-benchmark.
@@ -724,7 +716,7 @@ public class Logger {
         at: Instant?,
         message: () -> String,
     ) {
-        if (level == LogLevel.OFF || !isHolding && level.severity < delivery.lowest) return
+        if (level == LogLevel.OFF || !isHolding.load() && level.severity < delivery.load().lowest) return
         logOrCount(tag, level, throwable, error, fields, copyFields, bound, at, message)
     }
 
@@ -748,8 +740,8 @@ public class Logger {
         var time = at
         try {
             severity = level.severity
-            if (!isHolding) {
-                checked = delivery
+            if (!isHolding.load()) {
+                checked = delivery.load()
                 levels = checked.levelsOf(tag)
                 if (severity < levels.lowest) return
                 failAt?.invoke(Step.CHECKING)
@@ -761,7 +753,7 @@ public class Logger {
             // The stack or heap is full, which must not end the app. What is not queued is counted for the sinks of the
             // config in force, unless the call had begun to send to those of another.
             val begun = sent?.list
-            val list = begun ?: delivery
+            val list = begun ?: delivery.load()
             val known = if (begun != null) sent.levels else if (list === checked) levels else null
             var index = sent?.next ?: 0
             while (index < list.taking.size) {
@@ -809,14 +801,14 @@ public class Logger {
         }
         val kept = bound?.with(
             own,
-            FieldsWait(fieldsWait, beforeFieldsWait),
+            FieldsWait(fieldsWait.load(), beforeFieldsWait),
             onThrow = { e -> reports += entryThrew("fields", tag, e) },
             onSkip = {
                 reportFailure(
                     "an entry tagged \"$tag\" lacks the fields of a fields block that another thread was still " +
-                        "running after the $fieldsWait a call waits for all of its fields blocks. The block is slow, " +
-                        "waits for another thread, or needs a lock that a thread holds while it logs. Let it only " +
-                        "read values that are at hand. This is told once for each block",
+                        "running after the ${fieldsWait.load()} a call waits for all of its fields blocks. The block " +
+                        "is slow, waits for another thread, or needs a lock that a thread holds while it logs. Let " +
+                        "it only read values that are at hand. This is told once for each block",
                 ) { LoggerReport.FieldsLeftOut(tag, it) }
             },
         ) ?: own
@@ -829,7 +821,7 @@ public class Logger {
         waits = holdOrOffer(entry, writer, waits, sent)
         waits?.await()
         // A held entry has not been through the queues yet.
-        if (!hasLogged && !isHolding) hasLogged = true
+        if (!hasLogged && !isHolding.load()) hasLogged = true
         if (!hasReportedThrow && reports.isNotEmpty()) hasReportedThrow = true
     }
 
@@ -948,7 +940,7 @@ public class Logger {
 
     private fun forgetIfQuiet(reported: MutableMap<String, TimeMark>, name: String) {
         val last = reported[name] ?: return
-        if (last.elapsedNow() < dropReportQuiet) return
+        if (last.elapsedNow() < dropReportQuiet.load()) return
         val _ = reported.remove(name)
     }
 
@@ -1007,7 +999,7 @@ public class Logger {
 
     internal fun writeReport(message: String) {
         try {
-            report("$INTERNAL_TAG: $message")
+            report.load()("$INTERNAL_TAG: $message")
         } catch (_: Throwable) {
             // Standard error failing loses this one report, and the logger goes on: there is nowhere left to report it.
         }
@@ -1019,7 +1011,7 @@ public class Logger {
         writer: InstalledSink?,
         waits: WaitsForRoom?,
         sent: Sent = Sent(),
-    ): WaitsForRoom? = if (isHolding && hold(entry, writer, sent)) waits else offer(entry, writer, waits, sent)
+    ): WaitsForRoom? = if (isHolding.load() && hold(entry, writer, sent)) waits else offer(entry, writer, waits, sent)
 
     /**
      * Offers [entry] to every sink that takes it except [writer], the sink whose write logged it. Returns the full
@@ -1035,13 +1027,13 @@ public class Logger {
         sent: Sent,
         mayWait: Boolean = true,
     ): WaitsForRoom? {
-        if (isMendDue) mend()
+        if (isMendDue.load()) mend()
         while (true) {
-            val current = delivery
+            val current = delivery.load()
             current.enter()
             try {
                 // A config change in between retired the list this call joined, and may already have ended its intake.
-                if (delivery !== current) continue
+                if (delivery.load() !== current) continue
                 // An entry left waiting needs no count: its queue is full, so its sink is not done before it is in or
                 // lost.
                 beforeOffer?.invoke()
@@ -1075,8 +1067,8 @@ public class Logger {
             failAt?.invoke(Step.LEAVING)
             list.exit()
         } catch (_: Throwable) {
-            list.isCountOff = true
-            isMendDue = true
+            list.isCountOff.store(true)
+            isMendDue.store(true)
         }
     }
 
@@ -1086,17 +1078,17 @@ public class Logger {
      */
     internal fun mend() {
         try {
-            isMendDue = false
+            isMendDue.store(false)
             lock.withLock {
                 endRetiredLists()
                 // Those taken back stay.
                 val _ = retiring.removeAll { it in publishedSinks.value }
-                retiring.forEach { sink -> orMendLater { sink.goOnRetiring(retireTimeout) } }
+                retiring.forEach { sink -> orMendLater { sink.goOnRetiring(retireTimeout.load()) } }
                 (publishedSinks.value + retiring).forEach { sink -> orMendLater { sink.worker.mend() } }
                 orMendLater { publishDraining() }
             }
         } catch (_: Throwable) {
-            isMendDue = true
+            isMendDue.store(true)
         }
     }
 
@@ -1105,7 +1097,7 @@ public class Logger {
         // An ArrayDeque whose removeFirst runs out of stack keeps a null, which the replay would fail on.
         requireStackRoom()
         return lock.withLock {
-            if (!isHolding) return false
+            if (!isHolding.load()) return false
             held.addLast(Held(entry, writer))
             sent.next = Int.MAX_VALUE
             failAt?.invoke(Step.HELD)
@@ -1120,7 +1112,7 @@ public class Logger {
 
     private fun endHold() {
         lock.withLock {
-            if (!isHolding) return
+            if (!isHolding.load()) return
             val dropped = droppedFromThisHold
             if (dropped > 0) {
                 replay(
@@ -1134,7 +1126,7 @@ public class Logger {
             held.forEach { replay(it.entry, it.writer) }
             held.clear()
             droppedFromThisHold = 0
-            isHolding = false
+            isHolding.store(false)
         }
     }
 
@@ -1145,7 +1137,7 @@ public class Logger {
 
     /** The configured sinks, the removed ones still draining, and what the removed ones done draining lost. */
     private fun waitedOn(): Waited = lock.withLock {
-        if (isMendDue) mend()
+        if (isMendDue.load()) mend()
         endRetiredLists()
         pruneRetiring()
         Waited(
@@ -1328,7 +1320,7 @@ internal class Delivery(
     private val sinks: List<InstalledSink>,
     configs: List<SinkConfig>,
 ) {
-    // Fields, as Logger.delivery is.
+    // Fields, as a log call that found the stack full reads them.
     @JvmField
     val taking: Array<InstalledSink> = sinks.toTypedArray()
 
@@ -1352,17 +1344,13 @@ internal class Delivery(
         get() = retired.load()
 
     /** Until when something ends this list whatever [senders] says; null while nothing does. */
-    @Volatile
-    var watchedUntil: TimeMark? = null
+    val watchedUntil = AtomicReference<TimeMark?>(null)
 
-    /** Whether a log call ended without leaving, so [senders] never gets to zero. A field, as [Logger.isMendDue] is. */
-    @Volatile
+    /** Whether a log call ended without leaving, so [senders] never gets to zero. No getter, as [Logger.isMendDue]. */
     @JvmField
-    var isCountOff: Boolean = false
+    val isCountOff = AtomicBoolean(false)
 
-    @Volatile
-    var hasEnded: Boolean = false
-        private set
+    val hasEnded = AtomicBoolean(false)
 
     /** To call before a log call can send through this list, so that no sink of it is closed before it ends. */
     fun open() = sinks.forEach { it.listOpened(this) }
@@ -1419,10 +1407,10 @@ internal class Delivery(
     fun endIfRetired() {
         if (!retired.load()) return
         // Re-read after retired: a sender may have entered since the exit that hit zero, and its exit ends the list.
-        if (senders.load() != 0 && !isCountOff) return
-        if (hasEnded) return
+        if (senders.load() != 0 && !isCountOff.load()) return
+        if (hasEnded.load()) return
         sinks.forEach { it.listEnded(this) }
-        hasEnded = true
+        hasEnded.store(true)
     }
 }
 
@@ -1453,15 +1441,12 @@ internal class Sent {
 
 /** The process-wide logger, starting with one [PlatformSink]. Change its sinks with [Logger.configure]. */
 public val Log: Logger
-    get() = madeLog ?: makeLog()
+    get() = (if (hasMadeLog) MakingLog.made.load() else null) ?: makeLog()
 
-// Neither has an initializer: one that failed on a full stack or heap would break this file for good, and Log with it.
-@Volatile
-private var madeLog: Logger? = null
-
-/** Runs as [Log] is made, so a test can fail that or hold it up. */
-@Volatile
-internal var beforeLogIsMade: (() -> Unit)? = null
+// Read before [MakingLog], which would otherwise load on the stack of whoever first names [Log]. Without an
+// initializer: one that failed on a full stack or heap would break this file for good, and Log with it. Another thread
+// that sees this too late only comes by [makeLog].
+private var hasMadeLog = false
 
 /**
  * Makes [Log], outside any initializer, so that after a try that failed the next use makes another. No lock is held
@@ -1470,14 +1455,20 @@ internal var beforeLogIsMade: (() -> Unit)? = null
 private fun makeLog(): Logger {
     makeRoomForLog()
     // Where that had another thread make it, this one may have no stack left to make its own.
-    madeLog?.let { return it }
-    beforeLogIsMade?.invoke()
+    MakingLog.made.load()?.let { return it }
+    MakingLog.before.load()?.invoke()
     val made = Logger()
-    return LogLock.lock.withLock { madeLog ?: made.also { madeLog = it } }
+    val _ = MakingLog.made.compareAndSet(null, made)
+    hasMadeLog = true
+    return MakingLog.made.load() ?: made
 }
 
-internal object LogLock {
-    val lock = Lock()
+/** Loaded only once there is room to make [Log]. */
+internal object MakingLog {
+    val made = AtomicReference<Logger?>(null)
+
+    /** Runs as [Log] is made, so a test can fail that or hold it up. */
+    val before = AtomicReference<(() -> Unit)?>(null)
 }
 
 internal val SinkFailure.backoff: Duration

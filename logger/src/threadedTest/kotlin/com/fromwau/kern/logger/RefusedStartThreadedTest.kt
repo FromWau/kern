@@ -1,6 +1,9 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.test.support.eventually
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -50,7 +53,7 @@ class RefusedStartThreadedTest {
     @OptIn(DelicateCoroutinesApi::class)
     private suspend fun assertEndsInTime(change: () -> Unit) {
         refuseToStart()
-        logger.report = { release.await(20.seconds) }
+        logger.report.store { release.await(20.seconds) }
         val _ = GlobalScope.launch(Dispatchers.Default) {
             change()
         }
@@ -95,7 +98,7 @@ class RefusedStartThreadedTest {
         refuseToStart()
         val _ = logger.addOrFail(sink)
         val isReporting = atomic(false)
-        logger.report = {
+        logger.report.store {
             isReporting.value = true
             release.await(20.seconds)
         }

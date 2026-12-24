@@ -35,11 +35,9 @@ private const val LOOKS = 5
 
 internal actual fun isRoomChecked(depth: Int): Boolean = false
 
-@Volatile
+// Guarded by the lock of this file. No atomic anywhere in it: on JDK 17 the first one made on a full stack breaks its
+// class for good, for the whole program.
 private var loading: LoadingThread? = null
-
-// A field, or the compiler could leave out an array that nothing reads.
-@Volatile
 private var heapRoom: ByteArray? = null
 
 internal actual fun makeRoomForLog(): Unit = loadIfShortOf(FIRST_LOGGER_DEPTH, needsLog = true)
@@ -91,8 +89,14 @@ private fun loadAll() {
 
 /** Fails here when the heap is nearly full, before a class begins to load. Another thread may still fill it then. */
 private fun requireHeapRoom() {
-    heapRoom = ByteArray(LOADING_HEAP)
-    heapRoom = null
+    keep(ByteArray(LOADING_HEAP))
+    keep(null)
+}
+
+/** Holds on to [room] until the next call: the compiler could leave out an array that nothing keeps. */
+@Synchronized
+private fun keep(room: ByteArray?) {
+    heapRoom = room
 }
 
 /** The thread that loads everything, and with [needsLog] makes [Log] too. */
@@ -119,26 +123,20 @@ private class LoadingThread(
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private val monitor = Object()
 
-    @Volatile
+    // Guarded by monitor, as is everything below.
     private var hasLoadedLogger = false
-
-    @Volatile
     private var hasLoadedLog = false
-
-    @Volatile
-    var hasFailed = false
-        private set
-
-    @Volatile
+    private var isBroken = false
     private var standsStill = false
 
     /** How often the watch has looked. */
-    @Volatile
     private var looks = 0
 
     /** What [looks] was when a caller gave up as the watch looked no more, so that later ones need not wait as long. */
-    @Volatile
     private var looksGivenUpAt = -1
+
+    val hasFailed: Boolean
+        get() = synchronized(monitor) { isBroken }
 
     init {
         isDaemon = true
@@ -154,7 +152,7 @@ private class LoadingThread(
                 tell { hasLoadedLog = true }
             }
         } catch (_: Throwable) {
-            tell { hasFailed = true }
+            tell { isBroken = true }
         }
     }
 
@@ -174,8 +172,10 @@ private class LoadingThread(
                 val now = stackTrace
                 same = if (Arrays.equals(now, last)) same + 1 else 0
                 last = now
-                standsStill = same >= LOOKS
-                looks++
+                synchronized(monitor) {
+                    standsStill = same >= LOOKS
+                    looks++
+                }
             } catch (_: Throwable) {
                 // No look, as on a full heap. The next may succeed.
             }
@@ -183,7 +183,7 @@ private class LoadingThread(
     }
 
     private val isOver: Boolean
-        get() = hasFailed || hasLoaded(makesLog)
+        get() = synchronized(monitor) { isBroken || hasLoaded(makesLog) }
 
     private inline fun tell(change: () -> Unit) = synchronized(monitor) {
         change()
@@ -200,10 +200,10 @@ private class LoadingThread(
         isNeeded: Boolean,
     ): Boolean {
         var interrupted = false
-        var looksBefore = looks
         var waitsWithoutLook = 0
-        synchronized(monitor) {
-            while (!hasLoaded(needsLog) && !hasFailed) {
+        val hasLoaded = synchronized(monitor) {
+            var looksBefore = looks
+            while (!hasLoaded(needsLog) && !isBroken) {
                 val left = if (isNeeded) LOOK_MILLIS else (giveUpAt - System.nanoTime()) / 1_000_000
                 if (left <= 0 || isNeeded && (standsStill || looks == looksGivenUpAt)) break
                 try {
@@ -217,11 +217,13 @@ private class LoadingThread(
                 looksBefore = looks
                 if (waitsWithoutLook >= LOOKS) looksGivenUpAt = looksBefore
             }
+            hasLoaded(needsLog)
         }
         if (interrupted) currentThread().interrupt()
-        return hasLoaded(needsLog)
+        return hasLoaded
     }
 
+    /** Guarded by [monitor]. */
     private fun hasLoaded(needsLog: Boolean) = if (needsLog) hasLoadedLog else hasLoadedLogger
 }
 

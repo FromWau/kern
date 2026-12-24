@@ -1,9 +1,12 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.logger.test.TestSink
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -428,7 +431,7 @@ class BoundFieldsTest {
     @Test
     fun `a run that is over but was left on its thread does not keep the block from running`() {
         val block = FieldsBlock { "host" to "a" }
-        fieldsRun = FieldsRun(block, outer = null).also { it.isOver = true }
+        fieldsRun = FieldsRun(block, outer = null).also { it.isOver.store(true) }
 
         val fields = try {
             BoundFields(listOf(block)).with(emptyMap(), FieldsWait(ZERO, onWait = null), onThrow = {}, onSkip = {})

@@ -1,5 +1,8 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -24,7 +27,7 @@ class EntryQueueThreadedTest {
 
         val own = assertIs<Offered.Waiting>(queue.offer(entry("entry"), behindOwn = true))
 
-        val taken = List(3) { queue.take(limit = 1)!!.also(queue::settle).entries.single().message }
+        val taken = List(3) { queue.take(limit = 1)!!.also(queue::settle).entries.load().single().message }
         assertEquals(listOf("another call", "report", "entry"), taken)
         assertEquals(Offered.Outcome.Queued, report.outcome)
         assertEquals(Offered.Outcome.Queued, own.outcome)
@@ -41,7 +44,7 @@ class EntryQueueThreadedTest {
 
         val _ = queue.awaitRoom(next, TimeSource.Monotonic.markNow() - 2.seconds)
 
-        val taken = generateSequence { queue.take(limit = 1)?.also(queue::settle)?.entries?.single()?.message }
+        val taken = generateSequence { queue.take(limit = 1)?.also(queue::settle)?.entries?.load()?.single()?.message }
         assertEquals(listOf("of a lost call", "next"), taken.toList())
         assertEquals(Offered.Outcome.DroppedFirst, lost.outcome)
         assertEquals(2L, queue.takeDropped()?.count)

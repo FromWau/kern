@@ -1,8 +1,11 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -63,8 +66,8 @@ class TransformThreadedTest {
     @Test
     fun `a removed sink writes its whole queue however long its transform takes for all of it`() = runTest {
         val clock = HandClock()
-        logger.callClock = clock
-        logger.retireTimeout = 100.milliseconds
+        logger.callClock.store(clock)
+        logger.retireTimeout.store(100.milliseconds)
         val sink = BatchRecorder()
         val installed = logger.addOrFail(sink) { entry ->
             began.value = true
@@ -88,7 +91,7 @@ class TransformThreadedTest {
     fun `a removed sink gets the whole time for the warning and for the entry after it`() = runTest {
         val clock = HandClock()
         val logger = testLogger(retireTimeout = 100.milliseconds)
-        logger.callClock = clock
+        logger.callClock.store(clock)
         val sink = Recorder(
             onFailure = SinkFailure.Drop(Duration.ZERO),
             failWith = { attempt, _ -> refused.takeIf { attempt == 1 } },

@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
@@ -6,6 +8,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.eventually
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -105,7 +108,7 @@ class ForeignCodeThreadedTest {
     fun `no collector of any flow holds up the logger`() = runTest {
         // Drains until its collector ran: a sink that came and went before that would never show in draining.
         val seenDraining = Gate()
-        logger.retireTimeout = 20.seconds
+        logger.retireTimeout.store(20.seconds)
         val sink = Recorder("removed", onWrite = { seenDraining.await(20.seconds) })
         val installed = logger.addOrFail(sink)
         log.i { "drains" }

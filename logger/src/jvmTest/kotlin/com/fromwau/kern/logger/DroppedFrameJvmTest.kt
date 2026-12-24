@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
@@ -8,6 +10,12 @@ import com.fromwau.kern.test.support.DroppedFrames
 import com.fromwau.kern.test.support.becomesTrue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.plusAssign
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,26 +48,22 @@ internal object DroppedLoggerFrameProgram {
         override val name = "counting"
         override val onFailure = SinkFailure.Drop(Duration.ZERO)
 
-        @Volatile
-        var written = 0L
+        val written = AtomicLong(0)
 
         /** The lines of [linesFromSharedThreads], without the logger's own on what it dropped before. */
-        @Volatile
-        var shared = 0
+        val shared = AtomicInt(0)
 
         /** Whether the line whose call or write was ended came through. */
-        @Volatile
-        var hasEnds = false
+        val hasEnds = AtomicBoolean(false)
 
-        @Volatile
-        var last: LogEntry? = null
+        val last = AtomicReference<LogEntry?>(null)
 
         override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> {
             if (place == EndedAt.WRITE.name) DroppedFrames.trap(entry)
-            written++
-            if (entry.message == SHARED) shared++
-            if (entry.message == ENDS) hasEnds = true
-            last = entry
+            written += 1
+            if (entry.message == SHARED) shared += 1
+            if (entry.message == ENDS) hasEnds.store(true)
+            last.store(entry)
             return done
         }
     }
@@ -80,7 +84,7 @@ internal object DroppedLoggerFrameProgram {
             }
         }
         val _ = logger.flush(5.seconds)
-        return sink.shared
+        return sink.shared.load()
     }
 
     @JvmStatic
@@ -88,7 +92,7 @@ internal object DroppedLoggerFrameProgram {
         place = args.single()
         val sink = Counting()
         val logger = Logger()
-        logger.report = {}
+        logger.report.store {}
         logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
         val step = Logger.Step.entries.firstOrNull { it.name == place }
         if (step != null) logger.failAt = { if (it === step) DroppedFrames.trap(it) }
@@ -100,9 +104,9 @@ internal object DroppedLoggerFrameProgram {
             // fallen asleep again: until it takes a line, it still counts as asleep.
             val _ = logger.flush(10.seconds)
             repeat(WAKES) {
-                val before = sink.written
+                val before = sink.written.load()
                 log.i { "warm" }
-                while (sink.written == before || !installed.isAsleep) Thread.yield()
+                while (sink.written.load() == before || !installed.isAsleep) Thread.yield()
             }
             // The JIT compiles beside this.
             Thread.sleep(300)
@@ -113,17 +117,17 @@ internal object DroppedLoggerFrameProgram {
 
         val wrong = mutableListOf<String>()
         if (!DroppedFrames.hasEnded) return println(NOTHING_ENDED).also { exitProcess(0) }
-        val before = sink.written
+        val before = sink.written.load()
         log.i { "after" }
-        if (!runBlocking { becomesTrue(5.seconds) { sink.written > before } }) wrong += "not written by itself"
+        if (!runBlocking { becomesTrue(5.seconds) { sink.written.load() > before } }) wrong += "not written by itself"
         val flushed = logger.flush(5.seconds)
-        if (flushed != Ok(Flushed.FullyWritten) && sink.last?.message != "after") wrong += "flush: $flushed"
+        if (flushed != Ok(Flushed.FullyWritten) && sink.last.load()?.message != "after") wrong += "flush: $flushed"
         val _ = installed.health.value
         val lost = installed.lostInAll - lostBefore
-        if (lost != (if (sink.hasEnds) 0L else 1L)) wrong += "written: ${sink.hasEnds}, yet $lost lost"
+        if (lost != (if (sink.hasEnds.load()) 0L else 1L)) wrong += "written: ${sink.hasEnds.load()}, yet $lost lost"
         log.i { "last" }
         val _ = logger.flush(5.seconds)
-        if (sink.last?.message != "last") wrong += "last line not written"
+        if (sink.last.load()?.message != "last") wrong += "last line not written"
         if (linesFromSharedThreads(log, sink, logger) != SHARED_THREADS) wrong += "a thread no longer logs to the sink"
         logger.configure { LoggerConfig(emptyList()) }.assertSuccess()
         if (!runBlocking { becomesTrue(8.seconds) { logger.draining.value.isEmpty() } }) wrong += "never drained"

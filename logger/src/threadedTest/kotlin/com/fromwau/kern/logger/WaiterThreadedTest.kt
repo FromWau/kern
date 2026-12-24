@@ -1,6 +1,9 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.test.support.eventually
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -168,7 +171,7 @@ class WaiterThreadedTest {
     fun `a wait whose end fails at first is ended all the same`() = test {
         listOf(Dispatchers.Default, Dispatchers.Unconfined).forEach { caller ->
             val isFirst = atomic(true)
-            waiter.beforeEnd = { if (isFirst.compareAndSet(expect = true, update = false)) error("full") }
+            waiter.beforeEnd.store { if (isFirst.compareAndSet(expect = true, update = false)) error("full") }
 
             val inTime = withTimeoutOrNull(5.seconds) {
                 launch(caller) { waiter.awaitEnded(never, inTime(50.milliseconds)) }.join()
@@ -223,7 +226,7 @@ class WaiterThreadedTest {
         delay(100.milliseconds)
         val isFirst = atomic(true)
         val release = Gate()
-        waiter.afterPark = {
+        waiter.afterPark.store {
             if (isFirst.compareAndSet(expect = true, update = false)) release.await(20.seconds)
         }
 

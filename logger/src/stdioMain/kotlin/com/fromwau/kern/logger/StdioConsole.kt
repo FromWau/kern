@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
@@ -10,7 +12,8 @@ import com.fromwau.kern.terminal.defaultTerminal
 import com.fromwau.kern.terminal.err
 import com.fromwau.kern.terminal.out
 import com.fromwau.kern.terminal.withAnsi
-import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 /** One per stream, held for each whole line, so lines that several sinks write to one stream never interleave. */
 private val streamLocks: Map<Stream, Lock> = Stream.entries.associateWith { Lock() }
@@ -31,11 +34,10 @@ internal class ConsoleWriter(
     private val render = styledRenderer(format)
 
     // Made on the first write after construction or a close; a close never runs during a write.
-    @Volatile
-    private var opened: Opened? = null
+    private val opened = AtomicReference<Opened?>(null)
 
     override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> {
-        (val terminal, val inColorMode) = opened ?: open().also { opened = it }
+        (val terminal, val inColorMode) = opened.load() ?: open().also { opened.store(it) }
         val line = consoleLine(render(entry, config.timestamp))
         val failure = streamLocks.getValue(stream).withLock {
             if (stream == Stream.Out) inColorMode.out(line) else inColorMode.err(line)
@@ -45,7 +47,7 @@ internal class ConsoleWriter(
     }
 
     override fun close(): EmptyResult<SinkError> {
-        opened = null
+        opened.store(null)
         return Ok(Unit)
     }
 

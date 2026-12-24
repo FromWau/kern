@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
@@ -11,6 +13,8 @@ import java.io.FileDescriptor
 import java.io.SyncFailedException
 import java.nio.CharBuffer
 import java.nio.charset.Charset
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -26,7 +30,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 internal fun useEverythingOnce() {
     val unseen = Logger()
-    unseen.report = { val _ = failureLines(it) }
+    unseen.report.store { val _ = failureLines(it) }
     val sinks = listOf(
         Refusing("plain", SinkFailure.Drop(Duration.ZERO)),
         Refusing("retrying", SinkFailure.Retry(1.milliseconds, atMost = 2.milliseconds)),
@@ -37,10 +41,10 @@ internal fun useEverythingOnce() {
     log.i("field" to 1) { "unseen" }
     log.e(IllegalStateException()) { error("unseen") }
     val _ = unseen.flush(1.seconds)
-    sinks.forEach { it.isRefusing = true }
+    sinks.forEach { it.isRefusing.store(true) }
     log.i { "unseen" }
     val _ = unseen.flush(1.seconds)
-    sinks.forEach { it.isRefusing = false }
+    sinks.forEach { it.isRefusing.store(false) }
     unseen.mend()
     val _ = unseen.configure { config -> config.copy(sinks = config.sinks.drop(1), onReport = {}) }
     log.e(IllegalStateException()) { error("unseen") }
@@ -58,7 +62,8 @@ internal fun useEverythingOnce() {
     // What a full queue, a transform that throws and the making of Log need.
     val _ = listOf(Offered.Outcome.Dropped, Offered.Outcome.DroppedFirst, Offered.Outcome.DroppedAtEnd)
     val _ = ThrowSource.TRANSFORM
-    val _ = LogLock.lock
+    val _ = MakingLog.made
+    val _ = UnownedReport.to
     val _ = JsonFormat
     // As the coroutine library prints a context to say which dispatcher threw.
     val _ = "${CoroutineName("unseen") + Dispatchers.Default}"
@@ -83,11 +88,10 @@ private class Refusing(
     override val name: String,
     override val onFailure: SinkFailure,
 ) : LogSink {
-    @Volatile
-    var isRefusing = false
+    val isRefusing = AtomicBoolean(false)
 
     override fun write(
         entry: LogEntry,
         config: SinkConfig,
-    ): EmptyResult<SinkError> = if (isRefusing) Err(SinkError.ClosedAlready) else Ok(Unit)
+    ): EmptyResult<SinkError> = if (isRefusing.load()) Err(SinkError.ClosedAlready) else Ok(Unit)
 }

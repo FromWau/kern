@@ -1,6 +1,10 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,8 +17,7 @@ import kotlin.time.Duration.Companion.seconds
 internal object ColdFullHeapProgram {
     private const val LARGEST = 65_536
 
-    @Volatile
-    private var isWritten = false
+    private val isWritten = AtomicBoolean(false)
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -46,13 +49,13 @@ internal object ColdFullHeapProgram {
         while (size > 0) held[--size] = null
 
         val sink = LogSink("counting") { entry, _ ->
-            if (entry.message == "after") isWritten = true
+            if (entry.message == "after") isWritten.store(true)
             Ok(Unit)
         }
         val _ = Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }
         Log.tag("app").i { "after" }
         val _ = Log.flush(timeout)
-        println(if (isWritten) "works" else "wrote nothing")
+        println(if (isWritten.load()) "works" else "wrote nothing")
         exitProcess(0)
     }
 }

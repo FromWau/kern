@@ -80,7 +80,7 @@ class DropReportTest {
 
     @Test
     fun `a drop is reported again after the sink wrote with none dropped for the quiet time`() = runTest {
-        logger.dropReportQuiet = 100.milliseconds
+        logger.dropReportQuiet.store(100.milliseconds)
         val installed = narrowSink()
         burst(installed)
         eventually { dropLines().size == 1 }

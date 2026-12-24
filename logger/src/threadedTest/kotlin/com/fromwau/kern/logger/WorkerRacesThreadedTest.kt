@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
@@ -5,6 +7,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -150,7 +153,7 @@ class WorkerRacesThreadedTest {
         }
         logger.removeOrFail(sink)
         logger.workerDispatcher = { sinkDispatcher() }
-        logger.isMendDue = true
+        logger.isMendDue.store(true)
 
         log.i { "a call that mends" }
 
@@ -346,7 +349,7 @@ class WorkerRacesThreadedTest {
         }
         log.i { "unheard" }
         // As where a full heap ended the call before it could say so.
-        logger.isMendDue = false
+        logger.isMendDue.store(false)
 
         val took = withContext(Dispatchers.Default) { measureTime { log.i { "waits" } } }
 
@@ -405,7 +408,7 @@ class WorkerRacesThreadedTest {
     @Test
     fun `a removed sink closed with no time writes nothing it had left`() = runTest {
         // Or the removal gives up on the sink before the close can.
-        logger.retireTimeout = 1.minutes
+        logger.retireTimeout.store(1.minutes)
         // The removal ends the wait after the first call, and nothing but a close that after the second.
         val sink = Recorder(
             onFailure = SinkFailure.Retry(10.minutes),

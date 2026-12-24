@@ -1,9 +1,12 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.text.InternalKernApi
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -108,7 +111,7 @@ class LateOfferThreadedTest {
     @Test
     fun `a call that stands still before it offers its entry holds its removed sink open only where none can end`() =
         runTest {
-            logger.retireTimeout = 50.milliseconds
+            logger.retireTimeout.store(50.milliseconds)
             val sink = Recorder("removed")
             val installed = logger.addOrFail(sink)
             val logging = logStopped("late")
@@ -126,7 +129,7 @@ class LateOfferThreadedTest {
     fun `a removed sink is closed though the first watch of its log calls got no thread`() = runTest {
         // Elsewhere it waits for the call, and nothing watches it.
         if (!mayEndHalfway) return@runTest
-        logger.retireTimeout = 200.milliseconds
+        logger.retireTimeout.store(200.milliseconds)
         val installed = logger.addOrFail(Recorder("removed"))
         val logging = logStopped("late")
         val isRefusing = atomic(true)
@@ -134,7 +137,7 @@ class LateOfferThreadedTest {
         logger.failAt = { step ->
             if (step == Logger.Step.WATCHED && isRefusing.value) {
                 val end = TimeSource.Monotonic.markNow() + 5.seconds
-                while (!logger.isMendDue && end.hasNotPassedNow()) continue
+                while (!logger.isMendDue.load() && end.hasNotPassedNow()) continue
                 isRefusing.value = false
             }
         }
@@ -206,7 +209,7 @@ class LateOfferThreadedTest {
     @Test
     fun `no close flush or configure is held up while sinks come and go`() = runTest {
         // One held up by a busy machine for longer than the tests' short time would be abandoned.
-        logger.retireTimeout = 20.seconds
+        logger.retireTimeout.store(20.seconds)
         val sinks = List(3) { Recorder("sink $it", capacity = Int.MAX_VALUE) }
         val handles = atomic(emptySet<InstalledSink>())
         val slowest = atomic(Duration.ZERO)

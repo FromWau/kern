@@ -1,8 +1,12 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
@@ -24,12 +28,10 @@ class LostSendJvmTest {
     private class FailingBeforePiece :
         AbstractCoroutineContextElement(Key),
         ThreadContextElement<Unit> {
-        @Volatile
-        var isDue = false
+        val isDue = AtomicBoolean(false)
 
         override fun updateThreadContext(context: CoroutineContext) {
-            if (!isDue) return
-            isDue = false
+            if (!isDue.compareAndSet(expectedValue = true, newValue = false)) return
             throw OutOfMemoryError("for a test")
         }
 
@@ -51,7 +53,7 @@ class LostSendJvmTest {
             if (isLosing) {
                 val failing = FailingBeforePiece()
                 withContext(failing) {
-                    failing.isDue = true
+                    failing.isDue.store(true)
                     yield()
                 }
             }

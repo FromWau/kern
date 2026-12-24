@@ -1,8 +1,11 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -137,7 +140,7 @@ class SuspendingSinkThreadedTest {
     fun `a removed sink gets the whole time for the warning and for the full batch after it`() = runTest {
         val clock = HandClock()
         val logger = testLogger(retireTimeout = 1.seconds)
-        logger.callClock = clock
+        logger.callClock.store(clock)
         // Its own timeout and a second is the longer time here, which the two calls together exceed.
         val remote = SendRecorder(batch = 1, timeout = 1.milliseconds, onSend = { call, _ ->
             if (call == 1) return@SendRecorder refused

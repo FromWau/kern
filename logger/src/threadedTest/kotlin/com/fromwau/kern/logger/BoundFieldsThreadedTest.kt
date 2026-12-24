@@ -137,7 +137,7 @@ class BoundFieldsThreadedTest {
         val sink = Recorder(capacity = 200_000)
         val _ = logger.addOrFail(sink)
         // A thread of a busy machine may stand still for longer than a call waits by default.
-        logger.fieldsWait = 1.hours
+        logger.fieldsWait.store(1.hours)
         val next = atomic(0)
         val log = logger.tag("app").fields { "run" to next.incrementAndGet() }
 
@@ -165,7 +165,7 @@ class BoundFieldsThreadedTest {
         val sink = TestSink()
         val _ = logger.addOrFail(sink)
         // Longer than the calls get to return, so the end of the run must wake them.
-        logger.fieldsWait = 1.hours
+        logger.fieldsWait.store(1.hours)
         val block = HeldBlock()
         val log = logger.tag("app").fields(block::addTo)
 
@@ -214,7 +214,7 @@ class BoundFieldsThreadedTest {
     @Test
     fun `one thread at a time runs a fields block`() = runTest {
         val _ = logger.addOrFail(TestSink())
-        logger.fieldsWait = 1.hours
+        logger.fieldsWait.store(1.hours)
         val block = HeldBlock()
         val inside = atomic(0)
         val most = atomic(0)
@@ -276,12 +276,12 @@ class BoundFieldsThreadedTest {
         val run = FieldsRun(FieldsBlock { }, outer = null)
 
         assertTrue(waitsFor(run), "waits for a run that no call gave up on")
-        assertNotNull(run.givenUpAt)
+        assertNotNull(run.givenUpAt.load())
         val halfASecondAgo = TimeSource.Monotonic.markNow() - 500.milliseconds
-        run.givenUpAt = halfASecondAgo
+        run.givenUpAt.store(halfASecondAgo)
         assertTrue(waitsFor(run), "waits for a run that a call gave up on half a second before")
-        assertEquals<TimeMark?>(halfASecondAgo, run.givenUpAt, "the first call that gave up counts")
-        run.givenUpAt = TimeSource.Monotonic.markNow() - 1.seconds
+        assertEquals<TimeMark?>(halfASecondAgo, run.givenUpAt.load(), "the first call that gave up counts")
+        run.givenUpAt.store(TimeSource.Monotonic.markNow() - 1.seconds)
         assertFalse(waitsFor(run), "waits for a run that a call gave up on a second before")
     }
 
@@ -304,7 +304,7 @@ class BoundFieldsThreadedTest {
         val _ = background.launch {
             runs.forEach {
                 delay(100.milliseconds)
-                it.isOver = true
+                it.isOver.store(true)
                 it.wakeWaiting()
             }
         }

@@ -1,6 +1,10 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
-import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -24,8 +28,7 @@ internal class WorkerDispatcher(
     private val onStopped: () -> Unit,
 ) : StoppableDispatcher() {
     /** Set by the worker as it ends, after which [onStopped] runs no more. */
-    @Volatile
-    var hasEnded = false
+    val hasEnded = AtomicBoolean(false)
 
     // Kept only where no thread can wait: the next piece of the worker itself, and not of the app's code in a send.
     private var next: Piece? = null
@@ -81,7 +84,7 @@ internal class WorkerDispatcher(
     }
 
     override fun stopped(context: CoroutineContext) {
-        if (!hasEnded && isWorker(context)) onStopped()
+        if (!hasEnded.load() && isWorker(context)) onStopped()
     }
 
     private fun isWorker(context: CoroutineContext): Boolean {
@@ -97,15 +100,13 @@ internal class WorkerDispatcher(
 /** The dispatcher of one send into the sink, which runs on [worker]. */
 internal abstract class SendDispatcher(protected val worker: WorkerDispatcher) : StoppableDispatcher() {
     /** The worker's own scope around the sink's send, once it runs. */
-    @Volatile
-    var sending: Job? = null
+    val sending = AtomicReference<Job?>(null)
 
     /** The scope in [sending] that ends the send after the sink's timeout, once it runs. */
-    @Volatile
-    var timing: Job? = null
+    val timing = AtomicReference<Job?>(null)
 
     val hasBegun: Boolean
-        get() = sending != null
+        get() = sending.load() != null
 
     override fun stopped(context: CoroutineContext) = worker.stopped(context)
 
@@ -114,6 +115,6 @@ internal abstract class SendDispatcher(protected val worker: WorkerDispatcher) :
         // The sink has started none yet.
         if (!hasBegun) return true
         val job = context[Job] ?: return false
-        return job === sending || job === timing
+        return job === sending.load() || job === timing.load()
     }
 }

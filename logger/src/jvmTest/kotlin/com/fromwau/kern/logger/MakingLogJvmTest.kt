@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.test.support.javaCommand
@@ -5,6 +7,7 @@ import com.fromwau.kern.test.support.runToEnd
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 import kotlin.test.Test
@@ -15,7 +18,7 @@ import kotlin.time.Duration.Companion.seconds
 internal object MakingLogProgram {
     @JvmStatic
     fun main(args: Array<String>) {
-        beforeLogIsMade = { throw OutOfMemoryError("for a test") }
+        MakingLog.before.store { throw OutOfMemoryError("for a test") }
         try {
             val _ = Log
             println("the first try did not fail")
@@ -23,7 +26,7 @@ internal object MakingLogProgram {
         }
 
         val bothThere = CyclicBarrier(2)
-        beforeLogIsMade = { val _ = bothThere.await(5, TimeUnit.SECONDS) }
+        MakingLog.before.store { val _ = bothThere.await(5, TimeUnit.SECONDS) }
         val made = arrayOfNulls<Logger>(2)
         List(2) { index -> thread { made[index] = Log } }.forEach { it.join() }
         println(if (made[0] != null && made[0] === made[1] && Log === made[0]) "one Log" else made.contentToString())
@@ -36,7 +39,7 @@ internal object ShortStackLogProgram {
     @JvmStatic
     fun main(args: Array<String>) {
         val makers = CopyOnWriteArrayList<String>()
-        beforeLogIsMade = {
+        MakingLog.before.store {
             makers += Thread.currentThread().name
             if (Thread.currentThread().name == "short") throw StackOverflowError("for a test")
         }

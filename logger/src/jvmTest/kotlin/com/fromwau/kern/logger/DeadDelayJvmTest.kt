@@ -1,8 +1,11 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 import kotlin.test.Test
@@ -39,7 +42,7 @@ internal object DeadDelayProgram {
         val logger = Logger()
         val sink = LogSink("removed") { _, _ -> Ok(Unit) }
         logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
-        logger.retireTimeout = 200.milliseconds
+        logger.retireTimeout.store(200.milliseconds)
         val isInside = CountDownLatch(1)
         logger.beforeOffer = {
             isInside.countDown()

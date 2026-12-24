@@ -1,7 +1,11 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.test.support.eventually
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
@@ -29,18 +33,16 @@ class StoppedCoroutineJvmTest {
         AbstractCoroutineContextElement(Key),
         ThreadContextElement<Unit> {
         // The piece before may still be ending on another thread, which must not fail instead.
-        @Volatile
-        private var failing: Thread? = null
+        private val failing = AtomicReference<Thread?>(null)
 
         fun failAfterThisPiece() {
-            failing = Thread.currentThread()
+            failing.store(Thread.currentThread())
         }
 
         override fun updateThreadContext(context: CoroutineContext) = Unit
 
         override fun restoreThreadContext(context: CoroutineContext, oldState: Unit) {
-            if (failing !== Thread.currentThread()) return
-            failing = null
+            if (!failing.compareAndSet(Thread.currentThread(), null)) return
             throw OutOfMemoryError("for a test")
         }
 

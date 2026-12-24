@@ -1,7 +1,10 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.sun.management.ThreadMXBean
 import java.lang.management.ManagementFactory
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -23,7 +26,7 @@ class EntryQueueJvmTest {
         val before = threads.currentThreadAllocatedBytes
         val batch = queue.take(limit = 1)
         val allocated = threads.currentThreadAllocatedBytes - before
-        assertEquals("queued", batch?.entries?.single()?.message)
+        assertEquals("queued", batch?.entries?.load()?.single()?.message)
         assertEquals(if (hasCaller) 2 else 1, queue.size - 1)
         return allocated
     }

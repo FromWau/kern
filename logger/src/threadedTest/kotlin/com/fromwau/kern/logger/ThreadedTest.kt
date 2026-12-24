@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
@@ -7,6 +9,7 @@ import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -773,7 +776,7 @@ class ThreadedTest {
 
     @Test
     fun `a sink added back under a new name while it drains cannot share its old name with another`() = runTest {
-        logger.retireTimeout = 20.seconds
+        logger.retireTimeout.store(20.seconds)
         val gate = Gate()
         var says = "one"
         val renamed = object : LogSink by Recorder("one", onWrite = { gate.await() }) {

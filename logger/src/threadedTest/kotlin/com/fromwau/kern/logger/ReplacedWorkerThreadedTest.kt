@@ -1,8 +1,11 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -115,7 +118,7 @@ class ReplacedWorkerThreadedTest {
         log.i { "first" }
         eventually { writing.value == 1 }
 
-        logger.isMendDue = true
+        logger.isMendDue.store(true)
         log.i { "second" }
         val _ = installed.beginWait()
         val _ = logger.awaitFlushed(50.milliseconds)
@@ -186,7 +189,7 @@ class ReplacedWorkerThreadedTest {
             assertEquals(List(60) { listOf("$it") }, remote.sentMessages)
             assertEquals(1, mostAtOnce.value, "sends at once with a child of $millis ms")
             assertEquals(0, installed.health.value.dropped)
-            assertFalse(logger.isMendDue)
+            assertFalse(logger.isMendDue.load())
             logger.removeOrFail(remote.sink)
         }
     }

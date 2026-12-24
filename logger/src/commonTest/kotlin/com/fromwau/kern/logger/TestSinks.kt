@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.logger.test.TestSink
@@ -5,6 +7,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -137,7 +140,7 @@ internal fun testLogger(
     // Sinks fail on their own workers, so two reports can arrive at once.
     val lock = reentrantLock()
     logger.reportFailuresTo { lock.withLock { reports += it } }
-    logger.retireTimeout = retireTimeout
+    logger.retireTimeout.store(retireTimeout)
     val initial = logger.sinks.value
     logger.removeAll()
     // A close that finds a removed sink still being closed by its worker reports it TimedOut(0), as any slow close.

@@ -25,6 +25,7 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * A program whose code has hardly run yet, so the logger's and the dispatcher's classes load on the full stack. It
@@ -36,11 +37,10 @@ internal object OverflowingProgram {
     private class Counting : LogSink {
         override val name = "counting"
 
-        @Volatile
-        var last = ""
+        val last = AtomicReference("")
 
         override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> {
-            last = entry.message
+            last.set(entry.message)
             return Ok(Unit)
         }
     }
@@ -86,7 +86,8 @@ internal object OverflowingProgram {
             overflow()
             log.e { "after $round" }
             val flushed = Log.flush(5.seconds)
-            if (sink.last != "after $round") end("silent after overflow $round: $flushed, last \"${sink.last}\"", code = 4)
+            val last = sink.last.get()
+            if (last != "after $round") end("silent after overflow $round: $flushed, last \"$last\"", code = 4)
             val ran = CountDownLatch(1)
             val _ = CoroutineScope(Dispatchers.IO).launch { ran.countDown() }
             if (!ran.await(5, TimeUnit.SECONDS)) end("Dispatchers.IO is dead after overflow $round", code = 5)

@@ -2,7 +2,6 @@
 
 package com.fromwau.kern.logger
 
-import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
@@ -66,36 +65,34 @@ internal class SinkWorker(
     private val scope: CoroutineScope,
     private val work: SinkWork,
 ) {
-    @Volatile
-    private var wake = Mailbox<Unit>()
+    private val wake = AtomicReference(Mailbox<Unit>())
     private val asleepOn = AtomicReference<Mailbox<Unit>?>(null)
 
     // Guards the change of both to a successor's bed. Nothing else is locked under it.
     private val placeLock = Lock()
 
     // What the worker failed with and has not recovered from, for whichever worker goes on.
-    @Volatile
-    private var failure: Throwable? = null
+    private val failure = AtomicReference<Throwable?>(null)
 
     // Made ahead, as a full heap has no room for one just when it is needed.
     private val replaced = Replaced()
     private val stoppedHalfway = StoppedHalfway()
 
     // Of the worker started last.
-    @Volatile
-    private var dispatcher: WorkerDispatcher? = null
+    private val dispatcher = AtomicReference<WorkerDispatcher?>(null)
 
     val isAsleep: Boolean
         get() = asleepOn.load() != null
 
     /** Whether no other worker took the place of the one that sleeps on [bed]. */
-    fun hasPlace(bed: Mailbox<Unit>): Boolean = wake === bed
+    fun hasPlace(bed: Mailbox<Unit>): Boolean = wake.load() === bed
 
     fun isAsleepOn(bed: Mailbox<Unit>): Boolean = asleepOn.load() === bed
 
     fun start() {
-        asleepOn.store(wake)
-        launchWorker(wake)
+        val bed = wake.load()
+        asleepOn.store(bed)
+        launchWorker(bed)
     }
 
     /**
@@ -110,7 +107,7 @@ internal class SinkWorker(
         try {
             replaceWorker()
         } catch (e: Throwable) {
-            owner.isMendDue = true
+            owner.isMendDue.store(true)
             throw e
         }
     }
@@ -122,7 +119,7 @@ internal class SinkWorker(
         val old = placeLock.withLock {
             asleepOn.load()?.takeIf { asleepOn.compareAndSet(it, next) }?.also {
                 owner.failAt?.invoke(Logger.Step.REPLACING)
-                wake = next
+                wake.store(next)
             }
         } ?: return signal()
         try {
@@ -146,16 +143,16 @@ internal class SinkWorker(
         try {
             owner.failAt?.invoke(Logger.Step.WAKING)
             requireStackRoom()
-            wake.put(Unit)
+            wake.load().put(Unit)
             owner.failAt?.invoke(Logger.Step.WOKEN)
         } catch (e: Throwable) {
-            owner.isMendDue = true
+            owner.isMendDue.store(true)
             throw e
         }
     }
 
     /** Has the worker go on here and now where no thread can wait, as [WorkerDispatcher.runNext] says. */
-    fun runNext(): Boolean = dispatcher?.runNext() == true
+    fun runNext(): Boolean = dispatcher.load()?.runNext() == true
 
     /** Starts a worker that counts as asleep on [bed] until it runs, so one whose start fails is replaced as well. */
     private fun launchWorker(bed: Mailbox<Unit>) {
@@ -169,16 +166,16 @@ internal class SinkWorker(
 
     private fun launchOn(bed: Mailbox<Unit>) {
         val worker = WorkerDispatcher(owner.workerDispatcher(), bed) { replaceStopped(bed) }
-        dispatcher = worker
+        dispatcher.store(worker)
         val _ = scope.launchWithRoom(worker) {
             try {
                 wokenFrom(bed)
                 work.started()
                 if (work.begin(bed)) workUntilDone(bed)
-                worker.hasEnded = true
+                worker.hasEnded.store(true)
             } finally {
-                if (worker.hasEnded || !isActive) {
-                    worker.hasEnded = true
+                if (worker.hasEnded.load() || !isActive) {
+                    worker.hasEnded.store(true)
                     work.end()
                 } else {
                     // A failure got out of the loop, or another worker took the place of this one already.
@@ -193,13 +190,13 @@ internal class SinkWorker(
         while (true) {
             try {
                 // In here too, as recovering can fail the same way.
-                failure?.let { goOnAfter(it, bed) }
+                failure.load()?.let { goOnAfter(it, bed) }
                 if (work.doRound(bed)) return
             } catch (e: Throwable) {
                 owner.failAt?.invoke(Logger.Step.FAILING)
                 currentCoroutineContext().ensureActive()
                 requirePlace(bed)
-                failure = e
+                failure.store(e)
             }
         }
     }
@@ -208,13 +205,13 @@ internal class SinkWorker(
     private fun replaceStopped(bed: Mailbox<Unit>) {
         // In this order: whoever took this worker's place set wake before its own worker left asleepOn null.
         val isAsleep = asleepOn.load() != null
-        if (wake !== bed) return
+        if (wake.load() !== bed) return
         if (isAsleep) {
             // Not here, as what stopped it may be a start of a worker, which would fail again.
-            owner.isMendDue = true
+            owner.isMendDue.store(true)
             return
         }
-        if (failure == null) failure = stoppedHalfway
+        val _ = failure.compareAndSet(null, stoppedHalfway)
         asleepOn.store(bed)
         try {
             mend()
@@ -238,7 +235,7 @@ internal class SinkWorker(
     fun requirePlace(bed: Mailbox<Unit>) {
         // It still counts as asleep where it failed in its sleep.
         if (asleepOn.load() != null) wokenFrom(bed)
-        if (wake !== bed) throw replaced
+        if (wake.load() !== bed) throw replaced
     }
 
     /** Ends a worker whose place another has taken. */
@@ -249,10 +246,10 @@ internal class SinkWorker(
     /** Has the worker go on after [thrown], such as a heap found full between calls into the sink. */
     private suspend fun goOnAfter(thrown: Throwable, bed: Mailbox<Unit>) {
         // So the next call puts another worker in its place, and none waits for the end of the pause.
-        owner.isMendDue = true
+        owner.isMendDue.store(true)
         try {
             val lost = work.recover(thrown)
-            failure = null
+            failure.store(null)
             work.reportFailure(thrown, lost)
         } finally {
             // What fails each time, the recovery included, must not keep a processor busy.

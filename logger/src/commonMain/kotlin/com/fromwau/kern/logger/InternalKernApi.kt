@@ -1,8 +1,11 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.text.InternalKernApi
-import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Instant
 
 /**
@@ -45,10 +48,13 @@ public fun reportBySink(met: String, error: ResultError) {
     reportUnowned("$INTERNAL_TAG: a sink $met")
 }
 
-// Null for standard error rather than that function, so that this file needs no initializer: a sink made on a full
-// stack comes here first.
-@Volatile
-private var unownedReport: ((String) -> Unit)? = null
+/**
+ * Where [reportUnowned] writes; null for standard error. In an object, so that this file needs no initializer: a sink
+ * made on a full stack comes here first, before everything else a logger needs is loaded.
+ */
+internal object UnownedReport {
+    val to = AtomicReference<((String) -> Unit)?>(null)
+}
 
 /** Reports that text lines are stamped in UTC, as [message] says, for the sink that renders one, because of [thrown]. */
 internal fun reportUnreadableZone(message: String, thrown: Throwable) {
@@ -56,7 +62,8 @@ internal fun reportUnreadableZone(message: String, thrown: Throwable) {
     writer.owner.reportFailure(message) { LoggerReport.SinkTrouble(writer.name, Thrown(thrown), it) }
 }
 
-private fun reportUnowned(message: String) = unownedReport?.invoke(message) ?: reportToStandardErrorOrDrop(message)
+private fun reportUnowned(message: String) =
+    UnownedReport.to.load()?.invoke(message) ?: reportToStandardErrorOrDrop(message)
 
 /**
  * For kern's own tests: runs [block] with what [reportRenderingThrew] and [reportBySink] write outside a sink's write
@@ -64,12 +71,11 @@ private fun reportUnowned(message: String) = unownedReport?.invoke(message) ?: r
  */
 @InternalKernApi
 public fun <T> withRenderingReportsTo(report: (String) -> Unit, block: () -> T): T {
-    val previous = unownedReport
-    unownedReport = report
+    val previous = UnownedReport.to.exchange(report)
     try {
         return block()
     } finally {
-        unownedReport = previous
+        UnownedReport.to.store(previous)
     }
 }
 
@@ -108,5 +114,5 @@ public fun LogLevel.reaches(threshold: LogLevel): Boolean = severity >= threshol
  */
 @InternalKernApi
 public fun Logger.reportFailuresTo(report: (String) -> Unit) {
-    this.report = report
+    this.report.store(report)
 }
