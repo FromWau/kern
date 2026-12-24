@@ -214,6 +214,46 @@ class RejectedTest {
         assertEquals(0, installed.health.value.dropped)
     }
 
+    /** Names the bad entries of a call in a list that throws when read, as one over a cleared buffer does. */
+    private fun rejectInCleared(entries: List<LogEntry>): SinkError? {
+        val bad = entries.count { it.isBad }
+        return if (bad == 0) null else SinkError.Rejected(BadRequest, Unreadable(bad))
+    }
+
+    private class Unreadable(override val size: Int) : AbstractList<LogEntry>() {
+        override fun get(index: Int): LogEntry = error("the buffer was cleared")
+    }
+
+    @Test
+    fun `a rejection whose list cannot be read costs its call and the sink goes on`() = runTest {
+        val remote = SendRecorder("remote", slowRetry, batch = 5, onSend = { _, entries -> rejectInCleared(entries) })
+        val batches = BatchRecorder("batches", slowRetry, failWith = { _, entries -> rejectInCleared(entries) })
+        val plain = Recorder("plain", slowRetry, failWith = { _, entry -> rejectInCleared(listOf(entry)) })
+        for (sink in listOf(remote.sink, batches, plain)) {
+            val installed = logger.addOrFail(sink)
+            // Leaves a warning, which goes out in the same call.
+            installed.lose(2)
+            log.i { "bad" }
+            val _ = logger.awaitFlushed()
+            log.i { "after" }
+
+            assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+            assertEquals(3, installed.health.value.dropped)
+            logger.removeOrFail(sink)
+        }
+        assertEquals(1, remote.sent.flatten().count { it.message == "bad" })
+        assertEquals(listOf("after"), remote.landed.filter { it == "after" })
+    }
+
+    @Test
+    fun `a blocking flush returns though the list of a rejection cannot be read`() {
+        val installed = logger.addOrFail(BatchRecorder(failWith = { _, entries -> rejectInCleared(entries) }))
+        log.i { "bad" }
+
+        assertEquals(Err(FlushError.Lost(mapOf("batches" to 1L), emptyMap())), logger.flush())
+        assertEquals(1, installed.health.value.dropped)
+    }
+
     @Test
     fun `health recovers with a call that took some of its entries`() = runTest {
         val remote = SendRecorder(

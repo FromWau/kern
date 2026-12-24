@@ -70,6 +70,21 @@ internal class Batch(
 /** Whether it is one of [entries] itself: comparing them would run the app's code, that of a field's value. */
 internal fun LogEntry.isIn(entries: List<LogEntry>): Boolean = entries.any { it === this }
 
+/**
+ * This answer of a call that was given [entries], with a list of its own of those it names. The sink's list may change
+ * or throw once the call is over, as one over a cleared buffer does, and no code of the app's runs under a lock. One
+ * that cannot be read names them all: none may go out twice, and all are counted.
+ */
+internal fun SinkError?.answerTo(entries: List<LogEntry>): SinkError? {
+    val named = (this as? SinkError.Rejected)?.entries ?: return this
+    val read = try {
+        named.toList()
+    } catch (_: Throwable) {
+        entries
+    }
+    return copy(entries = read)
+}
+
 /** What became of a log call's offer. */
 internal sealed interface Offered {
     sealed interface Outcome : Offered {

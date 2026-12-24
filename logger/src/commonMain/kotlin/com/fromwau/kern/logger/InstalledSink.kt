@@ -1673,7 +1673,8 @@ public class InstalledSink internal constructor(
     private fun writeEntries(batch: Batch, gapEntry: GapEntry? = null): SinkError? {
         if (loseToClose(batch)) return null
         val error = if (batches == null) {
-            writing { sink.write(batch.entries.load().single(), publishedConfig.value) }
+            val entries = batch.entries.load()
+            writing(entries) { sink.write(entries.single(), publishedConfig.value) }
         } else {
             writeBatch(batches, batch.entries.load(), gapEntry)
         }
@@ -1785,7 +1786,8 @@ public class InstalledSink internal constructor(
         isGapAlone = batch == null
         val sender = currentCoroutineContext()[ContinuationInterceptor] as WorkerDispatcher
         // Kept here, as withTimeoutOrNull returns null for a call that ends by itself once the time is over.
-        var sent: EmptyResult<SinkError>? = null
+        var isSent = false
+        var error: SinkError? = null
         val thrown = try {
             val dispatcher = CallingSink(sender)
             withContext(dispatcher) {
@@ -1796,7 +1798,9 @@ public class InstalledSink internal constructor(
                     withTimeoutOrNull(sink.timeout) {
                         dispatcher.timing.store(coroutineContext[Job])
                         if (batch != null && loseToClose(batch)) return@withTimeoutOrNull
-                        sent = sink.send(entries, publishedConfig.value).also { batch?.answered(it.errorOrNull()) }
+                        error = sink.send(entries, publishedConfig.value).errorOrNull().answerTo(entries)
+                        isSent = true
+                        batch?.answered(error)
                         owner.stopWorkerAt?.invoke(Logger.Step.SENT)
                     }
                 } catch (e: Throwable) {
@@ -1815,10 +1819,7 @@ public class InstalledSink internal constructor(
         gapBeingWritten = null
         if (batch?.isLostToClose == true) return null
         if (thrown != null) return callingSink { threw(thrown) }
-        return when (val result = sent) {
-            null -> SinkError.Dropped(SendTimedOut(sink.timeout))
-            else -> result.errorOrNull()
-        }
+        return if (isSent) error else SinkError.Dropped(SendTimedOut(sink.timeout))
     }
 
     /**
@@ -1857,9 +1858,12 @@ public class InstalledSink internal constructor(
     }
 
     private fun writeGapEntry(gapEntry: GapEntry): SinkError? =
-        writing(gapEntry, isGapAlone = true) { sink.write(gapEntry.entry, publishedConfig.value) }
+        writing(listOf(gapEntry.entry), gapEntry, isGapAlone = true) {
+            sink.write(gapEntry.entry, publishedConfig.value)
+        }
 
     private inline fun writing(
+        entries: List<LogEntry>,
         gapEntry: GapEntry? = null,
         isGapAlone: Boolean = false,
         write: () -> EmptyResult<SinkError>,
@@ -1868,7 +1872,7 @@ public class InstalledSink internal constructor(
         gapBeingWritten = gapEntry
         this.isGapAlone = isGapAlone
         return try {
-            write().errorOrNull()
+            write().errorOrNull().answerTo(entries)
         } catch (e: Throwable) {
             // A CancellationException included: write does not suspend, so it is the sink's own.
             threw(e)
@@ -1879,7 +1883,7 @@ public class InstalledSink internal constructor(
 
     private fun writeBatch(sink: BatchSink, entries: List<LogEntry>, gapEntry: GapEntry?): SinkError? {
         val all = if (gapEntry == null) entries else listOf(gapEntry.entry) + entries
-        return writing(gapEntry) { sink.writeBatch(all, publishedConfig.value) }
+        return writing(all, gapEntry) { sink.writeBatch(all, publishedConfig.value) }
     }
 
     /** Reports the throw with its stack trace; [failed] then finds the name reported and adds no second line. */

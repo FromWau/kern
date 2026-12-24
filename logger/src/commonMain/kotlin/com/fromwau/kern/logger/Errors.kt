@@ -24,9 +24,10 @@ public sealed interface SinkError : ResultError {
      *
      * @param entries which entries of the call it holds for, the very ones the call was given: they are lost, and the
      *   others count as written, so a sink that sends a refused batch again one by one loses only the bad ones. An
-     *   entry that was not in the call does not count. Null for the whole call: of a [SuspendingSink] every entry it
-     *   was given is lost then. When such a call also had the logger's warning about dropped entries in it, the entries
-     *   come once more without that before they are lost.
+     *   entry that was not in the call does not count. The list is read once, right after the call; where that throws,
+     *   all entries of the call are lost. Null for the whole call: of a [SuspendingSink] every entry it was given is
+     *   lost then. When such a call also had the logger's warning about dropped entries in it, the entries come once
+     *   more without that before they are lost.
      */
     public data class Rejected(val error: ResultError, val entries: List<LogEntry>? = null) : SinkError {
         /** Says how many [entries] there are and not what is in them, as it is written to standard error. */
