@@ -1,0 +1,39 @@
+# Temporary: does a full stack end a plain Java program on some Windows runners, without any kern code?
+name: Full stack probe
+
+on:
+  push:
+    branches: [dev]
+    paths: [.github/workflows/full-stack-probe.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe ${{ matrix.runner }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@v7
+      - shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          "CPU: $((Get-CimInstance Win32_Processor).Name)"
+          & "$env:JAVA_HOME_17_X64\bin\javac.exe" -d out .github/probe/FullStack.java
+          foreach ($jdk in $env:JAVA_HOME_17_X64, $env:JAVA_HOME_25_X64) {
+            foreach ($work in 'none', 'throw', 'format', 'write', 'lock') {
+              foreach ($stack in 250000, 600000) {
+                $ends = 1..6 | ForEach-Object {
+                  $null = & "$jdk\bin\java.exe" -Xmx256m -cp out FullStack $work $stack 2>&1
+                  $LASTEXITCODE
+                }
+                "RESULT $(Split-Path (Split-Path $jdk) -Leaf) $work $stack exits: $($ends -join ' ')"
+              }
+            }
+          }
+          exit 0
