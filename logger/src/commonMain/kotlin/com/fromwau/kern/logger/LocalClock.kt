@@ -18,7 +18,9 @@ internal fun interface LocalClock {
 /** The system's local clock as it is now; each text-rendering sink reads it once, on its first entry. */
 internal expect fun systemLocalClock(): LocalClock
 
-internal fun TimeZone.asLocalClock(): LocalClock = LocalClock { offsetAt(it) }
+// Android has no offset for the last years an Instant can hold and throws, so those get that of the nearest it knows.
+internal fun TimeZone.asLocalClock(): LocalClock =
+    LocalClock { offsetAt(it.coerceIn(Instant.DISTANT_PAST, Instant.DISTANT_FUTURE)) }
 
 /**
  * The zone kotlinx-datetime reports for the system, or UTC, with one note per process on standard error, when this
