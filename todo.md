@@ -472,7 +472,9 @@ One field is left, the owner's to decide:
   call. 720,000 counts at the end of the stack from 16 threads, on six JDKs in three modes: an atomic threw 12 to
   60,000 times, a volatile field missed 4,473 to 27,776, this did neither. On JS a Kotlin property is read and written by
   calls outside its class, so all 6,000 counts at 100 stack depths threw (CI's ARM run found it): it is a field of
-  JavaScript's own now, and none threw. Checked by `CountWithoutRoom*Test` on JVM, JS and Android (API 30 emulator).
+  JavaScript's own now, and none threw. The monitor can throw too, from JDK 22 on, at a thread's first full stack: 17 to 69
+  of 24,000 in a fresh JVM (found by the ninth review), so there a field without a lock counts, exact in 120 of 120 runs
+  on ten JDK installs, though two threads at the same moment could count as one. Checked by `CountWithoutRoom*Test` on JVM, JS and Android (API 30 emulator).
   `FullStack*Test` pins that a full stack ends the process on Linux and Windows, and on macOS once CI gets a Mac. On Wasm the
   overflow passes every `catch` (probe). iOS starts no process, so nothing there tests it.
 
@@ -480,6 +482,12 @@ Measured, three rounds in turns at load 5 to 10, so rough: a call that no sink t
 round. The other log calls and the drain show no clear change.
 
 - [ ] Whether 0.2 ns for a filtered call is fine. Recommended: yes.
+
+Left from the ninth review:
+
+- [ ] On Wasm a full stack inside the app's `onReport` leaves `isReporting` set, so later failures go to standard error
+  and no longer to `onReport`, where the host goes on after the error, as a browser does. Clearing it at each task, as
+  before, let `onReport` call itself.
 
 ### Text keeps a lone surrogate (S1, the owner's decision, 2026-12-24)
 
