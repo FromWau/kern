@@ -48,9 +48,9 @@ public sealed interface SentryError : ResultError {
  * cut first.
  *
  * Until `Sentry.init` has run and after `Sentry.close()`, a write that reaches a destination fails with
- * [SinkError.Dropped] carrying [SentryError.NotEnabled]. On a target without a Sentry SDK, where [sendsHere] is false,
- * it fails with [SinkError.Rejected], so [SinkFailure.Retry] does not wait for what cannot come. So add the sink once
- * Sentry runs, and remove it before Sentry closes, as when the user grants and revokes consent.
+ * [SinkError.Dropped] carrying [SentryError.NotEnabled]. So add the sink once Sentry runs, and remove it before Sentry
+ * closes, as when the user grants and revokes consent. On a target without a Sentry SDK, where [sendsHere] is false, a
+ * write fails with [SinkError.Rejected], so [SinkFailure.Retry] does not wait for what cannot come.
  *
  * @param name names the sink in errors and health; unique within a logger's config.
  * @param events the least severe entry sent as an event; `OFF` sends none.

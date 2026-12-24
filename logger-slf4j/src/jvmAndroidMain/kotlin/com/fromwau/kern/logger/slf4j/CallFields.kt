@@ -5,8 +5,9 @@ import org.slf4j.Marker
 import org.slf4j.event.KeyValuePair
 
 /**
- * The fields of one SLF4J call, collected when the logger copies them, on the thread that logs. So a call no sink takes collects none, and a
- * marker that throws is caught and reported as any field that throws, not thrown at the library that logged.
+ * The fields of one SLF4J call, collected when the logger copies them, on the thread that logs. So a call no sink takes
+ * collects none, and a marker that throws is caught and reported as any field that throws, not thrown at the library
+ * that logged.
  */
 internal class CallFields(
     private val markers: List<Marker>,
