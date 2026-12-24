@@ -29,7 +29,7 @@ internal object HostileProgram {
         Log.tag("tag $FORGED").fields { error(FORGED) }.i { "entry" }
         val _ = Log.flush(5.seconds)
         reportRenderingThrew(fieldSubject(FORGED), IllegalStateException(FORGED))
-        reportBySink(FORGED)
+        reportBySink(FORGED, Refused)
     }
 }
 

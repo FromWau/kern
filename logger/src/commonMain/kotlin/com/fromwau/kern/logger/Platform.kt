@@ -42,6 +42,9 @@ internal expect suspend fun withinLimit(limit: Duration, wait: suspend () -> Uni
 /** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
 internal expect var currentWriter: InstalledSink?
 
+/** Whether this thread runs an app's [LoggerConfig.onReport]. */
+internal expect var isReporting: Boolean
+
 /** The innermost run of a [TaggedLogger.fields] block on this thread; null outside of one. */
 internal expect var fieldsRun: FieldsRun?
 

@@ -32,7 +32,7 @@ internal fun kotlinxSystemClock(
         systemZone()
     } catch (e: Throwable) {
         if (!e.isUnreadableSystemZone()) throw e
-        fallbackNote.write("$INTERNAL_TAG: text lines are stamped in UTC: the system time zone could not be read: $e")
+        fallbackNote.write("text lines are stamped in UTC: the system time zone could not be read: $e", e)
         TimeZone.UTC
     }
     return zone.asLocalClock()
@@ -47,13 +47,13 @@ internal fun Throwable.isUnreadableSystemZone(): Boolean = this is IllegalTimeZo
 /** Whether this is what the platform's own zone lookup throws when it cannot read the system's zone. */
 internal expect fun Throwable.isPlatformZoneFailure(): Boolean
 
-private val zoneFallbackNote = OnceNote(::reportToStandardErrorOrDrop)
+private val zoneFallbackNote = OnceNote(::reportUnreadableZone)
 
 /** Writes its first message through [report] and drops every later one. */
-internal class OnceNote(private val report: (String) -> Unit) {
+internal class OnceNote(private val report: (message: String, thrown: Throwable) -> Unit) {
     private val written = AtomicBoolean(false)
 
-    fun write(message: String) {
-        if (written.compareAndSet(expectedValue = false, newValue = true)) report(message)
+    fun write(message: String, thrown: Throwable) {
+        if (written.compareAndSet(expectedValue = false, newValue = true)) report(message, thrown)
     }
 }

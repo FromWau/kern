@@ -14,7 +14,7 @@ import kotlin.time.Instant
 class SystemZoneTest {
     private val summer = Instant.parse("2026-07-01T12:00:00Z")
     private val reports = mutableListOf<String>()
-    private val note = OnceNote { reports += it }
+    private val note = OnceNote { message, _ -> reports += message }
 
     @Test
     fun `the system zone is used when it can be read`() {

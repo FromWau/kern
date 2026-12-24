@@ -286,6 +286,9 @@ Log.flush(1.seconds).onError { error -> System.err.println("log entries lost: $e
 System.err.println("done, with 1 file skipped")
 ```
 
+When a sink fails, the logger says so in a line of its own on standard error. To word it yourself, set
+[`onReport`](docs/failures.md#in-your-own-words).
+
 A tool that works through a lot of data can log faster than a terminal or a pipe takes it, and then loses lines. Have
 its log calls [wait for the sink](#more-entries-than-a-sink-can-write).
 

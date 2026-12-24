@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.text.InternalKernApi
 import kotlin.concurrent.Volatile
 import kotlin.time.Instant
@@ -29,14 +30,18 @@ public fun reportRenderingThrew(what: String, thrown: Throwable) {
 }
 
 /**
- * Says on standard error that the sink whose write or close runs on this thread [met] something the app should know of
- * though no entry failed, such as `could not roll its file`. Each call writes a line, so the sink calls it once per
- * trouble. Called from anywhere else, it writes there too, as [reportRenderingThrew] does.
+ * Reports that the sink whose write or close runs on this thread [met] something the app should know of though no entry
+ * failed, such as `could not roll its file`, because of [error]. Each call writes a line, so the sink calls it once per
+ * trouble. Called from anywhere else, it writes to standard error, as [reportRenderingThrew] does.
  */
 @InternalKernApi
-public fun reportBySink(met: String) {
+public fun reportBySink(met: String, error: ResultError) {
     val writer = currentWriter
-    if (writer != null) return writer.owner.reportFailure("sink \"${writer.name}\" $met")
+    if (writer != null) {
+        return writer.owner.reportFailure("sink \"${writer.name}\" $met") { text ->
+            LoggerReport.SinkTrouble(writer.name, error, text)
+        }
+    }
     reportUnowned("$INTERNAL_TAG: a sink $met")
 }
 
@@ -44,6 +49,12 @@ public fun reportBySink(met: String) {
 // stack comes here first.
 @Volatile
 private var unownedReport: ((String) -> Unit)? = null
+
+/** Reports that text lines are stamped in UTC, as [message] says, for the sink that renders one, because of [thrown]. */
+internal fun reportUnreadableZone(message: String, thrown: Throwable) {
+    val writer = currentWriter ?: return reportUnowned("$INTERNAL_TAG: $message")
+    writer.owner.reportFailure(message) { LoggerReport.SinkTrouble(writer.name, Thrown(thrown), it) }
+}
 
 private fun reportUnowned(message: String) = unownedReport?.invoke(message) ?: reportToStandardErrorOrDrop(message)
 

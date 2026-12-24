@@ -6,4 +6,7 @@ import kotlin.native.concurrent.ThreadLocal
 internal actual var currentWriter: InstalledSink? = null
 
 @ThreadLocal
+internal actual var isReporting: Boolean = false
+
+@ThreadLocal
 internal actual var fieldsRun: FieldsRun? = null

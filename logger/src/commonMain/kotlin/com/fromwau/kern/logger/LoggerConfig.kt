@@ -11,9 +11,16 @@ package com.fromwau.kern.logger
  *
  * @param sinks every sink with its settings, in the order each entry reaches them. Names must be unique within the
  *   list.
+ * @param onReport gets each [LoggerReport] about the logger's own trouble in place of the lines on standard error; null
+ *   for those lines. It is called as often as they are written: once for a sink that keeps failing, not once per entry.
+ *   It runs where the trouble is met, on a sink's worker or in a log call, and possibly on several threads at once, so
+ *   keep it short, and do not flush or close the logger in it. It may log: what its own log calls cause is written to
+ *   standard error. When it throws, the logger writes both the report and the throw there. It hears of every sink of
+ *   the logger, those removed and still draining included.
  */
 public data class LoggerConfig(
     val sinks: List<ConfiguredSink> = listOf(ConfiguredSink(PlatformSink())),
+    val onReport: ((LoggerReport) -> Unit)? = null,
 )
 
 /**

@@ -274,7 +274,7 @@ public class TaggedLogger internal constructor(
     } catch (e: Throwable) {
         keepInterrupt(e)
         try {
-            logger.reportThrow("the level of an entry tagged \"$tag\" threw", e, from = currentWriter)
+            logger.reportThrow("the level of an entry tagged \"$tag\" threw", e, from = currentWriter, sink = null)
         } catch (_: Throwable) {
             // No room on the stack or heap for the report, which must not end the app.
         }

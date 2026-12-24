@@ -47,6 +47,8 @@ private fun stopTimer(timer: JsAny): Unit = js("clearTimeout(timer)")
 // One thread, and a sink's write never suspends, so no other write can run while this is set.
 internal actual var currentWriter: InstalledSink? = null
 
+internal actual var isReporting: Boolean = false
+
 internal actual var fieldsRun: FieldsRun? = null
 
 internal actual fun keepInterrupt(thrown: Throwable): Unit = Unit

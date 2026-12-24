@@ -138,7 +138,7 @@ private fun exercise(
     var state = AppendState.Same
     var refusal: FileError? = null
     sink.timeSource = time
-    sink.report = {}
+    sink.report = { _, _ -> }
     sink.openFile = { path, privately -> open(path, privately).map { UnwrittenFile(it, { state }, { refusal }) } }
     sink.rollCalls = UnmovedLog(sink.rollCalls, tryLock)
     val entries = listOf(LogEntry(Clock.System.now(), "kern.logger", LogLevel.INFO, "loading"))

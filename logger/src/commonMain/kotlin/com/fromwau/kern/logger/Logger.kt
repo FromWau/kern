@@ -150,7 +150,11 @@ public class Logger {
     private val scope = CoroutineScope(
         SupervisorJob() +
             sinkDispatcher() +
-            TaskFailures { reportFailure("a task of the logger failed\n${it.stackTraceOrPlaceholder()}") },
+            TaskFailures { e ->
+                reportFailure("a task of the logger failed\n${e.stackTraceOrPlaceholder()}") { text ->
+                    LoggerReport.Threw(sink = null, e, text)
+                }
+            },
     )
 
     /** How many tasks of the logger have not ended, for a test. */
@@ -813,7 +817,7 @@ public class Logger {
                         "running after the $fieldsWait a call waits for all of its fields blocks. The block is slow, " +
                         "waits for another thread, or needs a lock that a thread holds while it logs. Let it only " +
                         "read values that are at hand. This is told once for each block",
-                )
+                ) { LoggerReport.FieldsLeftOut(tag, it) }
             },
         ) ?: own
 
@@ -833,18 +837,36 @@ public class Logger {
      * Reports what [message] says for the failing [sink] unless a failure of its name was reported since it last
      * wrote; with [thrown], what it threw, as [reportThrow] does.
      */
-    internal fun reportFirstFailure(sink: InstalledSink, thrown: Throwable?, message: () -> String) {
+    internal fun reportFirstFailure(
+        sink: InstalledSink,
+        error: SinkError,
+        thrown: Throwable?,
+        message: () -> String,
+    ) {
         val first = reportLock.withLock { failingNames.add(sink.name).also { countOpenReports() } }
         if (!first) return
-        if (thrown == null) reportFailure(message()) else reportThrow(message(), thrown, from = sink)
+        if (thrown == null) {
+            reportFailure(message()) { LoggerReport.SinkFailed(sink.name, error, it) }
+        } else {
+            reportThrow(message(), thrown, from = sink, failed = error)
+        }
     }
 
     /**
      * Reports [message] with [thrown]'s stack trace to standard error, and as an error entry carrying [thrown] to
      * every sink but [from], the one that threw; during a hold the entry is held like any other.
+     *
+     * @param failed the error of the write or close that threw it; null where something else did.
+     * @param sink the sink to name in the report.
      */
-    internal fun reportThrow(message: String, thrown: Throwable, from: InstalledSink?) {
-        holdOrOffer(throwReport(message, thrown), from, waits = null)?.await()
+    internal fun reportThrow(
+        message: String,
+        thrown: Throwable,
+        from: InstalledSink?,
+        failed: SinkError? = null,
+        sink: InstalledSink? = from,
+    ) {
+        holdOrOffer(throwReport(message, thrown, sink, failed), from, waits = null)?.await()
     }
 
     /** [throwReport] for the [part] of an entry that threw [thrown]. */
@@ -855,33 +877,47 @@ public class Logger {
     }
 
     /** Reports [message] with [thrown]'s stack trace to standard error, and returns the entry that says so. */
-    private fun throwReport(message: String, thrown: Throwable): LogEntry {
+    private fun throwReport(
+        message: String,
+        thrown: Throwable,
+        sink: InstalledSink? = null,
+        failed: SinkError? = null,
+    ): LogEntry {
         if (!hasReportedThrow) makeRoomForThrow()
-        reportFailure("$message\n${thrown.stackTraceOrPlaceholder()}")
+        reportFailure("$message\n${thrown.stackTraceOrPlaceholder()}") { text ->
+            if (sink != null && failed != null) {
+                LoggerReport.SinkFailed(sink.name, failed, text)
+            } else {
+                LoggerReport.Threw(sink?.name, thrown, text)
+            }
+        }
         return internalEntry(LogLevel.ERROR, message, throwable = thrown)
     }
 
     /**
-     * Reports [message] for a sink called [name] that dropped entries, unless a drop of that name was reported before
+     * Reports the [loss] of a sink called [name] that dropped entries, unless a drop of that name was reported before
      * and it has not recovered since: written an entry after dropping none for [dropReportQuiet]. A sink that drops in
      * bursts so gets one line, not one per burst.
      */
-    internal fun reportFirstDrop(name: String, message: () -> String) {
-        if (isFirst(droppingNames, name)) reportFailure(message())
+    internal fun reportFirstDrop(name: String, loss: () -> LossReport) {
+        if (isFirst(droppingNames, name)) reportLoss(name, loss())
     }
 
+    private fun reportLoss(name: String, lost: LossReport) =
+        reportFailure("sink \"$name\" ${lost.says}") { LoggerReport.EntriesLost(name, lost.loss, it) }
+
     /** [reportFirstDrop] for a call that the sink rejected, which no other drop of that name keeps unsaid. */
-    internal fun reportFirstRejection(name: String, message: () -> String) {
-        if (isFirst(rejectingNames, name)) reportFailure(message())
+    internal fun reportFirstRejection(name: String, error: SinkError.Rejected, message: () -> String) {
+        if (isFirst(rejectingNames, name)) reportFailure(message()) { LoggerReport.SinkFailed(name, error, it) }
     }
 
     /**
      * [reportFirstDrop] without waiting for standard error; returns the job that writes the line, if it writes one.
-     * [message] runs in that job, not on the stack of a log call: on the JVM, a string template that runs for the first
+     * [loss] runs in that job, not on the stack of a log call: on the JVM, a string template that runs for the first
      * time on a full stack fails ever after.
      */
-    internal fun reportFirstDropLater(name: String, message: () -> String): Job? =
-        if (isFirst(droppingNames, name)) scope.launchWithRoom { reportFailure(message()) } else null
+    internal fun reportFirstDropLater(name: String, loss: () -> LossReport): Job? =
+        if (isFirst(droppingNames, name)) scope.launchWithRoom { reportLoss(name, loss()) } else null
 
     /** Notes in [reported] that [name] did so just now. Whether it had not since it was last forgotten there. */
     private fun isFirst(reported: MutableMap<String, TimeMark>, name: String): Boolean = reportLock.withLock {
@@ -932,7 +968,44 @@ public class Logger {
         }
     }
 
-    internal fun reportFailure(message: String) {
+    /**
+     * Gives [LoggerConfig.onReport] what [typed] makes of [message], or writes [message] to standard error where that is
+     * not set, where [typed] fails, and for what the app's own [LoggerConfig.onReport] causes, which could go on for
+     * ever.
+     */
+    internal inline fun reportFailure(message: String, typed: (text: String) -> LoggerReport) {
+        val onReport = config.value.onReport
+        // Built only for an app that asks, as a class that first loads on a full stack or heap can fail.
+        val report = if (onReport == null || isReporting) {
+            null
+        } else {
+            try {
+                typed(failureLines("$INTERNAL_TAG: $message"))
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        if (onReport == null || report == null) writeReport(message) else tell(onReport, report, message)
+    }
+
+    internal fun tell(
+        onReport: (LoggerReport) -> Unit,
+        report: LoggerReport,
+        message: String,
+    ) {
+        isReporting = true
+        try {
+            onReport(report)
+        } catch (e: Throwable) {
+            keepInterrupt(e)
+            writeReport(message)
+            writeReport("onReport threw\n${e.stackTraceOrPlaceholder()}")
+        } finally {
+            isReporting = false
+        }
+    }
+
+    internal fun writeReport(message: String) {
         try {
             report("$INTERNAL_TAG: $message")
         } catch (_: Throwable) {

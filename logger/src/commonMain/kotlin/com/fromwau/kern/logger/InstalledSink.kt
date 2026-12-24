@@ -704,7 +704,10 @@ public class InstalledSink internal constructor(
         if (isDone) owner.keepLateLoss(this)
         owner.failAt?.invoke(Logger.Step.REPORTING)
         val _ = owner.reportFirstDropLater(name) {
-            "sink \"$name\" lost ${entries(count)} whose log call failed: $thrown"
+            LossReport(
+                LoggerReport.Loss.LogCallFailed(count, thrown),
+                "lost ${entries(count)} whose log call failed: $thrown",
+            )
         }
     }
 
@@ -722,7 +725,10 @@ public class InstalledSink internal constructor(
                 if (worker.isAsleep && lock.withLock { retryWaiting == null }) owner.isMendDue = true
                 signalProgressLater()
                 val _ = owner.reportFirstDropLater(name) {
-                    "sink \"$name\" drops entries: its queue of $capacity is full"
+                    LossReport(
+                        LoggerReport.Loss.QueueFull(capacity),
+                        "drops entries: its queue of $capacity is full",
+                    )
                 }
             }
         }
@@ -764,7 +770,9 @@ public class InstalledSink internal constructor(
         lock.withLock { gap = lost.plus(gap) }
         publishedHealth.update { it.copy(dropped = it.dropped + lost.count) }
         if (isDone) owner.keepLateLoss(this)
-        owner.reportFirstDrop(name) { "sink \"$name\" lost ${entries(lost.count)} it had taken" }
+        owner.reportFirstDrop(name) {
+            LossReport(LoggerReport.Loss.LostBySink(lost.count), "lost ${entries(lost.count)} it had taken")
+        }
     }
 
     /** How many lines of this sink Node.js has taken but not written yet: none on any other platform. */
@@ -814,7 +822,9 @@ public class InstalledSink internal constructor(
             )
         }
         if (isDone) owner.keepLateLoss(this)
-        owner.reportFirstDrop(name) { "sink \"$name\" lost lines it had taken: ${printed(error)}" }
+        owner.reportFirstDrop(name) {
+            LossReport(LoggerReport.Loss.NotWritten(error), "lost lines it had taken: ${printed(error)}")
+        }
     }
 
     /** Reports what [what] threw while this sink rendered an entry, unless this sink reported the same before. */
@@ -1153,7 +1163,12 @@ public class InstalledSink internal constructor(
         }
         // A failing sink has said so on standard error already.
         val report = if (dropped > 0 && publishedHealth.value.failingSince == null) {
-            owner.reportFirstDropLater(name) { "sink \"$name\" dropped ${entries(dropped)}: a close ran out of time" }
+            owner.reportFirstDropLater(name) {
+                LossReport(
+                    LoggerReport.Loss.CloseTimedOut(dropped),
+                    "dropped ${entries(dropped)}: a close ran out of time",
+                )
+            }
         } else {
             null
         }
@@ -1547,7 +1562,10 @@ public class InstalledSink internal constructor(
         val hungIn = call.step.text
         // Before the logger lets go of the sink, and with it of what was reported under its name.
         val _ = owner.reportFirstDropLater(name) {
-            "sink \"$name\" was let go of in a $hungIn that does not return: ${entries(lost.toLong())} lost"
+            LossReport(
+                LoggerReport.Loss.Abandoned(lost.toLong()),
+                "was let go of in a $hungIn that does not return: ${entries(lost.toLong())} lost",
+            )
         }
         owner.pruneDone()
         return true
@@ -1828,8 +1846,9 @@ public class InstalledSink internal constructor(
 
     /** Reports the throw with its stack trace; [failed] then finds the name reported and adds no second line. */
     private fun threw(thrown: Throwable): SinkError {
-        owner.reportFirstFailure(this, thrown) { "sink \"$name\" threw" }
-        return SinkError.Dropped(Thrown(thrown))
+        val error = SinkError.Dropped(Thrown(thrown))
+        owner.reportFirstFailure(this, error, thrown) { "sink \"$name\" threw" }
+        return error
     }
 
     /** Moves what a full queue dropped into the pending gap and [SinkHealth.dropped]. */
@@ -1879,7 +1898,7 @@ public class InstalledSink internal constructor(
         // After health, which a flush that sees this reads the error from.
         if (isWrite) newestFailedWrite = writesBegun.load()
         signalProgress()
-        owner.reportFirstFailure(this, thrown = null) { "sink \"$name\" failed: ${printed(error)}" }
+        owner.reportFirstFailure(this, error, thrown = null) { "sink \"$name\" failed: ${printed(error)}" }
     }
 
     /**
@@ -1890,7 +1909,7 @@ public class InstalledSink internal constructor(
     private fun rejected(error: SinkError.Rejected) {
         hasRejected = true
         countFailure(error)
-        owner.reportFirstRejection(name) { "sink \"$name\" rejects entries: ${printed(error)}" }
+        owner.reportFirstRejection(name, error) { "sink \"$name\" rejects entries: ${printed(error)}" }
     }
 
     private fun countFailure(error: SinkError) {

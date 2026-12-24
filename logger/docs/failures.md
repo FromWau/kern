@@ -205,6 +205,41 @@ Later drops under that name add no line, and neither do later rejections. The ne
 that name has written an entry after a minute without any, or once no sink of that name is left. So a sink that drops in
 bursts gets one line, not one per burst. The count is in `health`, and in the warning above.
 
+### In your own words
+
+A command line tool may want to tell its user about a log file in its own words. `onReport` gets each of these reports
+in place of standard error, as a typed `LoggerReport`:
+
+```kotlin
+Log.configure { config ->
+    config.copy(onReport = { report ->
+        when (report) {
+            is LoggerReport.SinkFailed -> System.err.println("mytool: cannot write ${report.sink}")
+            else -> System.err.println(report.text)
+        }
+    })
+}
+```
+
+| Report | When | What it has |
+|---|---|---|
+| `SinkFailed` | a write or close failed, threw or was rejected | `sink`, `error` |
+| `EntriesLost` | a sink lost entries though no write failed | `sink`, `loss`, such as `QueueFull(capacity)` |
+| `SinkTrouble` | a sink met an error and lost nothing, such as a file that could not roll | `sink`, `error` |
+| `Threw` | a message block, a field's `toString()` or a transform threw | `sink` or null, `throwable` |
+| `FieldsLeftOut` | an entry lacks the fields of a `fields { }` block that took too long | `tag` |
+
+- `text` is what the logger would have written, so printing it for the rest loses nothing. An empty function silences the
+  logger; `health`, `flush` and `close` still tell what was lost.
+- It is called as often as the lines are written: once for a sink that keeps failing, not once per entry.
+- It runs where the trouble is met, on a sink's worker or in a log call, and possibly on several threads at once. Keep it
+  short, and do not flush or close the logger in it.
+- It may log. What its own log calls cause goes to standard error, so it never calls itself. When it throws, the logger
+  writes both the report and the throw there.
+- `configure { LoggerConfig(sinks) }` sets it back to standard error; `config.copy(sinks = ...)` keeps it.
+- What your code throws also still reaches the other sinks, as an `ERROR` entry tagged `kern.logger`.
+- A console or file sink you call yourself, outside a logger, writes its reports to standard error.
+
 ## Details
 
 - Entries a full queue drops show in `health` once the sink takes its next entry or a flush or close starts. Reading

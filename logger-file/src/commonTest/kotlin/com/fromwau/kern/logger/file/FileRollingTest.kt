@@ -23,6 +23,7 @@ import com.fromwau.kern.logger.ConfigError
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogSink
+import com.fromwau.kern.logger.LoggerReport
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkHealth
@@ -269,6 +270,22 @@ class FileRollingTest {
             listOf("kern.logger: sink \"file\" $NOT_ROLLED: $failed"),
             reports,
         )
+    }
+
+    @Test
+    fun `a failed roll reaches onReport with its error`() {
+        val taken = mutableListOf<LoggerReport>()
+        val logger = testLogger()
+        val _ = logger.configure { it.copy(onReport = { report -> taken += report }) }
+        val sink = FileSink(file, name = "file", rolling = Rolling(maxBytes = line.toLong(), keep = 1))
+            .onMoves { _, _ -> failed }
+        val _ = logger.addOrFail(sink)
+
+        for (number in 1..3) logger.tag("app").i { "00$number" }
+        assertEquals(Ok(Unit), logger.close())
+
+        val text = "kern.logger: sink \"file\" $NOT_ROLLED: $failed"
+        assertEquals<List<LoggerReport>>(listOf(LoggerReport.SinkTrouble("file", failed, text)), taken)
     }
 
     @Test
