@@ -71,6 +71,10 @@ private fun KotlinJsTargetDsl.onNodeAndInBrowsers() {
     project.tasks.withType<KotlinJsTest>()
         .named { it == "${name}BrowserTest" }
         .configureEach { failWhereTestsDidNotLoad() }
+    // They run on the module's own Node.js, which Kotlin lets only its Node.js tests wait for.
+    project.tasks
+        .matching { it.name.isOfBrowserTests() }
+        .configureEach { dependsOn(project.tasks.named { it in nodeSetups }) }
     if (browsers.isEmpty()) {
         // Not `enabled = false`, which would take their packages out of the lock file.
         project.tasks
@@ -92,6 +96,8 @@ private fun KotlinJsTest.failWhereTestsDidNotLoad() {
     }
     doLast { if (unloaded.get()) throw GradleException("$path: tests did not load, see the error printed above") }
 }
+
+private val nodeSetups = setOf("kotlinNodeJsSetup", "kotlinWasmNodeJsSetup")
 
 private fun String.isOfBrowserTests(): Boolean =
     startsWith("kotlinInstallPlaywright") || endsWith("BrowserTest") || startsWith("prepareWebpackBundleForKotlin")
