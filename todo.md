@@ -310,6 +310,10 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
 
 ### JS and wasmJs on Node
 
+- **Open: the Wasm tooling's install sometimes lacks `kotlin-web-helpers`** on Windows (runs 51788074418 and 51797786712,
+  2026-12-25; green between them): every `wasmJsTestBundleAsEsm` fails, though `kotlinWasmToolingSetup` passed. Refuted:
+  that it overlaps `kotlinNpmInstall`; yarn's `--mutex network` holds (tried on Linux, 1.22.22 on Node.js 26.15), and an
+  install from a filled cache takes half a second. The job now keeps `build/npm-installs.txt`: read it at the next failure.
 - **jsNodeTest** ran on Windows in run 50708261451 (192 fs failures, as wasmJs); the earlier missing mocha did not
   come back.
 - **Closed** (that error no longer exists in the code): **Locks answered `Unsupported(NodeOnWindows)`** (documented, `FileLocks.web.kt:57`, `fs/docs/known-limits.md:137`);
