@@ -16,18 +16,18 @@ class CountWithoutRoomJsTest {
     @AfterTest
     fun cleanup() = logger.removeAll()
 
-    /** Overflows the stack, then counts in each of the deepest frames on the way out. */
+    /** Overflows the stack, then counts in each of the deepest frames on the way out, the only ones to throw it on. */
     private fun recurse(): Int = try {
         recurse() + 1
     } catch (e: Throwable) {
-        if (frames < 60) {
-            frames += 1
-            tries += 1
-            try {
-                installed.addWithoutRoom()
-            } catch (_: Throwable) {
-                thrown += 1
-            }
+        // Firefox and WebKit take seconds to throw through every frame of a full stack.
+        if (frames == 60) return 0
+        frames += 1
+        tries += 1
+        try {
+            installed.addWithoutRoom()
+        } catch (_: Throwable) {
+            thrown += 1
         }
         throw e
     }

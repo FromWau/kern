@@ -47,6 +47,9 @@ internal object ColdFullHeapProgram {
         } catch (_: OutOfMemoryError) {
         }
         while (size > 0) held[--size] = null
+        // On a slow machine Log may still be loading on a thread of its own. When both threads run out of memory at once,
+        // G1 can refuse this one's next allocation too, though the heap is free by then.
+        System.gc()
 
         val sink = LogSink("counting") { entry, _ ->
             if (entry.message == "after") isWritten.store(true)
