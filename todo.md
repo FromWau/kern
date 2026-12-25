@@ -565,11 +565,10 @@ Left from the ninth review:
 - [x] **A browser app on JS could not bundle `host`, `terminal` or `dirs`, nor what is built on them**: webpack ended
   with "Can't resolve 'os'", as `require('os')` stood in their main code as text. **Fixed**: `nodeModuleOrNull` in `host`
   is the one place that loads a Node module, by a name no bundler reads. The browser tests bundle every module.
-- [ ] `LoggerLoadingJvmTest` "a logger once made loads nothing a full heap could break" failed once on the slow macOS
-  arm64 runner (run 51754648149, second attempt; `jvmTestOnTarget` passed): `TimeoutCancellationException` was
-  initialized only after the logger was made. Likely, not proven: `loadAll` stops waiting after `LOADING_MILLIS` (5 s).
-  Reproduce with `CPUQuota=8%` (`systemd-run --user --scope`), which showed that for `ColdFullHeapJvmTest`, then decide
-  whether `logger` or the test has to wait. Not a reason to widen the time.
+- [x] `LoggerLoadingJvmTest` "a logger once made loads nothing a full heap could break" failed on busy runners (runs
+  51754648149 and 51764471446). A real gap: the coroutine library's `CancelledContinuation` loads at the first wait that
+  is cut short, and whether the rehearsal cut one short depended on how far its workers had come. **Fixed**: it now does
+  so itself. Late in 64 of 720 runs on one crowded core before, in 0 of 720 after.
 - [ ] On Windows a full stack can end the whole program (exit -1073741571, `STATUS_STACK_OVERFLOW`), with no error to
   catch. Seen once in CI (run 51585881335, `ColdStackOverflowJvmTest` on JDK 25 and `NewProcessJvmTest` on JDK 17). Plain
   Java with no kern code does it too (probe in 6d875548, since removed), only on Intel runners and only where
