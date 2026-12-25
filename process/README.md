@@ -8,7 +8,8 @@ A signal handler is a hard place to run code. Almost nothing is safe to call in 
 signals differently. This module takes the request out of the signal handler. It gives it to your code on a thread of
 its own, the same way on every target that has signals.
 
-**Targets:** JVM, Android, js, wasmJs, wasmWasi, linuxX64.
+**Targets:** JVM, Android, linuxX64, js, wasmJs and wasmWasi. A release also has linuxArm64, mingwX64, macosArm64, and
+iOS, tvOS and watchOS with their simulators.
 
 ## Quick start
 
@@ -195,16 +196,16 @@ fun main() {
   kern:terminal.
 - A `kill -PIPE` from outside no longer ends the process either, so `timeout -s PIPE` stops working on it. It does
   interrupt a thread waiting in `poll`, `epoll_wait` or a sleep, which then returns early with `EINTR`.
-- `endByBrokenPipe()` does not return on Linux unless the system refuses, which answers `System(code)`. Once a
+- `endByBrokenPipe()` does not return on native Linux and Apple unless the system refuses, which answers `System(code)`. Once a
   shutdown request has arrived it exits instead, and ends as any exit does then: after an `onShutdownRequest` handler
   and as it decides, or as the stop decides. Called from that handler itself, it still raises `SIGPIPE`. Elsewhere it
   answers `Unsupported`, and the `exitProcess` after it ends the process with 141, the code a shell shows for `SIGPIPE`.
-- The sample's `BrokenPipe` branch runs on Linux, where kern:terminal can tell a closed pipe. The JVM reports it as
+- The sample's `BrokenPipe` branch runs on native Linux and Apple, where kern:terminal can tell a closed pipe. The JVM reports it as
   `Unknown`, so the sample exits 1 there.
 
 | platform | `handleWriteSignals()` | `endByBrokenPipe()` |
 |---|---|---|
-| Linux | installs the handler: `Ok` | dies by `SIGPIPE` |
+| native Linux and Apple | installs the handler: `Ok` | dies by `SIGPIPE` |
 | JVM | nothing to do, the JVM catches both signals itself: `Ok` | `Unsupported` |
 | Android app | nothing to do, the runtime blocks `SIGPIPE`: `Ok` | `Unsupported` |
 
@@ -288,7 +289,7 @@ A wrapper with a code outside 0..255 makes the library's install call answer `Sh
 | `AlreadyInstalled` | a handler or a stop is already installed in this process |
 | `ExitCodeOutOfRange(exitCode)` | the `exitCode` you passed is outside 0..255 |
 | `AlreadyShuttingDown` | the JVM is already shutting down |
-| `Unsupported` | no requests reach this platform: an Android app |
+| `Unsupported` | no requests reach this platform: an Android, iOS, tvOS or watchOS app |
 | `Reserved(requests)` | the JVM keeps the requests in `requests` for itself |
 | `OutOfResources` | the system ran out of file descriptors, threads or memory |
 | `System(code)` | the system refused for another reason |
@@ -330,16 +331,17 @@ Import kern's `Result`. Without it, `Result` is Kotlin's own and the `when` does
 
 | platform | requests | how |
 |---|---|---|
-| Linux | `SIGINT`, `SIGTERM`, `SIGHUP` | a C signal handler wakes a thread of the module's own |
+| native Linux and macOS | `SIGINT`, `SIGTERM`, `SIGHUP` | a C signal handler wakes a thread of the module's own |
 | JVM on Linux and macOS | `SIGINT`, `SIGTERM`, `SIGHUP` | `sun.misc.Signal` |
 | JVM on Windows | `SIGINT`, `SIGTERM` | the JVM there has no `SIGHUP`: a console closing, a logoff and a shutdown arrive as `Terminate`, and Ctrl-Break stays the JVM's thread dump |
-| Android app | none | `Unsupported` |
+| Android, iOS, tvOS or watchOS app | none | `Unsupported` |
 
-- On Linux, the module's own thread runs your handler.
+- On native Linux and macOS, the module's own thread runs your handler.
 - On the JVM on Linux and macOS, your handler runs on a thread of its own.
 
-**An Android app** is ended by the system with `SIGKILL`, which no handler sees, so there the answer is
-`Unsupported`. Use the activity and service lifecycle instead.
+**An Android, iOS, tvOS or watchOS app** is ended by the system with `SIGKILL`, which no handler sees, so there the
+answer is `Unsupported`. Use the platform's app lifecycle instead. `handleWriteSignals()` does work in an Apple app,
+where a write to a socket the other side closed would otherwise end the app.
 
 ## Testing
 

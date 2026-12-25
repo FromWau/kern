@@ -2,26 +2,21 @@
 
 package com.fromwau.kern.process
 
+import com.fromwau.kern.process.probes.kern_process_test_handler
+import com.fromwau.kern.process.probes.kern_process_test_limit_file_size
+import com.fromwau.kern.process.probes.kern_process_test_set_siginfo
 import com.fromwau.kern.result.errorOrNull
-import kotlinx.cinterop.COpaquePointer
-import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
-import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.staticCFunction
-import platform.linux.RLIMIT_CORE
-import platform.linux.RLIMIT_FSIZE
-import platform.linux.rlimit
-import platform.linux.setrlimit
 import platform.posix.O_CREAT
 import platform.posix.O_TRUNC
 import platform.posix.O_WRONLY
-import platform.posix.SA_SIGINFO
 import platform.posix.SIGINT
 import platform.posix.SIGPIPE
 import platform.posix.SIGXFSZ
@@ -34,15 +29,12 @@ import platform.posix.getpid
 import platform.posix.open
 import platform.posix.pipe
 import platform.posix.raise
-import platform.posix.sigaction
-import platform.posix.sigemptyset
-import platform.posix.siginfo_t
 import platform.posix.signal
 import platform.posix.unlink
 import platform.posix.usleep
 import platform.posix.write
 
-/** The program [WriteSignalsLinuxTest] runs: does what `args[0]` says and prints what happened. */
+/** The program [WriteSignalsTest] runs: does what `args[0]` says and prints what happened. */
 fun writeSignalsChildMain(args: Array<String>) {
     // Set either way, so a test does not depend on how its runner started it; a mode that needs an ignore sets one.
     signal(SIGPIPE, SIG_DFL)
@@ -101,29 +93,18 @@ fun writeSignalsChildMain(args: Array<String>) {
         }
         "own handler then handle" -> {
             signal(SIGPIPE, staticCFunction { _: Int -> })
-            val own = handlerAddress(SIGPIPE)
+            val own = kern_process_test_handler(SIGPIPE)
             handle()
-            say("pipe ${if (handlerAddress(SIGPIPE) == own) "kept" else "replaced"}")
+            say("pipe ${if (kern_process_test_handler(SIGPIPE) == own) "kept" else "replaced"}")
         }
-        "own siginfo handler then handle" -> memScoped {
-            val action = alloc<sigaction>()
-            sigemptyset(action.sa_mask.ptr)
-            action.sa_flags = SA_SIGINFO
-            action.__sigaction_handler.sa_sigaction =
-                staticCFunction { _: Int, _: CPointer<siginfo_t>?, _: COpaquePointer? -> }
-            check(sigaction(SIGXFSZ, action.ptr, null) == 0)
-            val own = handlerAddress(SIGXFSZ)
+        "own siginfo handler then handle" -> {
+            check(kern_process_test_set_siginfo(SIGXFSZ, 0) == 0)
+            val own = kern_process_test_handler(SIGXFSZ)
             handle()
-            say("xfsz ${if (handlerAddress(SIGXFSZ) == own) "kept" else "replaced"}")
+            say("xfsz ${if (kern_process_test_handler(SIGXFSZ) == own) "kept" else "replaced"}")
         }
         "siginfo default then closed pipe" -> {
-            memScoped {
-                val action = alloc<sigaction>()
-                sigemptyset(action.sa_mask.ptr)
-                action.sa_flags = SA_SIGINFO
-                action.__sigaction_handler.sa_sigaction = null
-                check(sigaction(SIGPIPE, action.ptr, null) == 0)
-            }
+            check(kern_process_test_set_siginfo(SIGPIPE, 1) == 0)
             handle()
             say(writeToAClosedPipe())
         }
@@ -150,13 +131,8 @@ internal fun writeToAClosedPipe(): String = memScoped {
 }
 
 private fun writePastLimit() = memScoped {
-    // No core file for the death by SIGXFSZ this may end in.
-    val noCore = alloc<rlimit>()
-    check(setrlimit(RLIMIT_CORE, noCore.ptr) == 0)
-    val limit = alloc<rlimit>()
-    limit.rlim_cur = 1u
-    limit.rlim_max = 1u
-    check(setrlimit(RLIMIT_FSIZE, limit.ptr) == 0)
+    // No core file either, for the death by SIGXFSZ this may end in.
+    check(kern_process_test_limit_file_size(1) == 0)
     val path = "/tmp/kern-process-xfsz-${getpid()}"
     val file = open(path, O_WRONLY or O_CREAT or O_TRUNC, 0x180)
     check(file >= 0)
@@ -166,19 +142,9 @@ private fun writePastLimit() = memScoped {
     say("write $written then $second errno $errno")
 }
 
-private fun disposition(signal: Int): String = memScoped {
-    val current = alloc<sigaction>()
-    check(sigaction(signal, null, current.ptr) == 0)
-    when (current.__sigaction_handler.sa_handler) {
-        SIG_DFL -> "default"
-        SIG_IGN -> "ignored"
-        else -> "handler"
-    }
-}
-
-/** The address of [signal]'s handler, a one-argument or a three-argument one alike. */
-private fun handlerAddress(signal: Int): Long = memScoped {
-    val current = alloc<sigaction>()
-    check(sigaction(signal, null, current.ptr) == 0)
-    current.__sigaction_handler.sa_handler?.rawValue?.toLong() ?: 0L
+private fun disposition(signal: Int): String = when (kern_process_test_handler(signal)) {
+    0L -> "default"
+    1L -> "ignored"
+    -1L -> error("the system does not say how signal $signal is handled")
+    else -> "handler"
 }

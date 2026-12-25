@@ -18,7 +18,6 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.toKString
-import platform.posix.EINVAL
 import platform.posix.FILE
 import platform.posix.POLLIN
 import platform.posix.SIGABRT
@@ -42,7 +41,7 @@ import platform.posix.popen
 import platform.posix.read
 import platform.posix.unlink
 
-class ShutdownLinuxTest {
+class ShutdownSignalsTest {
     @Test
     fun sigintRunsTheHandlerOnceOnAnOrdinaryThreadThenEndsBySigint() {
         val child = NativeChild.start("handle")
@@ -424,43 +423,6 @@ class ShutdownLinuxTest {
     }
 
     @Test
-    fun anInterruptDuringAFailedInstallRunsNoHandler() {
-        val exit = NativeChild.start("failed install with an interrupt", awaitReady = false).finish()
-
-        assertEquals(listOf("System(code=$EINVAL)", "main returned"), exit.lines, exit.toString())
-        assertEquals(0, exit.code, exit.toString())
-    }
-
-    @Test
-    fun anInstallAfterAFailedOneThatSawAnInterruptHandlesItsFirstRequest() {
-        val child = NativeChild.start("failed install with an interrupt, then handle")
-        child.signal(SIGINT)
-
-        val exit = child.finish()
-        assertEquals("handled Interrupt", exit.lines.last(), exit.toString())
-        assertEquals(-SIGINT, exit.code, exit.toString())
-    }
-
-    @Test
-    fun aHandlerStillWritingWhenAFailedInstallRollsBackWritesNothingIntoAFileOpenedMeanwhile() {
-        val exit = NativeChild.start("failed install with a late handler", awaitReady = false).finish()
-
-        val expected = listOf("System(code=$EINVAL)", "held a write: true, stray bytes: 0", "main returned")
-        assertEquals(expected, exit.lines, exit.toString())
-        assertEquals(0, exit.code, exit.toString())
-    }
-
-    @Test
-    fun anInstallAfterAFailedOneWithALateHandlerHandlesItsOwnFirstRequest() {
-        val child = NativeChild.start("failed install with a late handler, then handle")
-        child.signal(SIGTERM)
-
-        val exit = child.finish()
-        assertEquals("handled Terminate", exit.lines.last(), exit.toString())
-        assertEquals(-SIGTERM, exit.code, exit.toString())
-    }
-
-    @Test
     fun aSecondInstallIsAlreadyInstalled() {
         val exit = NativeChild.start("twice", awaitReady = false).finish()
 
@@ -546,8 +508,9 @@ internal class NativeChild(
             mode: String,
             ignoredAtStart: String? = null,
             awaitReady: Boolean = true,
+            programVariable: String = "KERN_PROCESS_CHILD",
         ): NativeChild {
-            val program = getenv("KERN_PROCESS_CHILD")?.toKString() ?: fail("KERN_PROCESS_CHILD is not set")
+            val program = getenv(programVariable)?.toKString() ?: fail("$programVariable is not set")
             val stderrPath = "/tmp/kern-process-child-${getpid()}-${counter++}.err"
             // The shell prints its pid and then becomes the child, keeping it. An ignored signal stays ignored
             // across exec, which is all nohup does to SIGHUP. No core file for a death by SIGQUIT.

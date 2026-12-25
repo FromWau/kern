@@ -28,7 +28,7 @@ public sealed interface WriteSignalError : ResultError {
  * }
  * ```
  *
- * On Linux it gives both signals a handler that does nothing. Programs your program starts get them back at their
+ * On native Linux and Apple it gives both signals a handler that does nothing. Programs your program starts get them back at their
  * default, so `yes` started from it still stops quietly in `yes | head`. It also replaces an ignore, which your program
  * usually inherited: Python's `os.system` starts programs with both ignored. A handler your program set stays.
  *
@@ -60,7 +60,7 @@ public fun handleWriteSignals(): EmptyResult<WriteSignalError> = installWriteSig
  * }
  * ```
  *
- * On Linux it does not return: `SIGPIPE` goes back to its default and unblocked, and the process
+ * On native Linux and Apple it does not return: `SIGPIPE` goes back to its default and unblocked, and the process
  * raises it. Once a shutdown request has arrived it exits instead, and ends as any exit does then: after the
  * [onShutdownRequest] handler and as it decides, or as [stopOnShutdownRequest] decides. Called from that handler
  * itself, it still raises `SIGPIPE`. Elsewhere it answers [WriteSignalError.Unsupported] and the caller exits with 141

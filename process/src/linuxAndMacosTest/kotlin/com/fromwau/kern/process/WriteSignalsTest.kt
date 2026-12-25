@@ -16,7 +16,7 @@ import platform.posix.SIGPIPE
 import platform.posix.SIGXFSZ
 import platform.posix.getenv
 
-class WriteSignalsLinuxTest {
+class WriteSignalsTest {
     @Test
     fun `without the call a write to a closed pipe ends the process by SIGPIPE`() {
         val run = run("closed pipe")

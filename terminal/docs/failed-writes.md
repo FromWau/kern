@@ -110,28 +110,10 @@ language. Elsewhere `cause` is null.
 
 ## Writing your last message after a closed pipe
 
-On Linux a write to a closed pipe ends the process with `SIGPIPE` before `writeResult()` can answer. That
+On native Linux and Apple a write to a closed pipe ends the process with `SIGPIPE` before `writeResult()` can answer. That
 is usually what you want: `yourtool | head -1` stops quietly. kern:terminal does not change it.
 
 When you still need to act after the pipe closes, for example to remove a temporary file or write a last message to
 stderr, call [`kern:process`](../../process/README.md#writes-to-a-closed-pipe)'s `handleWriteSignals()` first thing in
 `main`. Writes to the closed pipe then fail as `BrokenPipe`, and its `endByBrokenPipe()` ends the process by `SIGPIPE`
 once you are done, as GNU tools end.
-
-kern:process does not build for Apple's platforms yet. There, ignore the signal yourself; programs your program starts
-then inherit the ignore, so a `yes` started from it prints an error in `yes | head -1` instead of stopping quietly:
-
-```kotlin
-import kotlinx.cinterop.ExperimentalForeignApi
-import platform.posix.SIGPIPE
-import platform.posix.SIG_IGN
-import platform.posix.signal
-
-@OptIn(ExperimentalForeignApi::class)
-fun ignoreBrokenPipes() {
-    signal(SIGPIPE, SIG_IGN)
-}
-```
-
-- Call it first thing in `main`, in `appleMain`.
-- Writes to the closed pipe then fail as `BrokenPipe`.

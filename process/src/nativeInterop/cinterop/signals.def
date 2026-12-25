@@ -160,6 +160,22 @@ static int kern_process_install_signals(struct sigaction previous[], int replace
     return 0;
 }
 
+// A pipe neither end of which reaches the programs this process starts. Apple has no pipe2, so there a program started
+// from another thread between the two calls still gets both ends.
+static int kern_process_open_pipe(int fds[2]) {
+#ifdef __APPLE__
+    if (pipe(fds) != 0) return -1;
+    if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) == 0 && fcntl(fds[1], F_SETFD, FD_CLOEXEC) == 0) return 0;
+    int failure = errno;
+    close(fds[0]);
+    close(fds[1]);
+    errno = failure;
+    return -1;
+#else
+    return pipe2(fds, O_CLOEXEC);
+#endif
+}
+
 static int kern_process_register_at_exit(void) {
     if (kern_process_at_exit_registered) return 0;
     if (atexit(kern_process_at_exit) != 0) return ENOMEM;
@@ -176,7 +192,7 @@ static int kern_process_install(void (*on_request)(int)) {
     // thread when the install rolls back may still write to it, and a closed number may be another file's by then.
     if (kern_process_pipe_write < 0) {
         int fds[2];
-        if (pipe2(fds, O_CLOEXEC) != 0) return errno;
+        if (kern_process_open_pipe(fds) != 0) return errno;
         kern_process_pipe_read = fds[0];
         kern_process_pipe_write = fds[1];
     }

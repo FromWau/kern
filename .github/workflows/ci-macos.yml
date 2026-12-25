@@ -86,6 +86,7 @@ jobs:
       - run: >-
           ./gradlew -Pkern.appleTargets=true macosArm64Test
           compileNativeMainKotlinMetadata compilePosixMainKotlinMetadata compileAppleMainKotlinMetadata
+          compileAppleDeviceMainKotlinMetadata compileLinuxAndMacosMainKotlinMetadata
           -x :logger-sentry:macosArm64Test :logger-sentry:compileTestKotlinMacosArm64
           --continue
       - uses: actions/cache/save@v6

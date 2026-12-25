@@ -80,7 +80,7 @@ These modules differ:
 - `fs` and `fs-test` build the web targets too, and make files on Node.js and under WASI, in the folders the host
   pre-opened; a browser answers `Unsupported`.
 - `time` builds the web targets too, with the same zones there as everywhere else.
-- `process` has no Apple targets, and `permissions` no iOS ones.
+- `permissions` has no iOS, tvOS or watchOS target.
 
 A local build leaves the extra targets off; one line in `gradle.properties` turns each group on:
 `kern.linuxArm64Target=true`, `kern.mingwTarget=true` or `kern.appleTargets=true`. Two kinds of test run only when asked

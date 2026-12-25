@@ -7,7 +7,7 @@ import platform.posix.SIGINT
 import platform.posix.SIGTERM
 
 /** Each request's signal number against the system's. */
-class ShutdownRequestLinuxTest {
+class ShutdownRequestSignalsTest {
     @Test
     fun `each signal maps to its request`() {
         assertEquals(

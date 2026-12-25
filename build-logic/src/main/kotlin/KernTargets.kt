@@ -111,16 +111,18 @@ fun KotlinMultiplatformExtension.kernTvosAndWatchos(watchosDevice: Boolean = tru
 }
 
 /**
- * `appleDeviceMain`, for what iOS, tvOS and watchOS share and macOS does not: an app there sees its own container alone.
- * Call it after `applyDefaultHierarchyTemplate()`.
+ * `appleDeviceMain` and `appleDeviceTest`, for what iOS, tvOS and watchOS share and macOS does not: an app there sees
+ * its own container alone. Call it after `applyDefaultHierarchyTemplate()`.
  */
-fun KotlinMultiplatformExtension.appleDeviceSourceSet() {
+fun KotlinMultiplatformExtension.appleDeviceSourceSets() {
     if (!kernOptIn.apple) return
-    // Created here rather than in whenPresent, whose callback may not add a source set.
-    val appleDeviceMain = sourceSets.create("appleDeviceMain")
-    sourceSets.whenPresent("appleMain") { appleDeviceMain.dependsOn(this) }
-    listOf("iosMain", "tvosMain", "watchosMain").forEach { name ->
-        sourceSets.whenPresent(name) { dependsOn(appleDeviceMain) }
+    listOf("Main", "Test").forEach { suffix ->
+        // Created here rather than in whenPresent, whose callback may not add a source set.
+        val appleDevice = sourceSets.create("appleDevice$suffix")
+        sourceSets.whenPresent("apple$suffix") { appleDevice.dependsOn(this) }
+        listOf("ios", "tvos", "watchos").forEach { system ->
+            sourceSets.whenPresent("$system$suffix") { dependsOn(appleDevice) }
+        }
     }
 }
 

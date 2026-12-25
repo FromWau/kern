@@ -61,7 +61,7 @@ public sealed interface ShutdownError : ResultError {
     /** The JVM is already shutting down, so it would run no handler and record no request. */
     public data object AlreadyShuttingDown : ShutdownError
 
-    /** No shutdown requests reach a program on this platform: a browser, WASI, or an Android app. */
+    /** No shutdown requests reach a program on this platform: a browser, WASI, or an Android, iOS, tvOS or watchOS app. */
     public data object Unsupported : ShutdownError
 
     /**
