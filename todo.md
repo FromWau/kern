@@ -464,7 +464,17 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
   - **Q5 decided: A** (2026-12-25): no `iosX64`, the iOS simulator on Intel Macs, the one exception to every target Kotlin
     offers; owner: "it gets dropped probably soon". It is not deprecated in 2.5.0 and all 22 modules with iOS compile for
     it, but Kotlin runs its tests only on an Intel Mac, and 2.5.0 has no compiler for one.
-  - To decide: Q6, the order of the gaps.
+  - **Q6 decided** (2026-12-25), owner: "all gaps on all platform ... look at each kern module and enable all platform
+    targets for it that are possible/ make sense. kern is a utils/core repo that should be able to be used by every kmp
+    project". Small gaps first:
+    - [ ] 1. tvOS and watchOS for `dirs`, `terminal`, `logger`, then `fs`, `fs-test`, `fs-coroutines`, `logger-file`.
+    - [ ] 2. `process` on macOS, iOS, tvOS and watchOS.
+    - [ ] 3. The JVM on macOS and Windows: `fs` and all built on it answer `Unsupported(NotLinux)` there. This replaces the
+      path design's "No fs on the JVM off Linux".
+    - [ ] 4. `exec` on macOS, Windows, Node.js and Android, native and JVM.
+    - [ ] 5. `socket` on Apple, Windows, Node.js and Android, native and JVM.
+    - [ ] 6. The `logger` family on WASI; `fs-coroutines` and `logger-file` on the web and WASI.
+    - [ ] 7. `permissions` on iOS, tvOS, watchOS and the web.
   - Gaps counted on 2026-12-25 from the build itself, of 16 targets: `iosX64` and d8 nowhere. All 16: `env`, `fuzzy`,
     `host`, `number`, `path`, the `result` family, `text`, `time`. Without tvOS and watchOS: `dirs`, `fs`, `fs-test`,
     `logger` family, `terminal` family, `fs-coroutines`, `logger-file`. The `logger` family also without WASI;
