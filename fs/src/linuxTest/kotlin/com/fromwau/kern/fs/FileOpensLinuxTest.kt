@@ -36,6 +36,15 @@ class FileOpensLinuxTest {
     }
 
     @Test
+    fun `a folder opened for writing is NotRegularFile`() {
+        val folder = (dir / "folder").also { createDirectoriesRaw(it) }
+
+        val failure = assertFailsWith<NotRegularFileFailure> { openFileSink(folder, append = false).close() }
+
+        assertEquals(FileType.Directory, failure.type)
+    }
+
+    @Test
     fun `a FIFO opened for reading through kern's own open is NotRegularFile`() = withOpenFifo { fifo ->
         assertEquals(Err(FileError.NotRegularFile(fifo, FileType.Fifo)), fifo.openSource())
     }

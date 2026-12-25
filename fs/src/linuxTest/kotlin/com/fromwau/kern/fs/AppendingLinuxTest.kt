@@ -196,7 +196,7 @@ class AppendingLinuxTest {
         opened.close()
 
         assertEquals(Ok(Unit), appended)
-        last.assertError<FileError.Inaccessible>()
+        assertEquals(SystemCause.Denied, last.assertError<FileError.Inaccessible>().cause)
     }
 
     @Test

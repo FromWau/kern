@@ -2,10 +2,20 @@
 
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.getOrNull
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
@@ -14,14 +24,11 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.readBytes
-import com.fromwau.kern.path.Path
-import kotlin.test.AfterTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
+import platform.posix.ENOENT
 import platform.posix.FD_CLOEXEC
+import platform.posix.F_GETFD
 import platform.posix.F_WRLCK
 import platform.posix.O_RDWR
-import platform.posix.F_GETFD
 import platform.posix.PATH_MAX
 import platform.posix.close
 import platform.posix.fcntl
@@ -53,6 +60,50 @@ class FileLocksLinuxTest {
 
             assertEquals(getpid().toLong(), busy.holderPid)
         }
+    }
+
+    @Test
+    fun `a second name for a held lock file is LockBusy and the first holder keeps its lock`() {
+        val other = dir / ".other.lock"
+        lockFile.tryLock().assertSuccess().use {
+            val _ = other.rawHardLinkTo(lockFile)
+
+            val busy = other.tryLock()
+            busy.getOrNull()?.close()
+
+            assertEquals(Err(FileError.LockBusy(other, getpid().toLong(), waited = Duration.ZERO)), busy)
+            assertTrue(isLockedByThisProcess(lockFile))
+        }
+        assertFalse(isLockedByThisProcess(lockFile))
+        other.tryLock().assertSuccess().close()
+    }
+
+    @Test
+    fun `a held lock file opened by a second name before that shows is LockBusy and the holder keeps its lock`() {
+        val other = dir / ".other.lock"
+        val blind = object : PosixCalls by NativeCalls {
+            override fun statusAt(
+                folder: Int,
+                name: OsString,
+                followLast: Boolean,
+            ): Answer<PosixStatus> = Answer.Failed(ENOENT)
+        }
+        fun tryOther() = Opening(blind, other, followLinks = false).tryLock(permissions = null, NEW_FILE_MODE)
+        lockFile.tryLock().assertSuccess().use {
+            val _ = other.rawHardLinkTo(lockFile)
+
+            repeat(2) { assertEquals(OsLock.Busy(getpid().toLong()), tryOther()) }
+
+            assertTrue(isLockedByThisProcess(lockFile))
+        }
+        assertEquals(emptyList(), heldOpenAtOrBelow(dir))
+        assertIs<OsLock.Held>(tryOther()).release()
+    }
+
+    /** Whether the system lists a lock of this process on [file]: each line ends in its pid, the file and the range. */
+    private fun isLockedByThisProcess(file: Path): Boolean {
+        val inode = checkNotNull(fileKeyOrNull(file)).inode
+        return Path("/proc/locks").readText().assertSuccess().lines().any { " ${getpid()} " in it && ":$inode " in it }
     }
 
     @Test

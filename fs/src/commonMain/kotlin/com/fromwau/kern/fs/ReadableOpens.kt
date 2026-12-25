@@ -55,12 +55,15 @@ internal fun <D> openReadable(
     val fd = when (val opened = waitingOutLeases(leased) { calls.open(nonBlocking = !streams) }) {
         is Opened.Fd -> opened.fd
         is Opened.Failed -> {
-            // A write-only open that does not wait answers this for a FIFO no one reads, and any open for a device
-            // with nothing behind it, such as the terminal of a process that has none.
-            if (opened.errno == Errno.ENXIO.valueHere()) {
-                val type = calls.typeThere() ?: FileType.Other
-                if (!type.isReadable(streams)) throw NotRegularFileFailure(type)
+            val type = when (opened.errno) {
+                // A write-only open that does not wait answers this for a FIFO no one reads, and any open for a device
+                // with nothing behind it, such as the terminal of a process that has none.
+                Errno.ENXIO.valueHere() -> calls.typeThere() ?: FileType.Other
+                // A folder opened for writing, or no file at all where the name ends in a slash.
+                Errno.EISDIR.valueHere() -> calls.typeThere()
+                else -> null
             }
+            if (type != null && !type.isReadable(streams)) throw NotRegularFileFailure(type)
             throw calls.failure(opened.errno)
         }
     }

@@ -13,8 +13,9 @@ internal fun Opening.openAppend(
     permissions: Int?,
     newMode: Int,
 ): Result<AppendFile, FileError> {
+    var readRefused: OsCallFailure? = null
     val opened = try {
-        openForAppending(permissions, newMode)
+        openForAppending(permissions, newMode, onReadRefused = { readRefused = it })
     } catch (e: Exception) {
         return Err(e.writeError(path))
     }
@@ -23,7 +24,7 @@ internal fun Opening.openAppend(
         is Result.Error -> return moved
     }
     return when (val status = calls.statusOf(descriptor)) {
-        is Answer.Given -> Ok(PosixAppendFile(calls, path, descriptor, status.value.key))
+        is Answer.Given -> Ok(PosixAppendFile(calls, path, descriptor, status.value.key, readRefused))
         is Answer.Failed -> {
             calls.close(descriptor)
             Err(writeFailed(path, failure(status.errno)))
@@ -33,11 +34,12 @@ internal fun Opening.openAppend(
 
 /**
  * Opens the file to append to, creating it with [permissions] when given, which a file already there gets too, and
- * with [newMode] otherwise.
+ * with [newMode] otherwise. [onReadRefused] is told why the file is open for writing alone, where it is.
  */
 private fun Opening.openForAppending(
     permissions: Int?,
     newMode: Int,
+    onReadRefused: (OsCallFailure) -> Unit,
 ): Int = openWithMode(permissions, newMode) { creationMode ->
     val flags = calls.openFlags
     try {
@@ -45,7 +47,7 @@ private fun Opening.openForAppending(
         openRegularFile(flags.readWrite or flags.append or flags.create, creationMode)
     } catch (e: OsCallFailure) {
         if (e.ioCause != SystemCause.Denied) throw e
-        openRegularFile(flags.writeOnly or flags.append or flags.create, creationMode)
+        openRegularFile(flags.writeOnly or flags.append or flags.create, creationMode).also { onReadRefused(e) }
     }
 }
 
@@ -67,6 +69,7 @@ private class PosixAppendFile(
     override val path: Path,
     private val descriptor: Int,
     private val opened: FileKey,
+    private val readRefused: OsCallFailure?,
 ) : AppendFile, AccessedFile {
     private var closed = false
 
@@ -119,6 +122,7 @@ private class PosixAppendFile(
 
     override fun lastByte(): Result<Byte?, FileError> {
         if (closed) return Err(FileError.Closed(path))
+        readRefused?.let { return Err(inaccessible(path, it)) }
         val size = when (val status = status()) {
             is Result.Success -> status.value.size
             is Result.Error -> return status
