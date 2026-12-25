@@ -36,15 +36,6 @@ internal class HeldDescriptor(
 }
 
 /**
- * Holds the folder at [at] open, never through a link at its last name, needing no read permission. Throws [LevelMoved]
- * when no folder is there, or why it could not be opened, each naming [about].
- */
-internal expect fun holdDescriptor(
-    at: Path,
-    about: Path,
-): HeldDescriptor
-
-/**
  * A [Level] held open as [held], each name reached through [HeldDescriptor.link], since java.nio takes no name in an
  * open folder. A failure names the entry below [path], as the caller knows it.
  */

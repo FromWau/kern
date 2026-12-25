@@ -41,14 +41,16 @@ public actual fun setFilePermissions(
     )
 }
 
-internal actual fun groupOf(path: Path): Int = byOsOrNio(
+/** The number of the group of what [path] reaches, following symlinks; throws when it cannot be read. */
+internal fun groupOf(path: Path): Int = byOsOrNio(
     path,
     followLast = true,
     os = { text -> osCall(path) { Os.stat(text).st_gid } },
     nio = ::nioGroupOf,
 )
 
-internal actual fun accessListOf(path: Path): AccessList? {
+/** The Linux access control list of what [path] reaches, following symlinks, or null for none. */
+internal fun accessListOf(path: Path): AccessList? {
     val text = path.toStringOrNull() ?: return unreadAccessList
     return try {
         accessListOf(Os.getxattr(text, ACCESS_LIST_ATTRIBUTE))
@@ -61,7 +63,8 @@ internal actual fun accessListOf(path: Path): AccessList? {
     }
 }
 
-internal actual fun setGroupOf(
+/** Hands what [path] reaches, following symlinks, to [group], throwing why it could not. */
+internal fun setGroupOf(
     path: Path,
     group: Int,
 ): Unit = byOsOrNio(

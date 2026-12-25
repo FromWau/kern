@@ -35,7 +35,11 @@ private fun holdNumbered(
     return numbered(osCall(path) { Os.open(text, following, 0) })
 }
 
-internal actual fun holdDescriptor(
+/**
+ * Holds the folder at [at] open, never through a link at its last name, needing no read permission. Throws [LevelMoved]
+ * when no folder is there, or why it could not be opened, each naming [about].
+ */
+internal fun holdDescriptor(
     at: Path,
     about: Path,
 ): HeldDescriptor {
@@ -51,10 +55,11 @@ internal actual fun holdDescriptor(
 private fun Exception.meansMoved(): Boolean =
     this is FolderMoved || ioCause() == SystemCause.NotFound || ioCause() == SystemCause.Loop
 
-internal actual fun holdFile(
+/** Opens what is at [at] with [flags], close-on-exec, a file they create getting [mode] as the umask narrows it. */
+internal fun holdFile(
     at: Path,
     flags: Int,
-    mode: Int,
+    mode: Int = 0,
 ): FileHold {
     val text = at.toStringOrNull() ?: return FileHold.NotText
     val opened = try {

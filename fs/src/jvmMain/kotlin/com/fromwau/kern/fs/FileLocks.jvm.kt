@@ -2,8 +2,9 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.path.Path
 
-internal actual fun holderPidOf(
+internal actual fun tryOsLock(
     lockFile: Path,
-    key: FileKey,
-    followLinks: Boolean,
-): Long? = FfmFiles.calls().lockHolder(lockFile, key, followLinks)
+    target: WriteTarget,
+    permissions: Int?,
+    newMode: Int,
+): OsLock = FfmFiles.calls().posix.opening(lockFile, target).tryLock(permissions, newMode)

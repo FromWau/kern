@@ -98,14 +98,18 @@ class FileLocksJvmTest {
     }
 
     @Test
-    fun `a second name for a lock file this process holds is LockBusy naming this process`() {
+    fun `a second name for a held lock file is LockBusy and the first holder keeps its lock`() {
         lockFile.tryLock().assertSuccess().use {
             val other = (dir / ".other.lock").rawHardLinkTo(lockFile)
 
             val busy = other.tryLock()
             busy.getOrNull()?.close()
 
-            assertEquals(Err(FileError.LockBusy(other, ProcessHandle.current().pid(), waited = Duration.ZERO)), busy)
+            val pid = ProcessHandle.current().pid()
+            assertEquals(Err(FileError.LockBusy(other, pid, waited = Duration.ZERO)), busy)
+            // Closing any descriptor of the file would have dropped the first lock.
+            val inode = checkNotNull(fileKeyOrNull(lockFile)).inode
+            assertTrue(File("/proc/locks").readLines().any { " $pid " in it && ":$inode " in it })
         }
     }
 

@@ -11,10 +11,11 @@ import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
+import java.nio.file.Path as JavaPath
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.FileTime
 import kotlin.time.Instant
-import java.nio.file.Path as JavaPath
 
 /**
  * [os] with [path]'s exact text where it has one, else [nio] with the java.nio path naming its bytes, its failures
@@ -228,3 +229,31 @@ internal fun nioOwner(
 }
 
 private fun FileTime.toKotlinInstant(): Instant = toInstant().let { Instant.fromEpochSeconds(it.epochSecond, it.nano) }
+
+/** The option that keeps an open from following a link at the last name, when it may not. */
+internal fun linkOptions(followLinks: Boolean): Array<LinkOption> =
+    if (followLinks) emptyArray() else arrayOf(LinkOption.NOFOLLOW_LINKS)
+
+// Applied only to a file the open creates.
+internal fun creationAttributes(permissions: Int?): Array<FileAttribute<*>> = if (permissions != null) {
+    arrayOf(createdWithMode(permissions))
+} else {
+    emptyArray()
+}
+
+/** What [keyAt] finds at a path. */
+internal sealed interface PathKey {
+    data class Found(val key: FileKey) : PathKey
+
+    /** Nothing is at the path. */
+    data object Missing : PathKey
+}
+
+/**
+ * The key of the file at [path], a link at it followed only with [followLinks]; throws why it could not be read, unless
+ * nothing is there.
+ */
+internal fun keyAt(
+    path: Path,
+    followLinks: Boolean = true,
+): PathKey = nioKeyAt(path.toNio(), followLinks)

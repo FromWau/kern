@@ -40,18 +40,19 @@ class LeaseJvmTest {
     }
 
     @Test
-    fun `a write of another user's leased file waits until the holder lets go`() {
-        for (use in OpenedFor.entries - OpenedFor.Creating) {
-            val file = (dir / "shared-$use").also { it.writeText("leased").assertSuccess() }
-            val steps = OpenSteps(isMine = { false })
+    fun `a write and an append and a lock of a leased file wait until the holder lets go`() {
+        val opens = mapOf<String, (Path) -> AutoCloseable>(
+            "write" to { openFileSink(it, append = false) },
+            "append" to { it.openAppend().assertSuccess() },
+            "lock" to { it.tryLock().assertSuccess() },
+        )
+        for ((val name = key, val open = value) in opens) {
+            val file = (dir / "shared-$name").also { it.writeText("leased").assertSuccess() }
 
-            (val reached = value, val took = duration) = whileLeased(file) {
-                openReached(file, followLinks = false, permissions = null, NEW_FILE_MODE, use, steps)
-            }
-            reached.channel.close()
-            reached.reach.close()
+            (val opened = value, val took = duration) = whileLeased(file) { open(file) }
+            opened.close()
 
-            assertTrue(took >= 200.milliseconds, "$use after $took")
+            assertTrue(took >= 200.milliseconds, "$name after $took")
         }
     }
 

@@ -356,7 +356,7 @@ class FileWritesJvmTest {
             val failure = (readOnly / "a.toml").writeText("a").assertError<FileError.WriteFailed>()
 
             assertEquals(SystemCause.Denied, failure.cause)
-            assertIs<AccessDeniedException>(failure.exception)
+            assertIs<OsCallFailure>(failure.exception)
             val temp = assertIs<FailedAt.Temp>(failure.at).path
             assertEquals(readOnly, temp.parentOrNull())
             assertTrue(temp.nameOrEmpty().startsWithText(".a.toml.") && temp.nameOrEmpty().endsWithText(".tmp"))
@@ -426,7 +426,7 @@ class FileWritesJvmTest {
             val failure = (readOnly / "a.toml").writeText("a", WriteMode.InPlace).assertError<FileError.WriteFailed>()
 
             assertEquals(SystemCause.Denied, failure.cause)
-            assertIs<AccessDeniedException>(failure.exception)
+            assertIs<OsCallFailure>(failure.exception)
         } finally {
             File(readOnly.toString()).setWritable(true)
         }
@@ -641,7 +641,7 @@ class FileWritesJvmTest {
             val failure = write(file).assertError<FileError.WriteFailed>()
 
             assertEquals(SystemCause.Denied, failure.cause)
-            assertIs<AccessDeniedException>(failure.exception)
+            assertIs<OsCallFailure>(failure.exception)
             assertEquals("old", file.readRaw())
             assertEquals(readOnly, Files.getPosixFilePermissions(nio))
             assertEquals(emptyList(), file.leftoverCopies<Leftover.Temp>().assertSuccess())

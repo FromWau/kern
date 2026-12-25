@@ -17,7 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
-class ProcLevelJvmTest {
+class ProcLevelAndroidTest {
     private val dir = newTempDir()
 
     @AfterTest

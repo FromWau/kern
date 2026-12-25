@@ -9,10 +9,10 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.Path as JavaPath
 import java.nio.file.Paths
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import java.nio.file.Path as JavaPath
 
 internal actual fun openAppendFile(
     path: Path,
@@ -264,20 +264,3 @@ private fun keyOrNull(path: JavaPath): FileKey? = try {
 } catch (_: Exception) {
     null
 }
-
-/** What [keyAt] finds at a path. */
-internal sealed interface PathKey {
-    data class Found(val key: FileKey) : PathKey
-
-    /** Nothing is at the path. */
-    data object Missing : PathKey
-}
-
-/**
- * The key of the file at [path], a link at it followed only with [followLinks]; throws why it could not be read, unless
- * nothing is there.
- */
-internal fun keyAt(
-    path: Path,
-    followLinks: Boolean = true,
-): PathKey = nioKeyAt(path.toNio(), followLinks)

@@ -1,24 +1,32 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.Path
-
-// java.nio types no cause for a rename Linux refuses as busy, so a refusal it leaves untyped is asked of the C library,
-// whose second try renames or answers why not, typed by its errno.
-internal actual fun renameOver(
-    from: Path,
-    to: Path,
-) {
-    try {
-        fileCalls.move(from, to)
-    } catch (e: Exception) {
-        if (e.platformCause() != SystemCause.Other) throw e
-        FfmFiles.calls().rename(from, to)?.let { throw it }
-    }
-}
 
 internal actual fun openFileSource(
     path: Path,
     followLinks: Boolean,
     streams: Boolean,
 ): FileSource = Opening(FfmFiles.calls().posix, path, followLinks = followLinks).openSource(streams)
+
+internal actual fun openFileSink(
+    path: Path,
+    append: Boolean,
+    permissions: Int?,
+    followLinks: Boolean,
+    newMode: Int,
+): FileSink = Opening(FfmFiles.calls().posix, path, followLinks = followLinks).openSink(append, permissions, newMode)
+
+internal actual fun createHeldFile(
+    path: Path,
+    permissions: Int?,
+    newMode: Int,
+): HeldFile = Opening(FfmFiles.calls().posix, path).createHeldFile(permissions, newMode)
+
+internal actual fun checkWritable(path: Path) = Opening(FfmFiles.calls().posix, path).checkWritable()
+
+internal actual fun renameOver(
+    from: Path,
+    to: Path,
+) {
+    FfmFiles.calls().rename(from, to)?.let { throw it }
+}

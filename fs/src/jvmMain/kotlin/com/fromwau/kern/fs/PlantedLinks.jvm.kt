@@ -1,6 +1,5 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.ffm.AT_FDCWD
 import com.fromwau.kern.ffm.LINUX_O_PATH
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.host.Errno
@@ -8,7 +7,6 @@ import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
-import com.fromwau.kern.path.encodedBytes
 
 internal actual val systemLinkOwners: LinkOwners? = HeldLinks
 
@@ -17,18 +15,18 @@ private object HeldLinks : LinkOwners {
     override val me: Long? get() = effectiveUserId
 
     override fun linkAt(path: Path): OwnedLink? {
-        val calls = FfmFiles.calls()
-        val folder = calls.held(AT_FDCWD, path.folderOrDot().encodedBytes(), OpenFlag.DIRECTORY, path)
+        val calls = FfmFiles.calls().posix
+        val folder = calls.held(calls.workingDirectory, path.folderOrDot().toOsString(), OpenFlag.DIRECTORY, path)
         try {
             val link = try {
-                calls.held(folder, path.nameOrEmpty().encodedBytes(), OpenFlag.NOFOLLOW, path)
+                calls.held(folder, path.nameOrEmpty(), OpenFlag.NOFOLLOW, path)
             } catch (e: OsCallFailure) {
                 if (e.errno == Errno.ENOENT.valueHere()) return null else throw e
             }
             try {
                 val owner = calls.ownerOf(link, path)
                 if (owner.type != FileType.Symlink) return null
-                val target = calls.posix.linkTargetIn(link, OsString(""), about = path)
+                val target = calls.linkTargetIn(link, OsString(""), about = path)
                 return OwnedLink(target, owner.user, calls.ownerOf(folder, path))
             } finally {
                 calls.close(link)
@@ -41,19 +39,19 @@ private object HeldLinks : LinkOwners {
     override fun ownKeyAt(path: Path): FileKey =
         FfmFiles.calls().posix.statusOf(path, followLinks = false).key
 
-    private fun FfmFiles.ownerOf(
+    private fun PosixCalls.ownerOf(
         descriptor: Int,
         about: Path,
-    ): EntryOwner = posix.statusOf(descriptor).orThrow(posix, about).toEntryOwner()
+    ): EntryOwner = statusOf(descriptor).orThrow(this, about).toEntryOwner()
 
     /** [name] in [folder], held as [how] says without opening it to read, or throws why not. */
-    private fun FfmFiles.held(
+    private fun PosixCalls.held(
         folder: Int,
-        name: ByteArray,
+        name: OsString,
         how: OpenFlag,
         about: Path,
-    ): Int = when (val opened = openAt(folder, name, LINUX_O_PATH or how.bit or OpenFlag.CLOEXEC.bit)) {
-        is Opened.Fd -> opened.fd
-        is Opened.Failed -> throw failure(opened.errno, about)
+    ): Int {
+        val opened = openAt(folder, name, LINUX_O_PATH or how.bit or OpenFlag.CLOEXEC.bit)
+        return if (opened < 0) throw failure(-opened, about) else opened
     }
 }

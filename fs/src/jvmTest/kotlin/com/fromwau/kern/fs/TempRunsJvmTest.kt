@@ -6,7 +6,6 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import java.io.File
-import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.attribute.PosixFilePermissions
@@ -56,7 +55,7 @@ class TempRunsJvmTest {
 
         assertEquals(root, failure.path)
         assertEquals(SystemCause.Denied, failure.cause)
-        assertIs<AccessDeniedException>(failure.exception)
+        assertIs<OsCallFailure>(failure.exception)
         assertEquals(root, assertIs<FailedAt.Claim>(failure.at).path.parentOrNull())
     }
 
@@ -97,7 +96,7 @@ class TempRunsJvmTest {
 
         assertEquals(root, failure.path)
         assertEquals(SystemCause.Denied, failure.cause)
-        assertIs<AccessDeniedException>(failure.exception)
+        assertIs<OsCallFailure>(failure.exception)
         assertEquals(root, assertIs<FailedAt.Claim>(failure.at).path.parentOrNull())
     }
 

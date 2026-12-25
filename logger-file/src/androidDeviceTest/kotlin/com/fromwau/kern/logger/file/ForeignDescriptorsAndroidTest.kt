@@ -13,13 +13,12 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TestTimeSource
 import java.nio.file.Path as JavaPath
 
 /** That logging never asks about a file it did not open, which waits when that file's mount does not answer. */
-class ForeignDescriptorsJvmTest {
+class ForeignDescriptorsAndroidTest {
     private val dir = scratchDir()
     private val file = Path(dir, "app.log")
 
@@ -30,7 +29,6 @@ class ForeignDescriptorsJvmTest {
 
     @Test
     fun `a log written through a rotation and a delete looks at no descriptor but its own`() {
-        assumeTrue(Files.isDirectory(Paths.get("/proc/self/fd")), "no /proc to hold the file through")
         val log = Paths.get("$file")
         var rotated = 0
         val looks = mutableListOf<String>()
@@ -62,7 +60,7 @@ class ForeignDescriptorsJvmTest {
     /** Sets kern:fs's own test hook, which is internal to that module. */
     @Suppress("UNCHECKED_CAST")
     private fun beforeDescriptorLook(look: ((JavaPath) -> Unit)?) {
-        val hooks = Class.forName("com.fromwau.kern.fs.Appending_jvmAndroidKt")
+        val hooks = Class.forName("com.fromwau.kern.fs.Appending_androidKt")
         val hook = hooks.getMethod("getTestBeforeDescriptorLook").invoke(null)
         (hook as AtomicReference<((JavaPath) -> Unit)?>).set(look)
     }

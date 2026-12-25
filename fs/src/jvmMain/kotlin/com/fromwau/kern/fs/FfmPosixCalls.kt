@@ -187,9 +187,9 @@ internal abstract class FfmPosixCalls : PosixCalls {
         offset: Int,
         size: Int,
     ): Int = Arena.ofConfined().use { arena ->
-        // No more than this is held outside the heap at once; the caller writes what is left after it.
-        val buffer = arena.allocate(minOf(size, WRITE_BYTES).toLong())
-        MemorySegment.copy(bytes, offset, buffer, JAVA_BYTE, 0L, buffer.byteSize().toInt())
+        // All of it in one write, so what is appended lands in one piece beside another program's.
+        val buffer = arena.allocate(size.toLong())
+        MemorySegment.copy(bytes, offset, buffer, JAVA_BYTE, 0L, size)
         retried { state, _ ->
             (write.invokeWithArguments(state, descriptor, buffer, buffer.byteSize()) as Long).toInt()
         }
@@ -356,9 +356,6 @@ private const val W_OK = 2
 
 /** The id `fchown` takes as "leave this one as it is". */
 private const val UNCHANGED_OWNER = -1
-
-/** How much one write hands over at most. */
-private const val WRITE_BYTES = 1 shl 16
 
 /** Where a system's `struct flock` holds what fs asks for and reads, by byte offsets, and its number for a write lock. */
 internal class LockLayout(
