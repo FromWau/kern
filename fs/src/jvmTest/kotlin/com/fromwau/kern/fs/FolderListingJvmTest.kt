@@ -11,7 +11,6 @@ import java.lang.foreign.ValueLayout.JAVA_SHORT
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.fail
 
 class FolderListingJvmTest {
@@ -90,8 +89,7 @@ class FolderListingJvmTest {
         return at
     }
 
-    private fun FolderStream.names(): List<OsString> =
-        use { stream -> folderNames(read = stream::read, failure = { IllegalStateException("errno $it") }) }
+    private fun FolderStream.names(): List<OsString>? = use { stream -> folderNames(stream::read).orNull() }
 
     @Test
     fun `the end of a folder is told by the read alone without errno`() {
@@ -122,9 +120,9 @@ class FolderListingJvmTest {
     fun `a failed read answers the errno that read left`() {
         val stream = fakeStream(listOf(listOf("a")), last = -1L) { Errno.EIO.linuxNumber }
 
-        val failed = assertFailsWith<IllegalStateException> { stream.names() }
+        val answer = stream.use { folderNames(it::read) }
 
-        assertEquals("errno ${Errno.EIO.linuxNumber}", failed.message)
+        assertEquals(Errno.EIO.linuxNumber, (answer as Answer.Failed).errno)
     }
 }
 

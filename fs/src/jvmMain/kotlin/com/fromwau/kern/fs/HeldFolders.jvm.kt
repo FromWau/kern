@@ -64,7 +64,7 @@ private class FdHeldFolder(
             is Opened.Fd -> opened.fd
             is Opened.Failed -> throw calls.failure(opened.errno, path)
         }
-        val stream = calls.folderStreamOf(own)
+        val stream = calls.posix.folderStreamOf(own)
         try {
             return calls.readNames(stream, path)
         } finally {

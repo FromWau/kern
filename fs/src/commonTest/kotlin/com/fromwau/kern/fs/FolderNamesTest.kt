@@ -3,7 +3,6 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.path.OsString
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -23,18 +22,14 @@ class FolderNamesTest {
             FolderRead.End,
         )
 
-        assertEquals(listOf(OsString("a"), OsString("..b")), folderNames(read, failure = { error("no read failed") }))
+        assertEquals(listOf(OsString("a"), OsString("..b")), folderNames(read).orNull())
     }
 
     @Test
-    fun `a failed read throws the failure of its errno`() {
+    fun `a failed read answers its errno`() {
         val read = reads(FolderRead.Entry(OsString("a")), FolderRead.Failed(5))
 
-        val thrown = assertFailsWith<IllegalStateException> {
-            folderNames(read, failure = { IllegalStateException("errno $it") })
-        }
-
-        assertEquals("errno 5", thrown.message)
+        assertEquals(5, (folderNames(read) as Answer.Failed).errno)
     }
 
     @Test

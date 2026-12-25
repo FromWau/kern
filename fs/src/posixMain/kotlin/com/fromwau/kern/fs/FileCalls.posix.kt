@@ -31,7 +31,7 @@ import platform.posix.strlen
 
 internal actual val fileCalls: FileCalls = PosixFileCalls()
 
-/** The C library's calls, a folder listed by kern's own [readNames], which tells a failed read from the end. */
+/** The C library's calls, a folder listed by [namesThenClosed], which tells a failed read from the end. */
 internal class PosixFileCalls(
     private val read: (CPointer<DIR>) -> CPointer<dirent>? = ::readdir,
 ) : FileCalls {
@@ -53,7 +53,7 @@ internal class PosixFileCalls(
             },
         )
         if (opened != 0) throw errnoFailure(about = folder)
-        return checkNotNull(stream).useNames(folder, read).map { folder / it }
+        return checkNotNull(stream).namesThenClosed(read).orThrow(NativeCalls, about = folder).map { folder / it }
     }
 
     override fun delete(
@@ -83,37 +83,23 @@ internal fun folderStreamOf(
     throw failure
 }
 
-/** [readNames] of this stream, closed after. */
-internal fun CPointer<DIR>.useNames(
-    about: Path,
+/** The names this stream reads, `.` and `..` left out, each read by [read]; the stream is closed after. */
+internal fun CPointer<DIR>.namesThenClosed(
     read: (CPointer<DIR>) -> CPointer<dirent>? = ::readdir,
-): List<OsString> = try {
-    readNames(this, about, read)
-} finally {
-    closedir(this)
-}
-
-/**
- * The names [stream] reads, `.` and `..` left out, each read by [read]; throws why a read failed, [about] naming the
- * folder.
- */
-internal fun readNames(
-    stream: CPointer<DIR>,
-    about: Path,
-    read: (CPointer<DIR>) -> CPointer<dirent>? = ::readdir,
-): List<OsString> = folderNames(
-    read = {
+): Answer<List<OsString>> = try {
+    folderNames {
         // readdir answers null both at the end and on a failure, which only errno tells apart.
         set_posix_errno(0)
-        val entry = read(stream)
+        val entry = read(this)
         when {
             entry != null -> FolderRead.Entry(OsString.fromSystemBytes(entry.pointed.d_name.bytesToNul()))
             errno != 0 -> FolderRead.Failed(errno)
             else -> FolderRead.End
         }
-    },
-    failure = { errnoFailure(about, code = it) },
-)
+    }
+} finally {
+    closedir(this)
+}
 
 /** The bytes of the C string at this pointer, up to its NUL. */
 internal fun CPointer<ByteVar>.bytesToNul(): ByteArray = readBytes(strlen(this).convert())

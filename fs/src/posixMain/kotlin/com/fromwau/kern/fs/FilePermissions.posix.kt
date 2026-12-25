@@ -13,13 +13,9 @@ import platform.posix.access
 import platform.posix.chown
 import platform.posix.stat
 
-@OptIn(ExperimentalForeignApi::class, UnsafeNumber::class)
-internal actual fun permissionBits(path: Path): Int? = memScoped {
-    val info = alloc<stat>()
-    if (statusFollowed(path, info) != 0) throw errnoFailure(about = path)
-    // The permission bits alone: the rest of a mode says what kind of file it is, which a copy already is.
-    info.st_mode.toInt() and PERMISSION_BITS
-}
+// The permission bits alone: the rest of a mode says what kind of file it is, which a copy already is.
+internal actual fun permissionBits(path: Path): Int? =
+    NativeCalls.statusOf(path, followLinks = true).mode and PERMISSION_BITS
 
 @InternalKernApi
 public actual fun setFilePermissions(

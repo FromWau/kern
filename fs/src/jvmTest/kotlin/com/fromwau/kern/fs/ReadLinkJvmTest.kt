@@ -17,7 +17,7 @@ class ReadLinkJvmTest {
     fun `a target that fills the buffer may be cut short and fails as native does`() {
         val link = (dir / "link").also { check(createLink(it, Path("abcdef")) == null) }
 
-        val failure = assertFailsWith<OsCallFailure> { FfmFiles.calls().readLinkTarget(link, bufferBytes = 6) }
+        val failure = assertFailsWith<OsCallFailure> { FfmFiles.calls().posix.linkTargetAt(link, room = 6) }
 
         assertEquals(SystemCause.Other, failure.ioCause)
     }

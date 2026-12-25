@@ -84,14 +84,14 @@ internal fun Opening(
     target: WriteTarget,
 ): Opening = Opening(path, name = target.path.toOsString(), followLinks = target.followLinks)
 
-/** Reads into [info] the status of the file this names, a link followed only when the open would follow it. */
-internal fun Opening.statThere(info: stat): Boolean =
-    (if (followLinks) statusFollowed(path, info) else statusAt(folder, name, info.ptr)) == 0
-
-/** The `st_mode` of the file [Opening] names, a link followed only when the open would follow it; null unknown. */
-private fun Opening.modeThere(): Int? = memScoped {
-    val info = alloc<stat>()
-    if (statThere(info)) info.st_mode.toInt() else null
+/** The status of the file this names, a link followed only when the open would follow it; null where unknown. */
+internal fun Opening.statusThere(): PosixStatus? {
+    val looked = if (followLinks) {
+        NativeCalls.lookUp(path, followLinks = true)
+    } else {
+        NativeCalls.statusAt(folder, name, followLast = false)
+    }
+    return looked.orNull()
 }
 
 /** [openFileSource] of what [opening] names. */
@@ -209,13 +209,9 @@ private class OpeningCalls(
         return if (descriptor < 0) Opened.Failed(errno) else Opened.Fd(descriptor)
     }
 
-    override fun typeThere(): FileType? = opening.modeThere()?.let(::fileTypeOfMode)
+    override fun typeThere(): FileType? = opening.statusThere()?.type
 
-    override fun typeOf(fd: Int): FileType = memScoped {
-        val info = alloc<stat>()
-        if (fstat(fd, info.ptr) != 0) throw errnoFailure(about = opening.path)
-        fileTypeOfMode(info.st_mode.convert())
-    }
+    override fun typeOf(fd: Int): FileType = NativeCalls.statusOf(fd).orThrow(NativeCalls, about = opening.path).type
 
     override fun unblock(fd: Int): Exception? {
         val status = fcntl(fd, F_GETFL)
@@ -295,7 +291,7 @@ private class DescriptorFile(
         if (setDescriptorPermissionBits(descriptor, bits) != 0) throw errnoFailure(about = path)
     }
 
-    override fun permissionBits(): Int? = fileInfoOf(descriptor, path).permissions?.bits
+    override fun permissionBits(): Int? = NativeCalls.infoOf(descriptor, path).permissions?.bits
 
     override fun sink(): RawSink = DescriptorSink(path, descriptor, onClose = {})
 
@@ -353,7 +349,7 @@ private class DescriptorFile(
         return opened
     }
 
-    override fun info(): FileInfo = fileInfoOf(descriptor, path)
+    override fun info(): FileInfo = NativeCalls.infoOf(descriptor, path)
 
     override fun close() {
         if (closed) return
@@ -387,7 +383,7 @@ private fun descriptorSource(
             count
         }
     },
-    readInfo = { fileInfoOf(descriptor, path) },
+    readInfo = { NativeCalls.infoOf(descriptor, path) },
     onClose = onClose,
 )
 
@@ -412,13 +408,13 @@ private class DescriptorSink(
         if (setDescriptorModifiedTime(descriptor, time) != 0) throw errnoFailure(about = path)
     }
 
-    override fun permissionBits(): Int = fileInfoOf(descriptor, path).permissions?.bits ?: 0
+    override fun permissionBits(): Int = NativeCalls.infoOf(descriptor, path).permissions?.bits ?: 0
 
     override fun setPermissions(bits: Int) {
         if (setDescriptorPermissionBits(descriptor, bits) != 0) throw errnoFailure(about = path)
     }
 
-    override fun info(): FileInfo = fileInfoOf(descriptor, path)
+    override fun info(): FileInfo = NativeCalls.infoOf(descriptor, path)
 
     // Every write goes straight to the descriptor, so nothing is held back to flush.
     override fun flush() = Unit

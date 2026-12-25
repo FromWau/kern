@@ -8,5 +8,5 @@ internal actual fun probePath(path: Path): PathProbe {
     } catch (e: NativeUnavailableFailure) {
         return PathProbe.Denied(e)
     }
-    return probeByInfo { calls.infoAt(path, followLinks = true) }
+    return probeByInfo { calls.posix.infoAt(path, followLinks = true) }
 }

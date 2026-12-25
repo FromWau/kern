@@ -2,7 +2,6 @@
 
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.path.cPath
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
@@ -27,8 +26,6 @@ import platform.posix.close
 import platform.posix.errno
 import platform.posix.fcntl
 import platform.posix.flock
-import platform.posix.fstat
-import platform.posix.stat
 import platform.posix.nanosleep
 import platform.posix.timespec
 
@@ -82,10 +79,7 @@ internal fun tryOsLockAt(
         return outcome
     }
     // The open descriptor's own inode, so a file put at the path between the open and this cannot be taken for it.
-    val key = memScoped {
-        val info = alloc<stat>()
-        if (fstat(descriptor, info.ptr) == 0) info.key() else null
-    }
+    val key = NativeCalls.statusOf(descriptor).orNull()?.key
     // From the working directory the whole path is asked again, links that lead elsewhere by now included.
     val keyNow = if (opening.folder == WORKING_DIRECTORY) null else opening::keyThere
     return OsLock.Held(key, keyNow = keyNow) {
@@ -94,24 +88,11 @@ internal fun tryOsLockAt(
 }
 
 /** What tells the file [Opening] names from any other, a link followed only when the open would follow it. */
-@OptIn(ExperimentalForeignApi::class)
-private fun Opening.keyThere(): FileKey? = memScoped {
-    val info = alloc<stat>()
-    if (statThere(info)) info.key() else null
-}
+private fun Opening.keyThere(): FileKey? = statusThere()?.key
 
-@OptIn(ExperimentalForeignApi::class)
-public actual fun fileKeyOrNull(path: Path): FileKey? = memScoped {
-    val info = alloc<stat>()
-    if (statusFollowed(path, info) == 0) info.key() else null
-}
+public actual fun fileKeyOrNull(path: Path): FileKey? = NativeCalls.lookUp(path, followLinks = true).orNull()?.key
 
-@OptIn(ExperimentalForeignApi::class)
-internal actual fun fileKeyAt(path: Path): FileKey? = memScoped {
-    val info = alloc<stat>()
-    if (statusFollowed(path, info) != 0) throw errnoFailure(about = path)
-    info.key()
-}
+internal actual fun fileKeyAt(path: Path): FileKey? = NativeCalls.statusOf(path, followLinks = true).key
 
 // nanosleep leaves the time still to sleep when a signal cuts it short, so the pause goes on for just that long.
 @OptIn(ExperimentalForeignApi::class)

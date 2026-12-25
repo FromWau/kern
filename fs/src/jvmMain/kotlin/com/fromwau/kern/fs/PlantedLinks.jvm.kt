@@ -6,6 +6,7 @@ import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.host.valueHere
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 
@@ -27,7 +28,7 @@ private object HeldLinks : LinkOwners {
             try {
                 val owner = calls.ownerOf(link, path)
                 if (owner.type != FileType.Symlink) return null
-                val target = calls.readLinkAt(link, ByteArray(0), about = path)
+                val target = calls.posix.linkTargetIn(link, OsString(""), about = path)
                 return OwnedLink(target, owner.user, calls.ownerOf(folder, path))
             } finally {
                 calls.close(link)
@@ -38,7 +39,12 @@ private object HeldLinks : LinkOwners {
     }
 
     override fun ownKeyAt(path: Path): FileKey =
-        FfmFiles.calls().ownStatusAt(AT_FDCWD, path.encodedBytes(), about = path).key
+        FfmFiles.calls().posix.statusOf(path, followLinks = false).key
+
+    private fun FfmFiles.ownerOf(
+        descriptor: Int,
+        about: Path,
+    ): EntryOwner = posix.statusOf(descriptor).orThrow(posix, about).toEntryOwner()
 
     /** [name] in [folder], held as [how] says without opening it to read, or throws why not. */
     private fun FfmFiles.held(

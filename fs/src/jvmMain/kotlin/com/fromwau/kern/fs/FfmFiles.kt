@@ -9,10 +9,9 @@ import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.LinuxCpu
 import com.fromwau.kern.host.NativeUnavailable
-import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.currentLinuxCpu
 import com.fromwau.kern.host.nativeUnavailableHere
-import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.host.valueHere
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
@@ -22,23 +21,15 @@ import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.foreign.ValueLayout.JAVA_SHORT
-import kotlin.time.Instant
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.path.fromSystemBytes
 
-/** The `AT_*` flags of the `*at` calls fs makes, by Linux's numbers. */
-private enum class AtFlag(val bit: Int) {
-    SYMLINK_NOFOLLOW(0x100),
-    REMOVEDIR(0x200),
-    EMPTY_PATH(0x1000),
-}
-
-private const val STATX_BASIC_STATS = 0x7ff
+private const val AT_REMOVEDIR = 0x200
 
 /** The Linux system calls fs makes through `syscall`, by their numbers on each CPU. */
-private enum class LinuxSyscall(val x86: Long, val arm: Long) {
+internal enum class LinuxSyscall(val x86: Long, val arm: Long) {
     // glibc wraps getdents64 only from 2.30, and kern's JVM floor is 2.28.
     GETDENTS64(217L, 61L),
 
@@ -57,38 +48,13 @@ private const val FLOCK_PID = 24L
 private const val F_WRLCK: Short = 1
 private const val F_UNLCK: Short = 2
 
-// struct statx, the same on every Linux CPU.
-private const val STATX_BYTES = 256L
-private const val TIMESTAMP_NANOS = 8L
-
-/** The fields of `struct statx` fs reads, by their byte offsets. */
-private enum class StatxField(val offset: Long) {
-    NLINK(16L),
-    UID(20L),
-    MODE(28L),
-    INO(32L),
-    SIZE(40L),
-    CTIME(96L),
-    MTIME(112L),
-    DEV_MAJOR(136L),
-    DEV_MINOR(140L),
-}
-
 /** The libc calls fs makes itself on Linux, each capturing errno. */
 internal class FfmFiles private constructor() {
+    /** The calls fs shares with Kotlin/Native. */
+    val posix = LinuxPosixCalls()
+
     private val errnoState = CapturedErrno.OPTION
 
-    private val openat = libcHandle(
-        "openat",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT),
-        errnoState,
-        Linker.Option.firstVariadicArg(3),
-    )
-    private val statx = libcHandle(
-        "statx",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS),
-        errnoState,
-    )
     private val fcntl = libcHandle(
         "fcntl",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT),
@@ -108,20 +74,7 @@ internal class FfmFiles private constructor() {
     )
     private val renameCall = libcHandle("rename", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
     private val symlinkCall = libcHandle("symlink", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
-    private val readlinkat = libcHandle(
-        "readlinkat",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG),
-        errnoState,
-    )
-    private val strerror = libcHandle("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT))
-    private val closeCall = libcHandle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
     // syscall reads each argument after the number as a long.
-    private val getdents64 = libcHandle(
-        "syscall",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG),
-        errnoState,
-        Linker.Option.firstVariadicArg(1),
-    )
     private val renameat2 = libcHandle(
         "syscall",
         FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG),
@@ -156,13 +109,9 @@ internal class FfmFiles private constructor() {
         name: ByteArray,
         flags: Int,
         mode: Int = 0,
-    ): Opened<Int> = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
-        val path = cString(arena, name)
-        val fd = retryingInterrupted({ state.errno() }) {
-            (openat.invokeWithArguments(state, folder, path, flags, mode) as Int).toLong()
-        }.toInt()
-        if (fd >= 0) Opened.Fd(fd) else Opened.Failed(state.errno())
+    ): Opened<Int> {
+        val opened = posix.openAt(folder, OsString.fromSystemBytes(name), flags, mode)
+        return if (opened >= 0) Opened.Fd(opened) else Opened.Failed(-opened)
     }
 
     /** Renames [from] to [to], replacing a file there: null once done, else why not. */
@@ -237,34 +186,7 @@ internal class FfmFiles private constructor() {
         if (symlinkCall.invokeWithArguments(state, held, link) as Int == 0) null else failure(state.errno(), path)
     }
 
-    /** What the symlink [path] holds, as written, or throws why it cannot be read. */
-    fun readLinkTarget(
-        path: Path,
-        bufferBytes: Int = PATH_MAX_BYTES,
-    ): OsString = readLinkAt(AT_FDCWD, path.encodedBytes(), about = path, bufferBytes)
-
-    /** What the symlink [name] in the folder open as [folder] holds, as written, or throws why it cannot be read. */
-    fun readLinkAt(
-        folder: Int,
-        name: ByteArray,
-        about: Path,
-        bufferBytes: Int = PATH_MAX_BYTES,
-    ): OsString = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
-        val buffer = arena.allocate(bufferBytes.toLong())
-        val link = cString(arena, name)
-        val length = readlinkat.invokeWithArguments(state, folder, link, buffer, buffer.byteSize()) as Long
-        if (length < 0L) throw failure(state.errno(), about)
-        // The target comes without a terminating NUL, and one that fills the buffer may have been cut short.
-        if (length >= bufferBytes) {
-            throw OsCallFailure(SystemCause.Other, about, "link target longer than $bufferBytes bytes")
-        }
-        OsString.fromSystemBytes(buffer.asSlice(0, length).toArray(JAVA_BYTE))
-    }
-
-    fun close(fd: Int) {
-        val _ = closeCall.invokeWithArguments(fd) as Int
-    }
+    fun close(fd: Int) = posix.close(fd)
 
     /** The extended attributes of the file at [path], through the xattr calls. */
     fun attributesOf(path: Path): AttributeStore = XattrStore(path.encodedBytes())
@@ -274,7 +196,7 @@ internal class FfmFiles private constructor() {
             val state = CapturedErrno.allocate(arena)
             val file = cString(arena, path)
             val size = listxattr.invokeWithArguments(state, file, MemorySegment.NULL, 0L) as Long
-            if (size < 0L) return if (state.errno() == Errno.ENOTSUP.linux) emptyList() else null
+            if (size < 0L) return if (state.errno() == Errno.ENOTSUP.valueHere()) emptyList() else null
             if (size == 0L) return emptyList()
             val names = arena.allocate(size)
             val read = listxattr.invokeWithArguments(state, file, names, size) as Long
@@ -315,24 +237,9 @@ internal class FfmFiles private constructor() {
     fun openFolderStream(path: Path): FolderStream {
         val flags = OpenFlag.RDONLY.bit or OpenFlag.DIRECTORY.bit or OpenFlag.CLOEXEC.bit
         return when (val opened = openAt(AT_FDCWD, path.encodedBytes(), flags)) {
-            is Opened.Fd -> folderStreamOf(opened.fd)
+            is Opened.Fd -> posix.folderStreamOf(opened.fd)
             is Opened.Failed -> throw failure(opened.errno, path)
         }
-    }
-
-    /** The folder open as [fd], read from its descriptor's offset, as a stream that takes [fd] over. */
-    fun folderStreamOf(fd: Int): FolderStream {
-        val arena = Arena.ofConfined()
-        val state = CapturedErrno.allocate(arena)
-        val number = LinuxSyscall.GETDENTS64.number
-        return FolderStream(
-            fd,
-            arena,
-            fill = { buffer ->
-                getdents64.invokeWithArguments(state, number, fd.toLong(), buffer, buffer.byteSize()) as Long
-            },
-            errno = { state.errno() },
-        )
     }
 
     /** Closes a folder stream and its descriptor. */
@@ -352,7 +259,7 @@ internal class FfmFiles private constructor() {
         stream: FolderStream,
         about: Path,
         read: (FolderStream) -> FolderRead = ::readEntry,
-    ): List<OsString> = folderNames(read = { read(stream) }, failure = { failure(it, about) })
+    ): List<OsString> = folderNames { read(stream) }.orThrow(posix, about)
 
     /** Removes [name] itself in the folder open as [folder], an empty folder when [isFolder], or throws why not. */
     fun removeAt(
@@ -362,72 +269,22 @@ internal class FfmFiles private constructor() {
         about: Path,
     ) = Arena.ofConfined().use { arena ->
         val state = CapturedErrno.allocate(arena)
-        val flags = if (isFolder) AtFlag.REMOVEDIR.bit else 0
+        val flags = if (isFolder) AT_REMOVEDIR else 0
         val done = unlinkatCall.invokeWithArguments(state, folder, cString(arena, name), flags) as Int
         if (done != 0) throw failure(state.errno(), about)
-    }
-
-    /** What is at [name] in the folder open as [folder], a link there described as the link, or throws why not. */
-    fun ownStatusAt(
-        folder: Int,
-        name: ByteArray,
-        about: Path,
-    ): EntryStatus = statxOrThrow(folder, name, AtFlag.SYMLINK_NOFOLLOW.bit, about, MemorySegment::entryStatus)
-
-    /** What [name] in the folder open as [folder] leads to, or throws why not. */
-    fun infoThroughAt(
-        folder: Int,
-        name: ByteArray,
-        about: Path,
-    ): FileInfo = statxOrThrow(folder, name, 0, about, MemorySegment::toFileInfo)
-
-    /** What the file open as [fd] is and what tells it from any other, or throws why not; [about] names it in that. */
-    fun statusOf(
-        fd: Int,
-        about: Path,
-    ): EntryStatus = statxOrThrow(fd, ByteArray(0), AtFlag.EMPTY_PATH.bit, about, MemorySegment::entryStatus)
-
-    /** What is at [path], a link followed only when [followLinks], or throws why not: NotFound for ENOTDIR too. */
-    fun infoAt(
-        path: Path,
-        followLinks: Boolean,
-    ): FileInfo {
-        val flags = if (followLinks) 0 else AtFlag.SYMLINK_NOFOLLOW.bit
-        return statxOrThrow(AT_FDCWD, path.encodedBytes(), flags, path, MemorySegment::toFileInfo)
     }
 
     /** What the file open as [fd] is, or throws why not; [about] names it in that. */
     fun infoOf(
         fd: Int,
         about: Path,
-    ): FileInfo = statxOrThrow(fd, ByteArray(0), AtFlag.EMPTY_PATH.bit, about, MemorySegment::toFileInfo)
+    ): FileInfo = posix.infoOf(fd, about)
 
     /** What tells the file open as [fd] from any other, or throws why not; [about] names it in that. */
     fun keyOf(
         fd: Int,
         about: Path,
-    ): FileKey = statxOrThrow(fd, ByteArray(0), AtFlag.EMPTY_PATH.bit, about, MemorySegment::toFileKey)
-
-    /** Whose the file open as [fd] is, or throws why it could not be told; [about] names it in that. */
-    fun ownerOf(
-        fd: Int,
-        about: Path,
-    ): EntryOwner = statxOrThrow(fd, ByteArray(0), AtFlag.EMPTY_PATH.bit, about, MemorySegment::toEntryOwner)
-
-    private fun <T> statxOrThrow(
-        folder: Int,
-        name: ByteArray,
-        flags: Int,
-        about: Path,
-        read: (MemorySegment) -> T,
-    ): T = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
-        val buffer = arena.allocate(STATX_BYTES)
-        val path = cString(arena, name)
-        val done = statx.invokeWithArguments(state, folder, path, flags, STATX_BASIC_STATS, buffer)
-        if (done as Int != 0) throw failure(state.errno(), about)
-        read(buffer)
-    }
+    ): FileKey = posix.statusOf(fd).orThrow(posix, about).key
 
     /**
      * Opens [path] for reading as Linux native does: anything but a regular file, or with [streams] a FIFO or a
@@ -515,15 +372,10 @@ internal class FfmFiles private constructor() {
     fun failure(
         errno: Int,
         about: Path,
-    ): OsCallFailure {
-        return OsCallFailure(SystemCause.ofErrno(errno), about, reason(errno), errno)
-    }
+    ): OsCallFailure = posix.failure(errno, about)
 
     /** The system's own words for [errno]. */
-    fun reason(errno: Int): String {
-        val message = strerror.invokeWithArguments(errno) as MemorySegment
-        return if (message == MemorySegment.NULL) "errno $errno" else message.reinterpret(Long.MAX_VALUE).getString(0)
-    }
+    fun reason(errno: Int): String = posix.reason(errno)
 
     companion object {
         private val made: Made by lazy { make() }
@@ -569,44 +421,6 @@ internal inline fun retryingInterrupted(
 ): Long {
     while (true) {
         val answer = call()
-        if (answer != -1L || errno() != Errno.EINTR.linux) return answer
+        if (answer != -1L || errno() != Errno.EINTR.valueHere()) return answer
     }
 }
-
-private fun MemorySegment.entryStatus(): EntryStatus = EntryStatus(toFileInfo(), toFileKey())
-
-private fun MemorySegment.toFileInfo(): FileInfo {
-    val mode = get(JAVA_SHORT, StatxField.MODE.offset).toInt() and 0xffff
-    val uid = get(JAVA_INT, StatxField.UID.offset).toUInt().toLong()
-    return FileInfo(
-        type = fileTypeOfMode(mode),
-        size = get(JAVA_LONG, StatxField.SIZE.offset),
-        modifiedAt = timestampAt(StatxField.MTIME.offset),
-        changedAt = timestampAt(StatxField.CTIME.offset),
-        permissions = Permissions(mode and PERMISSION_BITS),
-        ownedByMe = effectiveUserId?.let { it == uid },
-        links = get(JAVA_INT, StatxField.NLINK.offset),
-    )
-}
-
-private fun MemorySegment.toEntryOwner(): EntryOwner {
-    val mode = get(JAVA_SHORT, StatxField.MODE.offset).toInt() and 0xffff
-    return EntryOwner(
-        type = fileTypeOfMode(mode),
-        key = toFileKey(),
-        user = get(JAVA_INT, StatxField.UID.offset).toUInt().toLong(),
-        mode = mode and PERMISSION_BITS,
-    )
-}
-
-/** The device and inode in this `struct statx`, the device as glibc's `makedev` joins its numbers into `st_dev`. */
-private fun MemorySegment.toFileKey(): FileKey {
-    val major = get(JAVA_INT, StatxField.DEV_MAJOR.offset).toUInt().toLong()
-    val minor = get(JAVA_INT, StatxField.DEV_MINOR.offset).toUInt().toLong()
-    val device = (major and 0xfffff000L shl 32) or (major and 0xfffL shl 8) or
-        (minor and 0xffffff00L shl 12) or (minor and 0xffL)
-    return FileKey(device, inode = get(JAVA_LONG, StatxField.INO.offset))
-}
-
-private fun MemorySegment.timestampAt(offset: Long): Instant =
-    Instant.fromEpochSeconds(get(JAVA_LONG, offset), get(JAVA_INT, offset + TIMESTAMP_NANOS))

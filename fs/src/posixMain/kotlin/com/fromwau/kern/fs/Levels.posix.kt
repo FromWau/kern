@@ -16,10 +16,7 @@ import platform.posix.O_DIRECTORY
 import platform.posix.O_NOFOLLOW
 import platform.posix.O_RDONLY
 import platform.posix.close
-import platform.posix.dup
 import platform.posix.errno
-import platform.posix.fstat
-import platform.posix.rewinddir
 import platform.posix.stat
 
 /** Opened name by name with `O_NOFOLLOW` from the root, so no link is on the way. */
@@ -52,10 +49,11 @@ internal actual fun pinFolder(path: Path): FolderPin {
         if (errno.meansFolderMoved()) throw LevelMoved(path)
         throw errnoFailure(about = path)
     }
-    val key = keyOf(opened) ?: run {
-        val failure = errnoFailure(about = path)
+    val key = try {
+        keyOf(opened, path)
+    } catch (e: OsCallFailure) {
         close(opened)
-        throw failure
+        throw e
     }
     return FolderPin(key) { close(opened) }
 }
@@ -81,11 +79,11 @@ internal val READABLE_OPEN = O_RDONLY or O_DIRECTORY or O_CLOEXEC
 /** A new descriptor that reads the folder open as [folder], for one opened with [TRAVERSAL_OPEN] that does not. */
 internal expect fun reopenReadable(folder: Int): Int
 
-/** What tells the file open as [descriptor] from any other, or null when its status cannot be read, errno saying why. */
-private fun keyOf(descriptor: Int): FileKey? = memScoped {
-    val info = alloc<stat>()
-    if (fstat(descriptor, info.ptr) == 0) info.key() else null
-}
+/** What tells the folder open as [descriptor] from any other, or throws why not, [about] naming it in that. */
+private fun keyOf(
+    descriptor: Int,
+    about: Path,
+): FileKey = NativeCalls.statusOf(descriptor).orThrow(NativeCalls, about).key
 
 /**
  * A [Level] held open as [descriptor], every name opened in it relative to it, never through a link. One not
@@ -121,7 +119,7 @@ private class DescriptorLevel(
         newMode: Int,
     ): HeldFile = createHeldFileAt(opening(name), permissions, newMode)
 
-    override fun permissionBits(name: OsString): Int = ownStatus(name) { it.st_mode.toInt() and PERMISSION_BITS }
+    override fun permissionBits(name: OsString): Int = ownStatus(name).mode and PERMISSION_BITS
 
     override fun copyGroup(
         from: OsString,
@@ -156,9 +154,7 @@ private class DescriptorLevel(
         }
     }
 
-    override fun isGone(name: OsString): Boolean = memScoped {
-        statusAt(descriptor, name, alloc<stat>().ptr) != 0 && errno == ENOENT
-    }
+    override fun isGone(name: OsString): Boolean = (lookAt(name) as? Answer.Failed)?.errno == ENOENT
 
     override fun sync(): Exception? {
         val synced = if (readable) descriptor else reopenReadable(descriptor)
@@ -168,27 +164,22 @@ private class DescriptorLevel(
         return failure
     }
 
-    override fun info(): FileInfo = fileInfoOf(descriptor, path)
+    override fun info(): FileInfo = NativeCalls.infoOf(descriptor, path)
 
-    override fun key(): FileKey = keyOf(descriptor) ?: throw errnoFailure(about = path)
+    override fun key(): FileKey = keyOf(descriptor, path)
 
-    override fun typeOf(name: OsString): FileType? = memScoped {
-        val info = alloc<stat>()
-        if (statusAt(descriptor, name, info.ptr) == 0) return@memScoped fileTypeOfMode(info.st_mode.toInt())
-        if (errno == ENOENT) null else throw errnoFailure(about = pathOf(name))
+    override fun typeOf(name: OsString): FileType? = when (val looked = lookAt(name)) {
+        is Answer.Given -> looked.value.type
+        is Answer.Failed ->
+            if (looked.errno == ENOENT) null else throw NativeCalls.failure(looked.errno, about = pathOf(name))
     }
 
-    override fun infoOf(name: OsString): FileInfo = ownStatus(name) { it.toFileInfo() }
+    override fun infoOf(name: OsString): FileInfo = ownStatus(name).toFileInfo(NativeCalls.user)
 
-    /** What [read] takes from the status of [name] itself, throwing why it could not be looked up. */
-    private fun <T> ownStatus(
-        name: OsString,
-        read: (stat) -> T,
-    ): T = memScoped {
-        val info = alloc<stat>()
-        if (statusAt(descriptor, name, info.ptr) != 0) throw errnoFailure(about = pathOf(name))
-        read(info)
-    }
+    private fun lookAt(name: OsString): Answer<PosixStatus> = NativeCalls.statusAt(descriptor, name, followLast = false)
+
+    /** The status of [name] itself, throwing why it could not be looked up. */
+    private fun ownStatus(name: OsString): PosixStatus = lookAt(name).orThrow(NativeCalls, about = pathOf(name))
 
     override fun child(name: OsString): Level {
         val opened = openAt(descriptor, name, TRAVERSAL_OPEN, 0)
@@ -210,7 +201,7 @@ private class DescriptorLevel(
     }
 
     override fun readLinkTarget(name: OsString): OsString =
-        readLinkIn(descriptor, name, about = pathOf(name))
+        NativeCalls.linkTargetIn(descriptor, name, about = pathOf(name))
 
     override fun createLink(
         name: OsString,
@@ -261,18 +252,15 @@ private class DescriptorLevel(
 }
 
 /** The names in the folder open as [descriptor], opened again unless [readable]; [about] names it in a failure. */
-internal fun namesInHeld(
+private fun namesInHeld(
     descriptor: Int,
     readable: Boolean,
     about: Path,
 ): List<OsString> {
-    // fdopendir takes over the descriptor it is handed and closes it, so it gets a copy of this one.
-    val copy = if (readable) dup(descriptor) else reopenReadable(descriptor)
-    if (copy < 0) throw errnoFailure(about = about)
-    val stream = folderStreamOf(copy, about)
-    // A dup shares the read offset, so a listing before this one would leave the stream at its end.
-    rewinddir(stream)
-    return stream.useNames(about)
+    if (readable) return NativeCalls.namesIn(descriptor).orThrow(NativeCalls, about)
+    val reopened = reopenReadable(descriptor)
+    if (reopened < 0) throw errnoFailure(about = about)
+    return folderStreamOf(reopened, about).namesThenClosed().orThrow(NativeCalls, about)
 }
 
 /** [renameNoReplace] of [from] to [to] in the folder open as [folder], [about] naming the file in a failure. */

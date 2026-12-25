@@ -1,21 +1,13 @@
-@file:OptIn(ExperimentalForeignApi::class)
-
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.Path
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.alloc
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.ptr
 import platform.posix.ENOENT
 import platform.posix.O_CLOEXEC
 import platform.posix.O_DIRECTORY
 import platform.posix.O_NOFOLLOW
 import platform.posix.close
 import platform.posix.errno
-import platform.posix.fstat
-import platform.posix.stat
 
 internal actual val systemLinkOwners: LinkOwners? = HeldLinks
 
@@ -32,7 +24,7 @@ private object HeldLinks : LinkOwners {
             try {
                 val owner = ownerOf(link, path)
                 if (owner.type != FileType.Symlink) return null
-                return OwnedLink(readLinkIn(link, EMPTY_NAME, about = path), owner.user, ownerOf(folder, path))
+                return OwnedLink(NativeCalls.linkTargetIn(link, EMPTY_NAME, about = path), owner.user, ownerOf(folder, path))
             } finally {
                 close(link)
             }
@@ -41,18 +33,10 @@ private object HeldLinks : LinkOwners {
         }
     }
 
-    override fun ownKeyAt(path: Path): FileKey = memScoped {
-        val info = alloc<stat>()
-        if (ownStatus(path, info) != 0) throw errnoFailure(about = path)
-        info.key()
-    }
+    override fun ownKeyAt(path: Path): FileKey = NativeCalls.statusOf(path, followLinks = false).key
 
     private fun ownerOf(
         descriptor: Int,
         about: Path,
-    ): EntryOwner = memScoped {
-        val info = alloc<stat>()
-        if (fstat(descriptor, info.ptr) != 0) throw errnoFailure(about)
-        info.toEntryOwner()
-    }
+    ): EntryOwner = NativeCalls.statusOf(descriptor).orThrow(NativeCalls, about).toEntryOwner()
 }
