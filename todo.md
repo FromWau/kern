@@ -491,6 +491,15 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
       `fcntl` takes its pointer there in a way `node:ffi` cannot pass on arm64 (`small`, `fs`).
     - [ ] 6. The JVM on macOS, then on Windows: `fs` and all built on it answer `Unsupported(NotLinux)` there. This
       replaces the path design's "No fs on the JVM off Linux". Large (`fs`).
+      Looked at on 2026-12-25, no code yet. Against the report's order:
+      - The one place that picks the system comes with macOS's side, not before it. Many of the 26 actuals in
+        `jvmAndroidMain` go through java.nio and hold on macOS too, so only what differs goes behind an interface.
+      - `posixMain` is 1,900 lines over some 36 C calls. `PosixCalls` holds those with plain Kotlin types; the logic moves
+        to `commonMain` over it, one area per commit: info and folders, then reads, writes and appends, then locks.
+      - `PosixCalls` through `java.lang.foreign` takes the numbers and layouts of Linux too, so that a JVM test here runs
+        the shared logic before any Mac does.
+      - `host` stays Java 17 and cannot call `geteuid` there, so `fs` asks for it itself on macOS.
+      - `nativeUnavailable` lets `fs` run on macOS only in the last of these commits, once every area is there.
     - [ ] 7. `terminal` on the JVM: width, each stream asked alone, the Windows console, a closed pipe. Medium (`small`).
     - [ ] 8. `exec` family: Linux arm64 JVM, macOS, Android, Windows, Node.js. Large (`exec`).
     - [ ] 9. `socket`: split `commonMain`, then Apple, Android, Node.js, Windows, the JVM off Linux. Large (`socket`). `fs`
