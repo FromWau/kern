@@ -483,10 +483,10 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
       `msghdr` and `kevent` layouts come with `socket` (step 9), the only module that needs them.
     - [ ] 4. Bug: native Apple syncs with `fsync`, which leaves the data in the drive's cache; Rust uses `F_FULLFSYNC`
       (`fs` 3.4). Built on 2026-12-25; its tests need the macOS CI.
-    - [ ] 5. Small ones: `time` reads `TZ` on WASI (built on 2026-12-25); `process` on Node.js on Windows (Ctrl-Break), on mingw (logoff and
-      system shutdown) and ending by the signal on Node.js; `terminal` asks each stream on Android; `fs` on the JVM on
-      Linux refuses to replace an empty folder and names a lock's holder; kern's docs say Node.js exits 128+N without a
-      handler, but it dies by the signal (`small`, `fs`).
+    - [ ] 5. Small ones. Built on 2026-12-25: `time` reads `TZ` on WASI; `process` takes Ctrl-Break on Node.js on Windows
+      and a system shutdown on mingw (a logoff reaches only services, which run on), and ends Node.js by the signal, as
+      Node.js does without a handler; `terminal` asks each stream on Android. Open: `fs` on the JVM on Linux refuses to
+      replace an empty folder and names a lock's holder (`small`, `fs`).
     - [ ] 6. The JVM on macOS, then on Windows: `fs` and all built on it answer `Unsupported(NotLinux)` there. This
       replaces the path design's "No fs on the JVM off Linux". Large (`fs`).
     - [ ] 7. `terminal` on the JVM: width, each stream asked alone, the Windows console, a closed pipe. Medium (`small`).
