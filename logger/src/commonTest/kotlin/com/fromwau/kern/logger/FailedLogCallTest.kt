@@ -788,11 +788,13 @@ class FailedLogCallTest {
         )
         val installed = logger.addOrFail(sink)
         log.i { "kept" }
-        eventually { installed.health.value.failures > 0 }
-        failOnceAt(Logger.Step.COUNTING)
+        eventually { installed.health.value.failures > 0 && installed.isAsleep }
+        logger.failAt = { step ->
+            if (step == Logger.Step.COUNTING && isRefusing.compareAndSet(expect = true, update = false)) throw RanOut()
+        }
 
-        val _ = logger.awaitClosed(50.milliseconds)
-        isRefusing.value = false
+        // Without time it gives up before it wakes the worker, so no write of the line is under way then.
+        val _ = logger.awaitClosed(Duration.ZERO)
 
         assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
         assertEquals(listOf("kept"), sink.messages)
