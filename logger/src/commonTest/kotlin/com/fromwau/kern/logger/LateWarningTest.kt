@@ -33,6 +33,9 @@ class LateWarningTest {
     /** Waits until its worker sleeps, with nothing queued and no close to make. */
     private suspend fun InstalledSink.awaitIdle() = eventually { queued == 0 && !isCloseAsked && isAsleep }
 
+    /** Waits until its first call is under way, so that a close runs out of time in it and not before it. */
+    private suspend fun SendRecorder.awaitFirstCall() = eventually { sentMessages.isNotEmpty() }
+
     @Test
     fun `a warning is not sent once the time of the close is over and goes with the next entry`() = runTest {
         var isHanging = true
@@ -43,6 +46,7 @@ class LateWarningTest {
         )
         val installed = logger.addOrFail(remote.sink)
         log.i { "one" }
+        remote.awaitFirstCall()
 
         assertEquals(installed.closeFailed(SinkError.TimedOut(1)), logger.awaitClosed(100.milliseconds))
 
@@ -64,6 +68,7 @@ class LateWarningTest {
         )
         val installed = logger.addOrFail(remote.sink)
         log.i { "one" }
+        remote.awaitFirstCall()
         val _ = logger.awaitClosed(100.milliseconds)
 
         logger.removeOrFail(remote.sink)
@@ -79,6 +84,7 @@ class LateWarningTest {
         val installed = logger.addOrFail(remote.sink)
         installed.lose(3)
         log.i { "one" }
+        remote.awaitFirstCall()
 
         assertEquals(
             installed.closeFailed(SinkError.TimedOut(1), SinkError.Lost(3)),
@@ -149,6 +155,7 @@ class LateWarningTest {
         val sink = Outlived()
         sink.installed.lose(3)
         log.i { "one" }
+        sink.remote.awaitFirstCall()
 
         val _ = logger.awaitClosed(100.milliseconds)
         sink.goOn()
