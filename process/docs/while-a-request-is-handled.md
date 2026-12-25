@@ -4,8 +4,9 @@ Your handler runs while the rest of the program keeps going. These are the rules
 
 Part of [`process`](../README.md).
 
-**A second request ends the process at once**, as it would without kern: natively by its own signal, elsewhere with
-its own code. This holds whether your handler is still running or the process is already exiting.
+**A second request ends the process at once**, as it would without kern: natively and on Node by its own signal, on
+the JVM and on Windows with its own code. This holds whether your handler is still running or the
+process is already exiting.
 
 - So `SIGTERM` and then `SIGHUP` ends the process by `SIGHUP`, which a shell shows as 129, and exits 129 on the JVM.
 - A user whose first Ctrl-C hangs can press it again.

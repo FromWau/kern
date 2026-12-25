@@ -6,8 +6,8 @@ import com.fromwau.kern.result.ResultError
 /** Why [handleWriteSignals] or [endByBrokenPipe] did nothing. */
 public sealed interface WriteSignalError : ResultError {
     /**
-     * No process here can end by `SIGPIPE`: the JVM catches it, Android blocks it, Node ignores it, and Windows, WASI
-     * and a browser have none.
+     * No process here can end by `SIGPIPE`: the JVM catches it, Android blocks it, and Windows, WASI and a browser have
+     * none.
      */
     public data object Unsupported : WriteSignalError
 
@@ -28,9 +28,10 @@ public sealed interface WriteSignalError : ResultError {
  * }
  * ```
  *
- * On native Linux and Apple it gives both signals a handler that does nothing. Programs your program starts get them back at their
- * default, so `yes` started from it still stops quietly in `yes | head`. It also replaces an ignore, which your program
- * usually inherited: Python's `os.system` starts programs with both ignored. A handler your program set stays.
+ * On native Linux and Apple it gives both signals a handler that does nothing. Programs your program starts get them
+ * back at their default, so `yes` started from it still stops quietly in `yes | head`. It also replaces an ignore,
+ * which your program usually inherited: Python's `os.system` starts programs with both ignored. A handler your program
+ * set stays.
  *
  * Elsewhere a failed write is already an error and the call changes nothing: the JVM catches both signals, Node
  * ignores both, and Windows, WASI and a browser have neither. An Android app's runtime blocks `SIGPIPE`; a write past
@@ -60,11 +61,11 @@ public fun handleWriteSignals(): EmptyResult<WriteSignalError> = installWriteSig
  * }
  * ```
  *
- * On native Linux and Apple it does not return: `SIGPIPE` goes back to its default and unblocked, and the process
- * raises it. Once a shutdown request has arrived it exits instead, and ends as any exit does then: after the
- * [onShutdownRequest] handler and as it decides, or as [stopOnShutdownRequest] decides. Called from that handler
- * itself, it still raises `SIGPIPE`. Elsewhere it answers [WriteSignalError.Unsupported] and the caller exits with 141
- * itself, kern:terminal's `BROKEN_PIPE_EXIT`.
+ * On native Linux and Apple, and on Node on Linux and macOS, it does not return: `SIGPIPE` goes back to its default,
+ * and the process raises it. Once a shutdown request has arrived it exits instead, and ends as any exit does then:
+ * after the [onShutdownRequest] handler and as it decides, or as [stopOnShutdownRequest] decides. Called from that
+ * handler itself, it still raises `SIGPIPE`. Elsewhere it answers [WriteSignalError.Unsupported] and the caller exits
+ * with 141 itself, kern:terminal's `BROKEN_PIPE_EXIT`.
  *
  * @return only when the process could not be ended this way: [WriteSignalError.Unsupported], or the system's refusal.
  */

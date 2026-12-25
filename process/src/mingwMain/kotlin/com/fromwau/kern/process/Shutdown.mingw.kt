@@ -20,6 +20,7 @@ import platform.posix.atexit
 import platform.windows.CTRL_BREAK_EVENT
 import platform.windows.CTRL_CLOSE_EVENT
 import platform.windows.CTRL_C_EVENT
+import platform.windows.CTRL_SHUTDOWN_EVENT
 import platform.windows.DWORD
 import platform.windows.FALSE
 import platform.windows.INFINITE
@@ -34,7 +35,8 @@ private val exitHookAdded = AtomicBoolean(false)
 
 /**
  * Console control events: Ctrl-C and Ctrl-Break are [ShutdownRequest.Interrupt], closing the console
- * [ShutdownRequest.Hangup].
+ * [ShutdownRequest.Hangup], and the system shutting down, as `docker stop` tells a Windows container, is
+ * [ShutdownRequest.Terminate].
  */
 internal actual fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int?): EmptyResult<ShutdownError> {
     handler.store(onRequest)
@@ -50,6 +52,8 @@ private fun consoleHandlerError(): ShutdownError =
 internal fun requestFor(event: DWORD): ShutdownRequest? = when (event.toInt()) {
     CTRL_C_EVENT, CTRL_BREAK_EVENT -> ShutdownRequest.Interrupt
     CTRL_CLOSE_EVENT -> ShutdownRequest.Hangup
+    CTRL_SHUTDOWN_EVENT -> ShutdownRequest.Terminate
+    // A logoff reaches only services, which run on.
     else -> null
 }
 
@@ -64,8 +68,9 @@ private fun onControlEvent(event: DWORD): WINBOOL {
 }
 
 /**
- * Records the first console control event. Windows ends the process once a close event's handler returns, so that
- * handler blocks and lets `main` finish in the time Windows gives it: `SPI_GETHUNGAPPTIMEOUT`, 5000 ms by default.
+ * Records the first console control event. Windows ends the process once the handler of a close or shutdown event
+ * returns, so that handler blocks and lets `main` finish in the time Windows gives it: `SPI_GETHUNGAPPTIMEOUT`, 5000 ms
+ * by default.
  */
 internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, ShutdownError> {
     val recorded = RecordedStop(exitCode)
@@ -85,7 +90,7 @@ internal actual fun installShutdownStop(exitCode: Int?): Result<ShutdownStop, Sh
 private fun onStopControlEvent(event: DWORD): WINBOOL {
     val request = requestFor(event) ?: return FALSE
     checkNotNull(stop.load()).onRequest(request)?.let(::_exit)
-    if (request == ShutdownRequest.Hangup) Sleep(INFINITE)
+    if (request != ShutdownRequest.Interrupt) Sleep(INFINITE)
     return TRUE
 }
 

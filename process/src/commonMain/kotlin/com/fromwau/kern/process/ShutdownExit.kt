@@ -12,12 +12,19 @@ internal fun exitAfterHandler(
     request: ShutdownRequest,
     onRequest: (ShutdownRequest) -> Int?,
     exit: (Int) -> Unit,
+) = endAfterHandler(request, onRequest) { exitCode -> exit(exitCode ?: request.exitCode) }
+
+/** Runs [onRequest] and then [end]s with its code, or with null, to end as the request does, when it gives none. */
+internal fun endAfterHandler(
+    request: ShutdownRequest,
+    onRequest: (ShutdownRequest) -> Int?,
+    end: (Int?) -> Unit,
 ) {
-    var exitCode = request.exitCode
+    var exitCode: Int? = null
     try {
-        exitCode = onRequest(request) ?: request.exitCode
+        exitCode = onRequest(request)
     } finally {
-        exit(exitCode)
+        end(exitCode)
     }
 }
 

@@ -86,12 +86,13 @@ handler:
 | `kill` (`SIGTERM`) | `Terminate` | 143 |
 | the terminal closes (`SIGHUP`) | `Hangup` | 129 |
 
-- On Linux the process ends by the request's signal itself, so the program that started it sees a death by that
-  signal. bash then stops a script loop on Ctrl-C, `xargs` stops, and Python's `subprocess` reports `-15` for
-  `SIGTERM`. Most shells, bash and dash among them, show such a death as 128+N, the `exitCode` above.
-- On the JVM, Node and Windows the process exits with the `exitCode` above, as the JVM does without a handler.
-- The exit is the platform's normal one: shutdown hooks run on the JVM, and natively `atexit` handlers registered after
-  the call, then C stdio's buffered output is flushed.
+- On Linux and macOS a native program, or one on Node, ends by the request's signal itself, so the program that
+  started it sees a death by that signal. bash then stops a script loop on Ctrl-C, `xargs` stops, and Python's
+  `subprocess` reports `-15` for `SIGTERM`. Most shells, bash and dash among them, show such a death as 128+N, the
+  `exitCode` above.
+- On the JVM and on Windows the process exits with the `exitCode` above, as the JVM does without a handler.
+- The exit is the platform's normal one: shutdown hooks run on the JVM, `'exit'` listeners on Node, and natively
+  `atexit` handlers registered after the call, then C stdio's buffered output is flushed.
 
 **Your own exit code:** pass it as `exitCode`, as in `onShutdownRequest(exitCode = 0) { server.stop() }`.
 
@@ -196,16 +197,18 @@ fun main() {
   kern:terminal.
 - A `kill -PIPE` from outside no longer ends the process either, so `timeout -s PIPE` stops working on it. It does
   interrupt a thread waiting in `poll`, `epoll_wait` or a sleep, which then returns early with `EINTR`.
-- `endByBrokenPipe()` does not return on native Linux and Apple unless the system refuses, which answers `System(code)`. Once a
-  shutdown request has arrived it exits instead, and ends as any exit does then: after an `onShutdownRequest` handler
-  and as it decides, or as the stop decides. Called from that handler itself, it still raises `SIGPIPE`. Elsewhere it
-  answers `Unsupported`, and the `exitProcess` after it ends the process with 141, the code a shell shows for `SIGPIPE`.
-- The sample's `BrokenPipe` branch runs on native Linux and Apple, where kern:terminal can tell a closed pipe. The JVM reports it as
-  `Unknown`, so the sample exits 1 there.
+- `endByBrokenPipe()` does not return on native Linux and Apple unless the system refuses, which answers
+  `System(code)`, nor on Node on Linux and macOS. Once a shutdown request has arrived it exits instead, and ends as any
+  exit does then: after an `onShutdownRequest` handler and as it decides, or as the stop decides. Called from
+  that handler itself, it still raises `SIGPIPE`. Elsewhere it answers `Unsupported`, and the `exitProcess` after it
+  ends the process with 141, the code a shell shows for `SIGPIPE`.
+- The sample's `BrokenPipe` branch runs on native Linux and Apple, where kern:terminal can tell a closed pipe. The JVM
+  reports it as `Unknown`, so the sample exits 1 there.
 
 | platform | `handleWriteSignals()` | `endByBrokenPipe()` |
 |---|---|---|
 | native Linux and Apple | installs the handler: `Ok` | dies by `SIGPIPE` |
+| Node on Linux and macOS | nothing to do, Node ignores both signals: `Ok` | dies by `SIGPIPE` |
 | JVM | nothing to do, the JVM catches both signals itself: `Ok` | `Unsupported` |
 | Android app | nothing to do, the runtime blocks `SIGPIPE`: `Ok` | `Unsupported` |
 
@@ -334,6 +337,8 @@ Import kern's `Result`. Without it, `Result` is Kotlin's own and the `when` does
 | native Linux and macOS | `SIGINT`, `SIGTERM`, `SIGHUP` | a C signal handler wakes a thread of the module's own |
 | JVM on Linux and macOS | `SIGINT`, `SIGTERM`, `SIGHUP` | `sun.misc.Signal` |
 | JVM on Windows | `SIGINT`, `SIGTERM` | the JVM there has no `SIGHUP`: a console closing, a logoff and a shutdown arrive as `Terminate`, and Ctrl-Break stays the JVM's thread dump |
+| native Windows | Ctrl-C, Ctrl-Break, a console closing, a system shutdown | console control events; the shutdown is `Terminate`, as when `docker stop` ends a Windows container |
+| Node | `SIGINT`, `SIGTERM`, `SIGHUP`, and `SIGBREAK` (Ctrl-Break) on Windows | Node's own signal events, on its event loop |
 | Android, iOS, tvOS or watchOS app | none | `Unsupported` |
 
 - On native Linux and macOS, the module's own thread runs your handler.

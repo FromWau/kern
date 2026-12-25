@@ -25,9 +25,10 @@ public enum class ShutdownRequest(
     Interrupt(2, "INT"),
 
     /**
-     * SIGTERM, as sent by `kill`, a service manager or a container runtime. On the JVM on Windows also a console window
-     * closing, a logoff and a system shutdown, for each of which the JVM raises SIGTERM, with the time [Hangup]
-     * describes; a logoff reaches only a process in an interactive session, not a service.
+     * SIGTERM, as sent by `kill`, a service manager or a container runtime. On native Windows the system shutting down,
+     * which is also how `docker stop` ends a Windows container, with the time [Hangup] describes. On the JVM on Windows
+     * also a console window closing, a logoff and a system shutdown, for each of which the JVM raises SIGTERM, with the
+     * same time; a logoff reaches only a process in an interactive session, not a service.
      */
     Terminate(15, "TERM"),
 
@@ -61,7 +62,7 @@ public sealed interface ShutdownError : ResultError {
     /** The JVM is already shutting down, so it would run no handler and record no request. */
     public data object AlreadyShuttingDown : ShutdownError
 
-    /** No shutdown requests reach a program on this platform: a browser, WASI, or an Android, iOS, tvOS or watchOS app. */
+    /** No shutdown request reaches a program here: a browser, WASI, or an Android, iOS, tvOS or watchOS app. */
     public data object Unsupported : ShutdownError
 
     /**
@@ -107,8 +108,8 @@ private val installation = Installation(::installShutdownHandler, ::installShutd
  * request would without a handler. On Windows a console window closing leaves [handler] about 5 seconds before the
  * system ends the process, as [ShutdownRequest.Hangup] says.
  *
- * Without a handler a request ends a native process by its signal, so its parent sees a death by that signal, and the
- * JVM, Node and Windows exit with its [ShutdownRequest.exitCode]. kern ends the process the same way unless you pass
+ * Without a handler a request ends a native process and Node by its signal, so its parent sees a death by that signal,
+ * and the JVM and Windows exit with its [ShutdownRequest.exitCode]. kern ends the process the same way unless you pass
  * [exitCode].
  *
  * @param exitCode the code the process exits with when [handler] returns, in 0..255. Pass 0 for a service manager
@@ -262,9 +263,9 @@ internal class Installation(
 }
 
 /**
- * Installs every request handler or none: [onRequest] runs for the first request, and the platform then exits with
- * the code it returns, or ends as the unhandled request would when it returns null: natively by the request's signal,
- * elsewhere with its [ShutdownRequest.exitCode].
+ * Installs every request handler or none: [onRequest] runs for the first request, and the platform then exits with the
+ * code it returns, or ends as the unhandled request would when it returns null: natively and on Node by the request's
+ * signal, elsewhere with its [ShutdownRequest.exitCode].
  */
 internal expect fun installShutdownHandler(onRequest: (ShutdownRequest) -> Int?): EmptyResult<ShutdownError>
 

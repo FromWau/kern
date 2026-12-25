@@ -18,6 +18,8 @@ import kotlinx.cinterop.wcstr
 import platform.windows.CTRL_BREAK_EVENT
 import platform.windows.CTRL_CLOSE_EVENT
 import platform.windows.CTRL_C_EVENT
+import platform.windows.CTRL_LOGOFF_EVENT
+import platform.windows.CTRL_SHUTDOWN_EVENT
 import platform.windows.CloseHandle
 import platform.windows.CreatePipe
 import platform.windows.CreateProcessW
@@ -97,6 +99,13 @@ class ShutdownMingwTest {
     fun `Ctrl-Break is Interrupt as Ctrl-C is`() = assertEquals(
         listOf(ShutdownRequest.Interrupt, ShutdownRequest.Interrupt, ShutdownRequest.Hangup),
         listOf(CTRL_C_EVENT, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT).map { requestFor(it.convert()) },
+    )
+
+    // Only the mapping: no program can send these two.
+    @Test
+    fun `a system shutdown is Terminate and a logoff is no request`() = assertEquals(
+        listOf(ShutdownRequest.Terminate, null),
+        listOf(CTRL_SHUTDOWN_EVENT, CTRL_LOGOFF_EVENT).map { requestFor(it.convert()) },
     )
 }
 
