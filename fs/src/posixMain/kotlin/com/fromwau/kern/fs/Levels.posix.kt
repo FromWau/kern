@@ -2,8 +2,6 @@
 
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.host.Errno
-import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result

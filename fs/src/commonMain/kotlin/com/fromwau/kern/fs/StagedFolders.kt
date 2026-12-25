@@ -34,8 +34,8 @@ import kotlin.time.Duration
  * the rename is replaced, as it is on Linux and Apple on a file system or kernel without an exclusive rename.
  *
  * While [build] runs, a claim `.<name>.<id>.lock` beside the stage is held, so [Writer.discard] leaves the stage of a
- * running build alone; the claim file is removed with the stage. A stage left behind by a process killed during [build] is what [leftovers]
- * finds as a [Leftover.StagedFolder].
+ * running build alone; the claim file is removed with the stage. A stage left behind by a process killed during [build]
+ * is what [leftovers] finds as a [Leftover.StagedFolder].
  *
  * @param build fills the stage it is handed, whose path stays valid only while it runs, and returns the value this
  *   answers. When it answers an `Err`, the stage is removed and nothing is put in place, so
