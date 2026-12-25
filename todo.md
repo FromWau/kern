@@ -503,7 +503,14 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
       Done on 2026-12-25: `PosixCalls` with lookups, links and folders held open, which native and the JVM on Linux both
       run now; `MacPosixCalls` is there, and only its tests make it. A folder held open listed nothing the second time
       on the JVM. Listing by path, `holdFolder`, `pinFolder` and the rename that must not replace run through it
-      too. Next: the writer's `Level`, then reads, writes and appends, then locks.
+      too. Then the `Writer`'s `Level`, opens, writes, appends and locks, also on both; what java.nio needed
+      `/proc` and a `FileChannel` for is Android's alone now, its tests with it. Found and fixed on the way, native's
+      too: a second name (a hard link) of a held lock file was locked again, and closing it dropped the first lock; a
+      lock did not wait for a lease; a folder opened for writing was not `NotRegularFile`; the last byte of a file one
+      may only write was `BadDescriptor`, now `Denied`. An append on the JVM costs 240 ns instead of 200, `state()`
+      0.7 us instead of 2.4.
+      Next: what else of the JVM asks java.nio or `FfmFiles` (attributes, identity, folders made, times, modes), then the
+      place that picks the system.
     - [ ] 7. `terminal` on the JVM: width, each stream asked alone, the Windows console, a closed pipe. Medium (`small`).
     - [ ] 8. `exec` family: Linux arm64 JVM, macOS, Android, Windows, Node.js. Large (`exec`).
     - [ ] 9. `socket`: split `commonMain`, then Apple, Android, Node.js, Windows, the JVM off Linux. Large (`socket`). `fs`
