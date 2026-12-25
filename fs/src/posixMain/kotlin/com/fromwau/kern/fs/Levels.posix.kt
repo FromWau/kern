@@ -21,7 +21,6 @@ import platform.posix.close
 import platform.posix.dup
 import platform.posix.errno
 import platform.posix.fstat
-import platform.posix.fsync
 import platform.posix.rewinddir
 import platform.posix.stat
 
@@ -166,7 +165,7 @@ private class DescriptorLevel(
     override fun sync(): Exception? {
         val synced = if (readable) descriptor else reopenReadable(descriptor)
         if (synced < 0) return errnoFailure(about = path)
-        val failure = if (retryingInterrupted { fsync(synced) } == 0) null else errnoFailure(about = path)
+        val failure = if (retryingInterrupted { forceToDisk(synced) } == 0) null else errnoFailure(about = path)
         if (!readable) close(synced)
         return failure
     }

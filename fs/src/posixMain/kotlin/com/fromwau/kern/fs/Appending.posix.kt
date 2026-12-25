@@ -28,7 +28,6 @@ import platform.posix.close
 import platform.posix.fchown
 import platform.posix.fcntl
 import platform.posix.fstat
-import platform.posix.fsync
 import platform.posix.pread
 import platform.posix.stat
 
@@ -116,7 +115,7 @@ private class DescriptorAppendFile(
     override fun finish(): EmptyResult<FileError> {
         if (closed) return Err(FileError.Closed(path))
         closed = true
-        val syncFailure = if (retryingInterrupted { fsync(descriptor) } != 0) errnoFailure(about = path) else null
+        val syncFailure = if (retryingInterrupted { forceToDisk(descriptor) } != 0) errnoFailure(about = path) else null
         // Not retried on EINTR: Linux has let go of the descriptor by then, and another thread may have its number.
         val closeFailure = if (close(descriptor) != 0) errnoFailure(about = path) else null
         val failure = syncFailure ?: closeFailure ?: return Ok(Unit)

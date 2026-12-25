@@ -37,7 +37,6 @@ import platform.posix.close
 import platform.posix.errno
 import platform.posix.fcntl
 import platform.posix.fstat
-import platform.posix.fsync
 import platform.posix.ftruncate
 import platform.posix.pread
 import platform.posix.read
@@ -315,7 +314,7 @@ private class DescriptorFile(
     }
 
     override fun sync() {
-        if (retryingInterrupted { fsync(descriptor) } != 0) throw errnoFailure(about = path)
+        if (retryingInterrupted { forceToDisk(descriptor) } != 0) throw errnoFailure(about = path)
     }
 
     override fun keepForReading() {

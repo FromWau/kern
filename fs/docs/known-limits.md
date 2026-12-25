@@ -129,7 +129,9 @@ another program may have it open by then.
   there only the system judges a link, and one swapped as it is judged can be followed.
 
 **Durability.** An in-place write forces nothing to disk, so it survives a crashed process but not a power cut. A rename
-write forces the temp file and then the folder: `fsync` on Linux and Node.js, `FileChannel.force` on the JVM.
+write forces the temp file and then the folder: `fsync` on Linux and Node.js, `FileChannel.force` on the JVM, and
+`F_FULLFSYNC` on Apple's systems, whose `fsync` stops at the drive's own cache. Where an Apple file system knows no
+`F_FULLFSYNC`, such as a network share, it is `fsync` there too.
 Windows has no call that forces a folder, so a power cut just after a rename write can leave the old file at the name,
 never a half-written one.
 
