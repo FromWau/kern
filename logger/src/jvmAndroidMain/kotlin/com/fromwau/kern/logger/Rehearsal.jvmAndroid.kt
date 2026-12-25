@@ -20,6 +20,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -69,6 +70,8 @@ internal fun useEverythingOnce() {
     val _ = unseen.close(1.seconds)
     val _ = unseen.configure { LoggerConfig(emptyList()) }
     runBlocking { val _ = withTimeoutOrNull(1.seconds) { unseen.draining.first { it.isEmpty() } } }
+    // A wait that is cut short. Whether one above was depends on how far each worker had come.
+    runBlocking { val _ = withTimeoutOrNull(1.milliseconds) { awaitCancellation() } }
     // What a full queue, a transform that throws and the making of Log need.
     val _ = listOf(Offered.Outcome.Dropped, Offered.Outcome.DroppedFirst, Offered.Outcome.DroppedAtEnd)
     val _ = ThrowSource.TRANSFORM
