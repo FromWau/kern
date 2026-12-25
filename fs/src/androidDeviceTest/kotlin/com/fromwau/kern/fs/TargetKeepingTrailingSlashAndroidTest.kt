@@ -5,7 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /** Android reads a link's target twice, its bytes through java.nio and its trailing slash through `Os.readlink`. */
-class TargetKeepingTrailingSlashJvmTest {
+class TargetKeepingTrailingSlashAndroidTest {
     @Test
     fun `the text read keeps its trailing slash where it is the same target`() {
         assertEquals(OsString("sub/"), targetKeepingTrailingSlash(OsString("sub"), "sub/"))

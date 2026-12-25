@@ -35,7 +35,7 @@ class ListReadFailureLinuxTest {
             }
         }
 
-        val refused = dir.listWith(PosixFileCalls(failing)).assertError<FileError.Inaccessible>()
+        val refused = dir.listWith(PosixFileCalls { failing }).assertError<FileError.Inaccessible>()
 
         assertEquals(dir, refused.path)
         assertEquals(SystemCause.InputOutput, refused.cause)
@@ -45,7 +45,7 @@ class ListReadFailureLinuxTest {
     fun `a folder read to its end lists every entry`() {
         for (name in listOf("a.txt", "b.txt", "c.txt")) (dir / name).writeRaw(name)
 
-        val listed = dir.listWith(PosixFileCalls()).assertSuccess()
+        val listed = dir.listWith(fileCalls).assertSuccess()
 
         assertEquals(listOf("a.txt", "b.txt", "c.txt"), listed.map { it.nameOrEmpty().toString() })
     }

@@ -14,8 +14,8 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.file.AccessDeniedException
 import java.nio.file.DirectoryNotEmptyException
+import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
 import java.nio.file.FileSystemLoopException
 import java.nio.file.Files
@@ -248,7 +248,7 @@ class FileWritesJvmTest {
             val failure = (readOnly / "app").createDirectories().assertError<FileError.WriteFailed>()
 
             assertEquals(SystemCause.Denied, failure.cause)
-            assertIs<AccessDeniedException>(failure.exception)
+            assertIs<OsCallFailure>(failure.exception)
         } finally {
             File(readOnly.toString()).setWritable(true)
         }
@@ -269,7 +269,7 @@ class FileWritesJvmTest {
             val failure = from.moveTo(readOnly / "b.toml").assertError<FileError.WriteFailed>()
 
             assertEquals(SystemCause.Denied, failure.cause)
-            assertIs<AccessDeniedException>(failure.exception)
+            assertIs<OsCallFailure>(failure.exception)
         } finally {
             File(readOnly.toString()).setWritable(true)
         }
@@ -475,42 +475,8 @@ class FileWritesJvmTest {
     }
 
     @Test
-    fun `a symlink loop the JDK reports by its exception type is a denied lookup for Loop`() {
-        val loop = FileSystemLoopException("/a/loop")
-
-        assertEquals(PathProbe.Denied(loop), loop.asProbe())
-        assertEquals(SystemCause.Loop, loop.ioCause())
-    }
-
-    @Test
-    fun `a bare failure of a path running through a file or a link to one is an absent lookup`() {
-        val file = (dir / "file").writeRaw("x")
-        val links = TestLinks()
-        try {
-            val toFile = links.make(dir / "to-file", file)
-
-            for (through in listOf(file / "a" / "b", toFile / "a")) {
-                assertEquals(PathProbe.Absent, bareFailureAt(through).asProbe())
-            }
-        } finally {
-            links.removeAll()
-        }
-    }
-
-    @Test
-    fun `a bare failure below a folder or a link to one is a denied lookup`() {
-        val links = TestLinks()
-        try {
-            val toFolder = links.make(dir / "to-folder", dir)
-
-            for (below in listOf(dir / "missing" / "a", toFolder / "missing" / "a")) {
-                val failure = bareFailureAt(below)
-                assertIs<FileSystemException>(failure)
-                assertEquals(PathProbe.Denied(failure), failure.asProbe())
-            }
-        } finally {
-            links.removeAll()
-        }
+    fun `a symlink loop the JDK reports by its exception type is Loop`() {
+        assertEquals(SystemCause.Loop, FileSystemLoopException("/a/loop").ioCause())
     }
 
     @Test

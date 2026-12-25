@@ -39,15 +39,6 @@ internal class FfmFiles private constructor() {
 
     private fun MemorySegment.errno(): Int = CapturedErrno.of(this)
 
-    /** Renames [from] to [to], replacing a file there: null once done, else why not. */
-    fun rename(
-        from: Path,
-        to: Path,
-    ): OsCallFailure? {
-        val here = posix.workingDirectory
-        return posix.failureOrNull(posix.renameAt(here, from.toOsString(), here, to.toOsString()), about = from)
-    }
-
     /** The extended attributes of the file at [path], through the xattr calls. */
     fun attributesOf(path: Path): AttributeStore = XattrStore(path.encodedBytes())
 

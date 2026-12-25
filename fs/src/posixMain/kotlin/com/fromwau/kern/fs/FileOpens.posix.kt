@@ -28,6 +28,5 @@ internal actual fun renameOver(
     from: Path,
     to: Path,
 ) {
-    val renamed = NativeCalls.renameAt(WORKING_DIRECTORY, from.toOsString(), WORKING_DIRECTORY, to.toOsString())
-    NativeCalls.failureOrNull(renamed, about = from)?.let { throw it }
+    NativeCalls.rename(from, to)?.let { throw it }
 }

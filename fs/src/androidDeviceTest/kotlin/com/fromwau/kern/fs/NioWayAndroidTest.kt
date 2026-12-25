@@ -14,7 +14,7 @@ import kotlin.test.assertNull
  * The java.nio calls Android makes: libcore types only EACCES, ENOENT and EEXIST, so each test hands [nioCall] a bare
  * FileSystemException, as Android raises for any other errno, or goes through a loop, which the JDK raises bare too.
  */
-class NioWayJvmTest {
+class NioWayAndroidTest {
     private val dir = newTempDir()
     private val file = (dir / "file").writeRaw("f")
     private val loop = (dir / "loop").also { check(createLink(it, it) == null) }
@@ -88,5 +88,25 @@ class NioWayJvmTest {
         val probe = assertIs<PathProbe.Denied>(probePathByNio(loop / "x"))
 
         assertEquals(SystemCause.Loop, probe.failure.ioCause())
+    }
+
+    @Test
+    fun `a bare failure of a path running through a file or a link to one is an absent lookup`() {
+        val toFile = (dir / "to-file").also { check(createLink(it, file) == null) }
+
+        for (through in listOf(file / "a" / "b", toFile / "a")) {
+            assertEquals(PathProbe.Absent, bareFailureAt(through).asProbe())
+        }
+    }
+
+    @Test
+    fun `a bare failure below a folder or a link to one is a denied lookup`() {
+        val toFolder = (dir / "to-folder").also { check(createLink(it, dir) == null) }
+
+        for (below in listOf(dir / "missing" / "a", toFolder / "missing" / "a")) {
+            val failure = bareFailureAt(below)
+            assertIs<FileSystemException>(failure)
+            assertEquals(PathProbe.Denied(failure), failure.asProbe())
+        }
     }
 }

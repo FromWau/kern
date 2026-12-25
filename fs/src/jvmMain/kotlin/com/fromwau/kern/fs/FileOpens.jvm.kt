@@ -28,5 +28,5 @@ internal actual fun renameOver(
     from: Path,
     to: Path,
 ) {
-    FfmFiles.calls().rename(from, to)?.let { throw it }
+    FfmFiles.calls().posix.rename(from, to)?.let { throw it }
 }

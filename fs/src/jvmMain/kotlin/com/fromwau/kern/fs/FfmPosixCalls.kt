@@ -9,6 +9,9 @@ import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.OsString
+import com.fromwau.kern.path.Path
+import com.fromwau.kern.path.encodedBytes
+import com.fromwau.kern.path.fromSystemBytes
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
@@ -118,6 +121,18 @@ internal abstract class FfmPosixCalls : PosixCalls {
         errnoState,
         Linker.Option.firstVariadicArg(2),
     )
+    private val fchmodat = libcHandle(
+        "fchmodat",
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT),
+        errnoState,
+    )
+    private val utimensat = libcHandle(
+        "utimensat",
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT),
+        errnoState,
+    )
+    private val link = libcHandle("link", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
+    private val realpath = libcHandle("realpath", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS), errnoState)
     private val strerror = libcHandle("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT))
 
     /** `AT_REMOVEDIR` by this system's number. */
@@ -210,12 +225,67 @@ internal abstract class FfmPosixCalls : PosixCalls {
         descriptor: Int,
         time: Instant,
     ): Int = retried { state, arena ->
-        // Two struct timespec, each its seconds and its nanoseconds: the access time, then the modification time.
-        val times = arena.allocate(JAVA_LONG, 4L)
-        times.setAtIndex(JAVA_LONG, 1L, omitTime)
-        times.setAtIndex(JAVA_LONG, 2L, time.epochSeconds)
-        times.setAtIndex(JAVA_LONG, 3L, time.nanosecondsOfSecond.toLong())
-        futimens.invokeWithArguments(state, descriptor, times) as Int
+        futimens.invokeWithArguments(state, descriptor, arena.modifiedTimes(time)) as Int
+    }
+
+    /** Two `struct timespec`, each its seconds and nanoseconds: the access time left as it is, then [modified]. */
+    private fun Arena.modifiedTimes(modified: Instant): MemorySegment = allocate(JAVA_LONG, 4L).apply {
+        setAtIndex(JAVA_LONG, 1L, omitTime)
+        setAtIndex(JAVA_LONG, 2L, modified.epochSeconds)
+        setAtIndex(JAVA_LONG, 3L, modified.nanosecondsOfSecond.toLong())
+    }
+
+    /** `utimensat` of what [path] reaches, the access time left as it is. */
+    fun setModifiedTimeOf(
+        path: Path,
+        time: Instant,
+    ): Int = answered { state, arena ->
+        val file = cString(arena, path.encodedBytes())
+        utimensat.invokeWithArguments(state, workingDirectory, file, arena.modifiedTimes(time), 0) as Int
+    }
+
+    /** `chmod` of what [path] reaches. */
+    fun setPermissionsOf(
+        path: Path,
+        bits: Int,
+    ): Int = answered { state, arena ->
+        fchmodat.invokeWithArguments(state, workingDirectory, cString(arena, path.encodedBytes()), bits, 0) as Int
+    }
+
+    /** Hands what [path] reaches to [group], the owner left as it is. */
+    fun changeGroupOf(
+        path: Path,
+        group: Int,
+    ): Int = answered { state, arena ->
+        val file = cString(arena, path.encodedBytes())
+        fchownat.invokeWithArguments(state, workingDirectory, file, UNCHANGED_OWNER, group, 0) as Int
+    }
+
+    /** `faccessat` as `access` asks, for the real user: 0 where that one may execute what [name] leads to. */
+    fun mayExecuteAt(
+        folder: Int,
+        name: OsString,
+    ): Int = answered { state, arena ->
+        faccessat.invokeWithArguments(state, folder, cString(arena, name.encodedBytes()), X_OK, 0) as Int
+    }
+
+    /** `link`: makes [path] a second name of the file at [target]. */
+    fun hardLink(
+        path: Path,
+        target: Path,
+    ): Int = answered { state, arena ->
+        val file = cString(arena, target.encodedBytes())
+        link.invokeWithArguments(state, file, cString(arena, path.encodedBytes())) as Int
+    }
+
+    /** `realpath`. */
+    fun realPathOf(path: Path): Answer<Path> = Arena.ofConfined().use { arena ->
+        val state = CapturedErrno.allocate(arena)
+        val buffer = arena.allocate(PATH_MAX_BYTES.toLong())
+        val real = realpath.invokeWithArguments(state, cString(arena, path.encodedBytes()), buffer) as MemorySegment
+        if (real == MemorySegment.NULL) return Answer.Failed(CapturedErrno.of(state))
+        val bytes = buffer.toArray(JAVA_BYTE)
+        Answer.Given(Path(OsString.fromSystemBytes(bytes.copyOf(bytes.indexOf(0)))))
     }
 
     final override fun changeGroup(
@@ -353,6 +423,7 @@ internal abstract class FfmPosixCalls : PosixCalls {
 internal val interrupted: Int = -checkNotNull(Errno.EINTR.valueHere())
 
 private const val W_OK = 2
+private const val X_OK = 1
 
 /** The id `fchown` takes as "leave this one as it is". */
 private const val UNCHANGED_OWNER = -1

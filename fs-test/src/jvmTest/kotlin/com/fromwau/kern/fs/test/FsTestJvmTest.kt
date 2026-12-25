@@ -3,18 +3,16 @@ package com.fromwau.kern.fs.test
 import com.fromwau.kern.fs.FileError
 import com.fromwau.kern.fs.NameProblem
 import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.fs.info
 import com.fromwau.kern.fs.list
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
-import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.runToEnd
-import java.nio.file.Files
-import java.nio.file.Paths
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,13 +38,15 @@ class FsTestJvmTest {
     }
 
     @Test
-    fun `setModifiedAt of a file of this user with mode 000 is WriteFailed`() {
+    fun `setModifiedAt sets the time of a file of this user with mode 000 to the nanosecond`() {
         val file = dir / "locked.txt"
         file.writeText("a").assertSuccess()
-        if (Files.getAttribute(Paths.get(file.toString()), "unix:uid") == 0) return
         file.chmod(0).assertSuccess()
+        val at = Instant.fromEpochSeconds(981_173_106, 123_456_789)
 
-        file.setModifiedAt(Instant.fromEpochSeconds(981_173_106)).assertError<FileError.WriteFailed>()
+        file.setModifiedAt(at).assertSuccess()
+
+        assertEquals(at, file.info().assertSuccess().modifiedAt)
     }
 
     @Test

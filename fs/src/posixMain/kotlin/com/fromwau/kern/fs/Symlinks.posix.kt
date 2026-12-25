@@ -14,24 +14,20 @@ import kotlinx.cinterop.memScoped
 import platform.posix.PATH_MAX
 import platform.posix.link
 import platform.posix.realpath
-import platform.posix.rename
-import platform.posix.symlink
-import platform.posix.unlink
 
 internal actual fun readLinkTarget(path: Path): OsString = NativeCalls.linkTargetAt(path)
 
-internal actual fun deleteLink(path: Path): Exception? =
-    if (memScoped { unlink(cPath(path)) } == 0) null else errnoFailure(about = path)
+internal actual fun deleteLink(path: Path): Exception? = NativeCalls.unlink(path)
 
 internal actual fun moveLink(
     path: Path,
     target: Path,
-): Exception? = if (memScoped { rename(cPath(path), cPath(target)) } == 0) null else errnoFailure(about = path)
+): Exception? = NativeCalls.rename(path, target)
 
 internal actual fun createLink(
     path: Path,
     target: Path,
-): Exception? = if (memScoped { symlink(cPath(target), cPath(path)) } == 0) null else errnoFailure(about = path)
+): Exception? = NativeCalls.symlink(path, target)
 
 @InternalKernApi
 public actual fun createHardLink(

@@ -9,7 +9,6 @@ import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_INT
-import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.attribute.BasicFileAttributes
@@ -20,16 +19,6 @@ import java.util.concurrent.TimeUnit
 internal actual fun Path.symlinkHolding(target: String): Path = also {
     val made = ProcessBuilder("ln", "-s", "--", target, toString()).inheritIO().start()
     check(made.waitFor(30, TimeUnit.SECONDS) && made.exitValue() == 0) { "no link $this to $target" }
-}
-
-/** What [nioCall] throws for a bare FileSystemException at [path], as Android's java.nio raises for most errnos. */
-internal fun bareFailureAt(
-    path: Path,
-    followLast: Boolean = false,
-): Exception = try {
-    nioCall(path, followLast) { throw FileSystemException(path.toString()) }
-} catch (e: Exception) {
-    e
 }
 
 /** Takes away read and traverse permission, so nothing under [path] can be reached. */

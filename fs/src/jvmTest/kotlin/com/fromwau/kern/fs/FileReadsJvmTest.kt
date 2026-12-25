@@ -17,7 +17,6 @@ import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
-import java.nio.file.NoSuchFileException
 import java.nio.file.Paths
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermissions
@@ -217,8 +216,11 @@ class FileReadsJvmTest {
     }
 
     @Test
-    fun `resolving a missing path throws what java nio raised`() {
-        assertFailsWith<NoSuchFileException> { realPath(dir / "missing") }
+    fun `resolving a missing path throws NotFound with the system's message`() {
+        val missing = dir / "missing"
+        val failure = assertFailsWith<OsCallFailure> { realPath(missing) }
+        assertEquals(SystemCause.NotFound, failure.ioCause)
+        assertEquals("$missing: ${systemMessage(Errno.ENOENT)}", failure.message)
     }
 
     @Test

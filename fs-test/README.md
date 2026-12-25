@@ -195,8 +195,8 @@ These differ by platform. Check them when a test passes on one target and fails 
   keep what the file system keeps. Node.js on x64 or arm64 sets it through `node:ffi`, to the nanosecond on Linux
   and macOS and to the 100 nanoseconds Windows keeps on Windows, and leaves the access time; without `node:ffi` or on
   another CPU, it keeps about 240 nanoseconds and sets the access time.
-- **On the JVM and Android `setModifiedAt` needs read access to the file.** So a file of yours with mode `000` is
-  `WriteFailed` there. Linux native sets its time.
+- **On Android `setModifiedAt` needs read access to the file.** So a file of yours with mode `000` is `WriteFailed`
+  there. Every other platform sets its time.
 - **Windows native** keeps only whether the owner may write. `chmod` sets that as the file's read-only flag.
 - Making a symlink on Windows needs Developer Mode or the right to make links.
 - **The JVM makes files on Linux only.** On Windows `scratchDir()` throws, and every other helper answers

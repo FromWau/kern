@@ -5,4 +5,4 @@ import com.fromwau.kern.path.Path
 internal actual fun createFolder(
     path: Path,
     mode: Int,
-): FolderMade = nioCreateFolder(path.toNio(), mode)
+): FolderMade = FfmFiles.calls().posix.makeFolder(path, mode)
