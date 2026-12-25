@@ -52,7 +52,8 @@ public sealed interface CurrentZone {
  *
  * It always answers: when the system names no zone the database has, or one that does not fit its own clock, with the
  * offset that clock runs at now, as [CurrentZone.OffsetOnly]. On an outdated JDK the zone is still [CurrentZone.Known],
- * and `java.time` may then show another time. WASI has no such setting, so the zone there is always `UTC`.
+ * and `java.time` may then show another time. WASI has only the variable `TZ`, and without it the zone
+ * there is `UTC`.
  *
  * The zone you hold does not follow a setting the user changes; call again to see it. A desktop JVM reads the
  * setting once, when it starts.

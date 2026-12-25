@@ -27,12 +27,19 @@ kotlin {
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
 
-        // Linux and Apple read TZ and the C library's clock; Windows has its own calls.
-        val posixMain = create("posixMain") {
-            dependsOn(nativeMain.get())
+        // Linux, Apple and WASI read TZ.
+        val zoneVariableMain = create("zoneVariableMain") {
+            dependsOn(commonMain.get())
             dependencies {
                 implementation(project(":env"))
             }
+        }
+        wasmWasiMain.get().dependsOn(zoneVariableMain)
+
+        // Linux and Apple ask the C library's clock too; Windows has its own calls.
+        val posixMain = create("posixMain") {
+            dependsOn(nativeMain.get())
+            dependsOn(zoneVariableMain)
         }
         linuxMain.get().dependsOn(posixMain)
         whenPresent("appleMain") { dependsOn(posixMain) }

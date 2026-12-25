@@ -22,7 +22,8 @@ Part of [`time`](../README.md). How to use its answers `Known` and `OffsetOnly` 
   program made up without the rules of its name, such as `SimpleTimeZone(3600000, "UTC")`, gives `OffsetOnly`. A
   desktop JVM reads the system's setting once, at its start.
 - **Node.js and browsers:** the zone `Intl` names, if `Date` runs at that zone's offset now. If not, `Date` is right.
-- **WASI:** always `UTC`, as WASI has no such setting.
+- **WASI:** the variable `TZ`, read as on Linux, else `UTC`. The host decides whether your program sees it: wasmtime
+  passes it with `--env TZ=Europe/Vienna`, or with its whole environment under `-S inherit-env`.
 
 ## Two cases that can surprise you
 
