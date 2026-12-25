@@ -2,7 +2,6 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.AT_FDCWD
 import com.fromwau.kern.ffm.CapturedErrno
-import com.fromwau.kern.ffm.FcntlCommand
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.cString
 import com.fromwau.kern.ffm.libcHandle
@@ -12,24 +11,16 @@ import com.fromwau.kern.host.nativeUnavailableHere
 import com.fromwau.kern.host.valueHere
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
-import java.lang.foreign.ValueLayout.JAVA_SHORT
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.path.fromSystemBytes
 
-
-// struct flock on 64-bit Linux: l_type, l_whence, then l_start and l_len as 0 for the whole file, and l_pid.
-private const val FLOCK_BYTES = 32L
-private const val FLOCK_PID = 24L
-private const val F_WRLCK: Short = 1
-private const val F_UNLCK: Short = 2
 
 /** The libc calls fs makes itself on Linux, each capturing errno. */
 internal class FfmFiles private constructor() {
@@ -38,23 +29,6 @@ internal class FfmFiles private constructor() {
 
     private val errnoState = CapturedErrno.OPTION
 
-    private val fcntl = libcHandle(
-        "fcntl",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT),
-        errnoState,
-        Linker.Option.firstVariadicArg(2),
-    )
-    private val fcntlLock = libcHandle(
-        "fcntl",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS),
-        errnoState,
-        Linker.Option.firstVariadicArg(2),
-    )
-    private val readCall = libcHandle(
-        "read",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG),
-        errnoState,
-    )
     private val listxattr = libcHandle(
         "listxattr",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG),
@@ -106,24 +80,12 @@ internal class FfmFiles private constructor() {
         val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit or OpenFlag.NONBLOCK.bit or noFollow
         val fd = (openAt(AT_FDCWD, path.encodedBytes(), flags) as? Opened.Fd ?: return null).fd
         return try {
-            if (keyOf(fd, path) == key) lockHolder(fd) else null
+            if (keyOf(fd, path) == key) posix.lockHolder(fd) else null
         } catch (_: OsCallFailure) {
             null
         } finally {
             close(fd)
         }
-    }
-
-    private fun lockHolder(fd: Int): Long? = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
-        val asked = arena.allocate(FLOCK_BYTES, Long.SIZE_BYTES.toLong())
-        asked.set(JAVA_SHORT, 0L, F_WRLCK)
-        val answer = retryingInterrupted({ state.errno() }) {
-            (fcntlLock.invokeWithArguments(state, fd, FcntlCommand.GETLK.code, asked) as Int).toLong()
-        }
-        // Let go of between the attempt and the question.
-        if (answer == -1L || asked.get(JAVA_SHORT, 0L) == F_UNLCK) return null
-        lockHolderOrNull(asked.get(JAVA_INT, FLOCK_PID))
     }
 
     fun close(fd: Int) = posix.close(fd)
@@ -173,99 +135,11 @@ internal class FfmFiles private constructor() {
         }
     }
 
-    /** What the file open as [fd] is, or throws why not; [about] names it in that. */
-    fun infoOf(
-        fd: Int,
-        about: Path,
-    ): FileInfo = posix.infoOf(fd, about)
-
     /** What tells the file open as [fd] from any other, or throws why not; [about] names it in that. */
     fun keyOf(
         fd: Int,
         about: Path,
     ): FileKey = posix.statusOf(fd).orThrow(posix, about).key
-
-    /**
-     * Opens [path] for reading as Linux native does: anything but a regular file, or with [streams] a FIFO or a
-     * character device, is refused with [NotRegularFileFailure], and without [streams] the open never waits on a FIFO.
-     * With [followLinks] false, a link at its last name fails the open. Throws why it could not open.
-     */
-    fun openSource(
-        path: Path,
-        followLinks: Boolean,
-        streams: Boolean,
-    ): FileSource = openSourceAt(AT_FDCWD, path.encodedBytes(), path, followLinks, streams)
-
-    /** [openSource] of [name] in the folder open as [folder]; [path] names the file in a failure. */
-    fun openSourceAt(
-        folder: Int,
-        name: ByteArray,
-        path: Path,
-        followLinks: Boolean,
-        streams: Boolean,
-    ): FileSource {
-        val fd = openReadable(streams, ReadOpen(folder, name, path, followLinks))
-        return ChunkedSource(
-            READ_CHUNK_BYTES,
-            readOnce = { chunk, size -> read(fd, chunk, size, path) },
-            readInfo = { infoOf(fd, path) },
-            onClose = { close(fd) },
-        )
-    }
-
-    /** One read open of [name] in [folder], the file [path], a link at its last name followed when [followLinks]. */
-    private inner class ReadOpen(
-        private val folder: Int,
-        private val name: ByteArray,
-        private val path: Path,
-        private val followLinks: Boolean,
-    ) : DescriptorCalls<Int> {
-        override fun open(nonBlocking: Boolean): Opened<Int> {
-            val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
-            val waiting = if (nonBlocking) OpenFlag.NONBLOCK.bit else 0
-            val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit or noFollow or waiting
-            return openAt(folder, name, flags)
-        }
-
-        override fun typeThere(): FileType? = typeOrNull(path, followLinks)
-
-        override fun typeOf(fd: Int): FileType = infoOf(fd, path).type
-
-        override fun unblock(fd: Int): Exception? = unblock(fd, path)
-
-        override fun close(fd: Int) = this@FfmFiles.close(fd)
-
-        override fun failure(errno: Int): Exception = failure(errno, path)
-    }
-
-    /** Clears `O_NONBLOCK` on [fd], answering why it could not, or null. */
-    private fun unblock(
-        fd: Int,
-        path: Path,
-    ): Exception? = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
-        val status = fcntl.invokeWithArguments(state, fd, FcntlCommand.GETFL.code, 0) as Int
-        val blocking = status and OpenFlag.NONBLOCK.bit.inv()
-        val cleared = status >= 0 && fcntl.invokeWithArguments(state, fd, FcntlCommand.SETFL.code, blocking) as Int >= 0
-        if (cleared) null else failure(state.errno(), path)
-    }
-
-    /** Up to [size] bytes from [fd] into the start of [chunk]: how many, 0 at the end; throws why it could not read. */
-    fun read(
-        fd: Int,
-        chunk: ByteArray,
-        size: Int,
-        path: Path,
-    ): Int = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
-        val segment = arena.allocate(size.toLong())
-        val count = retryingInterrupted({ state.errno() }) {
-            readCall.invokeWithArguments(state, fd, segment, segment.byteSize()) as Long
-        }
-        if (count < 0) throw failure(state.errno(), path)
-        MemorySegment.copy(segment, JAVA_BYTE, 0L, chunk, 0, count.toInt())
-        count.toInt()
-    }
 
     /** [errno] from a call on [about] as the failure fs types by its cause. */
     fun failure(
@@ -307,19 +181,5 @@ internal class FfmFiles private constructor() {
         class Calls(val calls: FfmFiles) : Made
 
         class Refused(val why: NativeUnavailable) : Made
-    }
-}
-
-/**
- * [call] made again for as long as it answers -1 with EINTR as the [errno] it left, answering what it last answered, as
- * Rust's `cvt_r` does: a signal handler installed without SA_RESTART cuts a waiting call short.
- */
-internal inline fun retryingInterrupted(
-    errno: () -> Int,
-    call: () -> Long,
-): Long {
-    while (true) {
-        val answer = call()
-        if (answer != -1L || errno() != Errno.EINTR.valueHere()) return answer
     }
 }

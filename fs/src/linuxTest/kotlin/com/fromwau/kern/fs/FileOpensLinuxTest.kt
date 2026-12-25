@@ -65,16 +65,23 @@ class FileOpensLinuxTest {
 
     @Test
     fun `a write that takes no bytes of a non-empty buffer fails for Other instead of trying again`() {
-        var calls = 0
-
+        var writes = 0
+        val takesNothing = object : PosixCalls by NativeCalls {
+            override fun write(
+                descriptor: Int,
+                bytes: ByteArray,
+                offset: Int,
+                size: Int,
+            ): Int {
+                check(++writes < 3) { "asked to write again after nothing was written" }
+                return 0
+            }
+        }
         val file = dir / "a"
 
-        val failure = writeAll("abc".encodeToByteArray(), file) { _, _ ->
-            check(++calls < 3) { "asked to write again after nothing was written" }
-            0L
-        }
+        val failure = takesNothing.writeAll(descriptor = -1, "abc".encodeToByteArray(), file)
 
-        assertEquals(1, calls)
+        assertEquals(1, writes)
         val unwritten = assertNotNull(failure)
         assertEquals(0L, unwritten.written)
         assertEquals(SystemCause.WriteZero, unwritten.failure.ioCause())
@@ -102,7 +109,7 @@ class FileOpensLinuxTest {
     fun `an owner-only held file is created 0600 by its open before any mode is set`() {
         val file = dir / "held.tmp"
 
-        val descriptor = withUmask(0) { createRegularFile(Opening(file), OWNER_READ_WRITE) }
+        val descriptor = withUmask(0) { Opening(NativeCalls, file).createRegularFile(OWNER_READ_WRITE) }
         close(descriptor)
 
         assertEquals(S_IRUSR or S_IWUSR, file.mode())
@@ -112,7 +119,7 @@ class FileOpensLinuxTest {
     fun `an owner-only file opened for writing is created 0600 by its open before any mode is set`() {
         val file = dir / "written.toml"
 
-        val descriptor = withUmask(0) { openForWriting(Opening(file), append = false, creationMode = OWNER_READ_WRITE) }
+        val descriptor = withUmask(0) { Opening(NativeCalls, file).openForWriting(append = false, OWNER_READ_WRITE) }
         close(descriptor)
 
         assertEquals(S_IRUSR or S_IWUSR, file.mode())
@@ -122,7 +129,7 @@ class FileOpensLinuxTest {
     fun `a file opened for writing without ownerOnly is created with the mode the umask leaves`() {
         val file = dir / "written.toml"
 
-        val descriptor = withUmask(0) { openForWriting(Opening(file), append = false, creationMode = NEW_FILE_MODE) }
+        val descriptor = withUmask(0) { Opening(NativeCalls, file).openForWriting(append = false, NEW_FILE_MODE) }
         close(descriptor)
 
         assertEquals(S_IRUSR or S_IWUSR or S_IRGRP or S_IWGRP or S_IROTH or S_IWOTH, file.mode())

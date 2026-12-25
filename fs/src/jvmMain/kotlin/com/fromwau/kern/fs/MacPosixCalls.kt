@@ -4,12 +4,13 @@ import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.cString
 import com.fromwau.kern.ffm.libcHandle
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.fromSystemBytes
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
@@ -21,8 +22,13 @@ import kotlin.time.Instant
 // macOS's numbers, which its headers give and Linux gives to something else.
 private const val AT_SYMLINK_NOFOLLOW = 0x20
 private const val AT_REMOVEDIR = 0x80
+private const val AT_EACCESS = 0x10
+private const val UTIME_OMIT = -2L
 private const val RENAME_EXCL = 4
 private const val O_EXEC = 0x40000000
+
+/** `F_FULLFSYNC`, which also empties the drive's own cache. */
+private const val F_FULLFSYNC = 51
 
 /** `F_GETPATH_NOFIRMLINK`, there since macOS 10.15. */
 private const val F_GETPATH_NOFIRMLINK = 102
@@ -38,6 +44,7 @@ private enum class StatField(val offset: Long) {
     NLINK(6L),
     INO(8L),
     UID(16L),
+    GID(20L),
     MTIME(48L),
     CTIME(64L),
     SIZE(96L),
@@ -59,12 +66,6 @@ internal class MacPosixCalls : FfmPosixCalls() {
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT),
         errnoState,
     )
-    private val fcntlPath = libcHandle(
-        "fcntl",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS),
-        errnoState,
-        Linker.Option.firstVariadicArg(2),
-    )
     private val dup = libcHandle("dup", FunctionDescriptor.of(JAVA_INT, JAVA_INT), errnoState)
     private val fdopendir = libcHandle(wideInode("fdopendir"), FunctionDescriptor.of(ADDRESS, JAVA_INT), errnoState)
     private val rewinddir = libcHandle(wideInode("rewinddir"), FunctionDescriptor.ofVoid(ADDRESS))
@@ -85,12 +86,22 @@ internal class MacPosixCalls : FfmPosixCalls() {
 
     override val removeFolderFlag: Int = AT_REMOVEDIR
 
+    override val noFollowFlag: Int = AT_SYMLINK_NOFOLLOW
+
+    override val effectiveUserFlag: Int = AT_EACCESS
+
+    override val omitTime: Long = UTIME_OMIT
+
+    override val lockLayout = macLockLayout
+
     // As native: O_SEARCH, which is O_EXEC with O_DIRECTORY.
     override val searchOpen: Int =
         O_EXEC or OpenFlag.DIRECTORY.bit or OpenFlag.NOFOLLOW.bit or OpenFlag.CLOEXEC.bit
 
     // macOS has no O_PATH, so the folder is held readable.
     override val traversalOpen: Int = FOLDER_OPEN
+
+    override val traversalReads: Boolean = true
 
     override val user: Long get() = (geteuid.invokeWithArguments() as Int).toUInt().toLong()
 
@@ -117,6 +128,24 @@ internal class MacPosixCalls : FfmPosixCalls() {
             Answer.Failed(CapturedErrno.of(state))
         }
     }
+
+    override fun reopenReadable(folder: Int): Int = openAt(folder, CURRENT_DIR, listOpen)
+
+    // As native: some file systems, such as SMB, know no F_FULLFSYNC, and a failed write of the data must not turn into
+    // the success a second fsync may answer.
+    override fun sync(descriptor: Int): Int {
+        val answer = fcntl(descriptor, F_FULLFSYNC, 0)
+        return if (answer >= 0 || -answer == Errno.EIO.valueHere()) answer else super.sync(descriptor)
+    }
+
+    // As native, which does not know whether macFUSE answers access checks as Linux FUSE does.
+    override fun isOnFuse(
+        folder: Int,
+        path: Path,
+    ): Boolean = false
+
+    // As native: macOS's lists do not change what the mode says of the group.
+    override fun accessListOf(descriptor: Int): AccessList? = null
 
     override fun renameExclusiveAt(
         folder: Int,
@@ -157,11 +186,9 @@ internal class MacPosixCalls : FfmPosixCalls() {
     }
 
     override fun placeOf(descriptor: Int): Path? = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
         val buffer = arena.allocate(PATH_MAX_BYTES.toLong())
         // Without firmlinks, as native asks, so a place is the names above it joined.
-        val asked = fcntlPath.invokeWithArguments(state, descriptor, F_GETPATH_NOFIRMLINK, buffer) as Int
-        if (asked == -1) return null
+        if (fcntl(descriptor, F_GETPATH_NOFIRMLINK, buffer) < 0) return null
         val place = buffer.toArray(JAVA_BYTE).takeWhile { it != 0.toByte() }.toByteArray()
         Path(OsString.fromSystemBytes(place)).takeIf { it.isAbsolute }
     }
@@ -174,6 +201,9 @@ internal class MacPosixCalls : FfmPosixCalls() {
 private fun wideInode(name: String): String =
     if (System.getProperty("os.arch") == "aarch64") name else "$name\$INODE64"
 
+/** macOS's `struct flock`: the start and the length, the pid, then the type. */
+internal val macLockLayout = LockLayout(bytes = 24L, type = 20L, pid = 16L, writeLock = 3)
+
 /** What macOS's `struct stat` in this segment holds. */
 internal fun MemorySegment.macStatus(): PosixStatus = PosixStatus(
     key = FileKey(
@@ -183,6 +213,7 @@ internal fun MemorySegment.macStatus(): PosixStatus = PosixStatus(
     mode = get(JAVA_SHORT, StatField.MODE.offset).toInt() and 0xffff,
     links = get(JAVA_SHORT, StatField.NLINK.offset).toInt() and 0xffff,
     user = get(JAVA_INT, StatField.UID.offset).toUInt().toLong(),
+    group = get(JAVA_INT, StatField.GID.offset),
     size = get(JAVA_LONG, StatField.SIZE.offset),
     modifiedAt = timespecAt(StatField.MTIME.offset),
     changedAt = timespecAt(StatField.CTIME.offset),

@@ -42,6 +42,7 @@ class MacLayoutJvmTest {
         assertEquals(3, status.links)
         // nobody, whose uid is -2 as an unsigned number.
         assertEquals(4_294_967_294, status.user)
+        assertEquals(20, status.group)
         assertEquals(Instant.fromEpochSeconds(1_700_000_000, 123_456_789), status.modifiedAt)
         assertEquals(Instant.fromEpochSeconds(1_700_000_001, 5), status.changedAt)
         assertEquals(5_000_000_000, status.size)
@@ -57,5 +58,17 @@ class MacLayoutJvmTest {
         }
 
         assertEquals(OsString("naïve"), entry.macEntryName())
+    }
+
+    @Test
+    fun `a lock on the whole file is asked for and answered in macOS struct flock`() {
+        val writeLock: Short = 3
+        val asked = laidOut(24) { putShort(20, writeLock) }
+        val held = laidOut(24) { putInt(16, 4321).putShort(20, writeLock) }
+        val free = laidOut(24) { putShort(20, 2) }
+
+        Arena.ofConfined().use { arena -> assertEquals(-1, macLockLayout.wholeFile(arena).mismatch(asked)) }
+        assertEquals(4321, macLockLayout.pidOf(held))
+        assertEquals(listOf(false, true), listOf(held, free).map(macLockLayout::isUnlocked))
     }
 }

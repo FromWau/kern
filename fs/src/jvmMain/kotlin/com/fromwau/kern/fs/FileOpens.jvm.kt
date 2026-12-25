@@ -21,4 +21,4 @@ internal actual fun openFileSource(
     path: Path,
     followLinks: Boolean,
     streams: Boolean,
-): FileSource = FfmFiles.calls().openSource(path, followLinks, streams)
+): FileSource = Opening(FfmFiles.calls().posix, path, followLinks = followLinks).openSource(streams)

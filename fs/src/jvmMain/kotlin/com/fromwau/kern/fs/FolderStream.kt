@@ -34,7 +34,8 @@ internal class FolderStream(
     /** The next entry, read from the buffer, refilled when every entry in it was read. */
     fun read(): FolderRead {
         if (at == filled) {
-            val wrote = retryingInterrupted(errno) { fill(buffer) }
+            var wrote = fill(buffer)
+            while (wrote < 0L && errno() == -interrupted) wrote = fill(buffer)
             if (wrote < 0L) return FolderRead.Failed(errno())
             if (wrote == 0L) return FolderRead.End
             at = 0L

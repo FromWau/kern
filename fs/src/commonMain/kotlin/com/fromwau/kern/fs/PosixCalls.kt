@@ -33,6 +33,12 @@ internal interface PosixCalls {
      */
     val traversalOpen: Int
 
+    /** Whether a folder opened with [traversalOpen] can be listed and synced through that descriptor itself. */
+    val traversalReads: Boolean
+
+    /** The flags an open of a file is put together from. */
+    val openFlags: PosixOpenFlags
+
     /** The effective user this process runs as, or null where it cannot be told. */
     val user: Long?
 
@@ -45,7 +51,98 @@ internal interface PosixCalls {
     ): Int
 
     /** `close`, a failure ignored. */
-    fun close(descriptor: Int)
+    fun close(descriptor: Int) {
+        val _ = tryClose(descriptor)
+    }
+
+    /**
+     * `close`, not made again after EINTR: Linux has let go of the descriptor by then, and another thread may have its
+     * number. 0, or the errno negated, as each call below that gives nothing answers.
+     */
+    fun tryClose(descriptor: Int): Int
+
+    /** A new descriptor that reads the folder open as [folder] with [traversalOpen], or the errno negated. */
+    fun reopenReadable(folder: Int): Int
+
+    /**
+     * Up to [size] bytes read into the start of [into], from the offset [from] or else from where the last read ended:
+     * how many, 0 at the end, or the errno negated. Made again after EINTR, as is each call below on a descriptor.
+     */
+    fun read(
+        descriptor: Int,
+        into: ByteArray,
+        size: Int,
+        from: Long? = null,
+    ): Int
+
+    /** Writes up to [size] of [bytes] from [offset] on: how many, or the errno negated. */
+    fun write(
+        descriptor: Int,
+        bytes: ByteArray,
+        offset: Int,
+        size: Int,
+    ): Int
+
+    /** `ftruncate` to nothing. */
+    fun empty(descriptor: Int): Int
+
+    /** Forces what the file or folder holds to the disk itself. */
+    fun sync(descriptor: Int): Int
+
+    /** `fchmod`. */
+    fun setPermissions(
+        descriptor: Int,
+        bits: Int,
+    ): Int
+
+    /** `futimens`, the access time left as it is. */
+    fun setModifiedTime(
+        descriptor: Int,
+        time: Instant,
+    ): Int
+
+    /** `fchown` to [group], the owner left as it is. */
+    fun changeGroup(
+        descriptor: Int,
+        group: Int,
+    ): Int
+
+    /** `fchownat` of [name] itself to [group], the owner left as it is. */
+    fun changeGroupAt(
+        folder: Int,
+        name: OsString,
+        group: Int,
+    ): Int
+
+    /** `faccessat`: 0 where the effective user may write to what [name] leads to. */
+    fun mayWriteAt(
+        folder: Int,
+        name: OsString,
+    ): Int
+
+    /** Whether [folder] is on a FUSE file system, or [path] when [folder] is [workingDirectory]. */
+    fun isOnFuse(
+        folder: Int,
+        path: Path,
+    ): Boolean
+
+    /** Clears `O_NONBLOCK`. */
+    fun makeWaiting(descriptor: Int): Int
+
+    /** A copy of the descriptor, closed on exec, numbered [least] or higher, or the errno negated. */
+    fun copyFrom(
+        descriptor: Int,
+        least: Int,
+    ): Int
+
+    /** The file's Linux access control list, or null for none. */
+    fun accessListOf(descriptor: Int): AccessList?
+
+    /** One try at `fcntl`'s write lock on the whole file, which any other process's lock refuses. */
+    fun tryLock(descriptor: Int): Int
+
+    /** The process whose lock refuses [tryLock], or null where the system names none. */
+    fun lockHolder(descriptor: Int): Long?
 
     /** `fstat`. */
     fun statusOf(descriptor: Int): Answer<PosixStatus>
@@ -64,7 +161,7 @@ internal interface PosixCalls {
         room: Int,
     ): Answer<ByteArray>
 
-    /** `mkdirat`: 0, or the errno negated, as each call below that gives nothing answers. */
+    /** `mkdirat`. */
     fun makeFolderAt(
         folder: Int,
         name: OsString,
@@ -110,6 +207,17 @@ internal interface PosixCalls {
     fun reason(errno: Int): String
 }
 
+/** The flags of `open` by this system's numbers, reading being none of them. */
+internal class PosixOpenFlags(
+    val writeOnly: Int,
+    val readWrite: Int,
+    val create: Int,
+    val exclusive: Int,
+    val append: Int,
+    val nonBlocking: Int,
+    val closeOnExec: Int,
+)
+
 /** What a call gave, or the errno it failed with. */
 internal sealed interface Answer<out T> {
     class Given<T>(val value: T) : Answer<T>
@@ -123,6 +231,7 @@ internal class PosixStatus(
     val mode: Int,
     val links: Int,
     val user: Long,
+    val group: Int,
     val size: Long,
     val modifiedAt: Instant,
     val changedAt: Instant,

@@ -3,16 +3,12 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 
-/** Opens the file [name] in the folder open as [folder] for reading, as [OpenFolder.openFile] does. */
-internal typealias OpenFileIn = (folder: Int, name: OsString, followLast: Boolean, about: Path) -> FileSource
-
-/** [openFolder] through these calls, [path] read from the folder open as [from] and its files opened by [openFile]. */
+/** [openFolder] through these calls, [path] read from the folder open as [from]. */
 internal fun PosixCalls.openFolder(
     path: Path,
     followLast: Boolean,
     toList: Boolean,
     from: Int = workingDirectory,
-    openFile: OpenFileIn,
 ): OpenFolder {
     val flags = if (toList) listOpen else searchOpen
     val opened = if (followLast) {
@@ -21,7 +17,7 @@ internal fun PosixCalls.openFolder(
         openAt(from, path.toOsString(), flags)
     }
     if (opened < 0) throw failure(-opened, about = path)
-    return PosixFolder(this, opened, path, openFile)
+    return PosixFolder(this, opened, path)
 }
 
 /** An [OpenFolder] open as [descriptor], opened by [path], which names it in a failure. */
@@ -29,7 +25,6 @@ private class PosixFolder(
     private val calls: PosixCalls,
     private val descriptor: Int,
     private val path: Path,
-    private val openFile: OpenFileIn,
 ) : OpenFolder {
     override fun status(): EntryStatus = calls.statusOf(descriptor).entryStatus(path)
 
@@ -49,13 +44,13 @@ private class PosixFolder(
         name: OsString,
         followLast: Boolean,
         about: Path,
-    ): FileSource = openFile(descriptor, name, followLast, about)
+    ): FileSource = Opening(calls, about, descriptor, name, followLast).openSource()
 
     override fun open(
         path: Path,
         followLast: Boolean,
         toList: Boolean,
-    ): OpenFolder = calls.openFolder(path, followLast, toList, from = descriptor, openFile)
+    ): OpenFolder = calls.openFolder(path, followLast, toList, from = descriptor)
 
     override fun placeOrNull(): Path? = calls.placeOf(descriptor)
 
@@ -100,7 +95,7 @@ internal fun PosixCalls.pinFolder(path: Path): FolderPin {
 }
 
 /** The folder [name] in [folder], at [path], opened with [flags]; throws [LevelMoved] when no folder is there. */
-private fun PosixCalls.openInPlace(
+internal fun PosixCalls.openInPlace(
     folder: Int,
     name: OsString,
     flags: Int,

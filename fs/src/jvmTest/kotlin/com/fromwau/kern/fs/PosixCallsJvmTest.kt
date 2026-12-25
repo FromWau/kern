@@ -5,6 +5,9 @@ import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.javaCommand
 import java.nio.file.Files
 import java.nio.file.Path as NioPath
 import java.nio.file.Paths
@@ -15,17 +18,26 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createSymbolicLinkPointingTo
 import kotlin.io.path.div
+import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.TimeSource
+import kotlinx.io.Buffer
+import kotlinx.io.buffered
+import kotlinx.io.readByteArray
 
 /** The C library's calls on the system this JVM runs on, checked against java.nio, which also makes the files. */
 @OptIn(ExperimentalAtomicApi::class)
@@ -45,7 +57,7 @@ class PosixCallsJvmTest {
         folder: NioPath,
         look: (OpenFolder) -> T,
     ): T {
-        val opened = calls.openFolder(folder.kern(), followLast = false, toList = true) { _, _, _, _ -> error("no file") }
+        val opened = calls.openFolder(folder.kern(), followLast = false, toList = true)
         return opened.use(look)
     }
 
@@ -222,5 +234,87 @@ class PosixCallsJvmTest {
         val _ = assertFailsWith<LevelMoved> { calls.pinFolder(link) }
         assertEquals(setOf("tree"), calls.namesAt(dir.kern()).map { it.toString() }.toSet() - "link")
         assertEquals(emptyList(), calls.namesAt(link))
+    }
+
+    @Test
+    fun `a file is written read and given its mode time and name through the folder it is in`() {
+        val content = ByteArray(200_000) { (it % 251).toByte() }
+        val time = Instant.fromEpochSeconds(1_234_567_890, 123_456_000)
+
+        calls.openLevel(dir.kern()).use { level ->
+            level.createHeldFile(OsString("new"), permissions = 0b110_100_000, NEW_FILE_MODE).use { file ->
+                file.sink().use { it.write(Buffer().apply { write(content) }, content.size.toLong()) }
+                assertContentEquals(content, file.source().buffered().use { it.readByteArray() })
+                file.setModifiedTime(time)
+                file.sync()
+                file.moveTo((dir / "kept").kern())
+                file.keepForReading()
+                assertEquals(time, file.info().modifiedAt)
+            }
+
+            assertEquals(listOf(OsString("kept")), level.list())
+            assertEquals(null, level.sync())
+            level.checkWritable(OsString("kept"))
+            assertContentEquals(content, level.openSource(OsString("kept"), false).buffered().use { it.readByteArray() })
+            level.openSink(OsString("kept"), append = false, permissions = null, NEW_FILE_MODE).close()
+        }
+
+        assertEquals("rw-r-----", PosixFilePermissions.toString(Files.getPosixFilePermissions(dir / "kept")))
+        assertEquals("", (dir / "kept").readText())
+    }
+
+    @Test
+    fun `an open refuses a link and anything but a regular file`() {
+        (dir / "file").writeText("a")
+        (dir / "folder").createDirectory()
+        val _ = (dir / "link").createSymbolicLinkPointingTo(Paths.get("file"))
+
+        calls.openLevel(dir.kern()).use { level ->
+            val folder = assertFailsWith<NotRegularFileFailure> { level.openSource(OsString("folder"), false) }
+            assertEquals(FileType.Directory, folder.type)
+            val link = assertFailsWith<OsCallFailure> { level.openSource(OsString("link"), false) }
+            assertEquals(SystemCause.Loop, link.ioCause)
+        }
+        val _ = assertFailsWith<LevelMoved> { calls.openLevel((dir / "file").kern()) }
+    }
+
+    @Test
+    fun `a file appended to grows and tells whether its path still leads to it`() {
+        val path = (dir / "app.log").apply { writeText("one") }.kern()
+        val target = WriteTarget(path, followLinks = true)
+
+        calls.opening(path, target).openAppend(permissions = null, NEW_FILE_MODE).assertSuccess().use { file ->
+            assertEquals(Ok(Unit), file.append(" two".encodeToByteArray()))
+            assertEquals(Ok('o'.code.toByte()), file.lastByte())
+            assertEquals(Ok(AppendState.Same), file.state())
+            Files.move(dir / "app.log", dir / "old.log")
+            assertEquals(Ok(AppendState.Moved), file.state())
+            Files.delete(dir / "old.log")
+            assertEquals(Ok(AppendState.Deleted), file.state())
+            assertEquals(Ok(Unit), file.finish())
+        }
+    }
+
+    @Test
+    fun `a lock held by another process is refused and names it`() {
+        val path = (dir / "lock").kern()
+        val target = WriteTarget(path, followLinks = true)
+        val mine = assertIs<OsLock.Held>(calls.opening(path, target).tryLock(permissions = null, NEW_FILE_MODE))
+        mine.release()
+
+        val marker = dir / "held"
+        val command = javaCommand(ForeignLockHolder::class, "$path", "$marker", "${1.minutes.inWholeMilliseconds}")
+        val holder = ProcessBuilder(command).redirectErrorStream(true).start()
+        try {
+            val deadline = TimeSource.Monotonic.markNow() + 30.seconds
+            while (!marker.exists()) {
+                check(holder.isAlive && deadline.hasNotPassedNow()) { "the lock holder never held the lock" }
+                Thread.sleep(20)
+            }
+            val busy = assertIs<OsLock.Busy>(calls.opening(path, target).tryLock(permissions = null, NEW_FILE_MODE))
+            assertEquals(holder.pid(), busy.holderPid)
+        } finally {
+            val _ = holder.destroyForcibly().waitFor()
+        }
     }
 }
