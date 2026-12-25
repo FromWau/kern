@@ -3,6 +3,8 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.cString
 import com.fromwau.kern.ffm.libcHandle
+import com.fromwau.kern.host.LinuxCpu
+import com.fromwau.kern.host.currentLinuxCpu
 import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
@@ -17,12 +19,27 @@ import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.foreign.ValueLayout.JAVA_SHORT
 import kotlin.time.Instant
 
-// statx's flags, by Linux's numbers.
+// The flags of statx and unlinkat, by Linux's numbers.
 private const val AT_SYMLINK_NOFOLLOW = 0x100
+private const val AT_REMOVEDIR = 0x200
 private const val AT_EMPTY_PATH = 0x1000
 private const val STATX_BASIC_STATS = 0x7ff
 
 private const val SEEK_SET = 0
+
+/** The Linux system calls fs makes through `syscall`, by their numbers on each CPU. */
+private enum class LinuxSyscall(val x86: Long, val arm: Long) {
+    // glibc wraps getdents64 only from 2.30, and kern's JVM floor is 2.28.
+    GETDENTS64(217L, 61L),
+
+    // glibc wraps renameat2 from 2.28, and musl does not.
+    RENAMEAT2(316L, 276L),
+    ;
+
+    val number: Long get() = if (currentLinuxCpu == LinuxCpu.Aarch64) arm else x86
+}
+
+private const val RENAME_NOREPLACE = 1L
 
 // struct statx, the same on every Linux CPU.
 private const val STATX_BYTES = 256L
@@ -41,8 +58,13 @@ private enum class StatxField(val offset: Long) {
     DEV_MINOR(140L),
 }
 
-/** [PosixCalls] on Linux: a status through `statx`, which is one layout on every CPU, and names by `getdents64`. */
-internal class LinuxPosixCalls : FfmPosixCalls() {
+/**
+ * [PosixCalls] on Linux: a status through `statx`, which is one layout on every CPU, and names by `getdents64`,
+ * each read by [readEntry].
+ */
+internal class LinuxPosixCalls(
+    private val readEntry: (FolderStream) -> FolderRead = FolderStream::read,
+) : FfmPosixCalls() {
     private val statx = libcHandle(
         "statx",
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS),
@@ -58,7 +80,18 @@ internal class LinuxPosixCalls : FfmPosixCalls() {
         Linker.Option.firstVariadicArg(1),
     )
 
+    private val renameat2 = libcHandle(
+        "syscall",
+        FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG),
+        errnoState,
+        Linker.Option.firstVariadicArg(1),
+    )
+
+    override val removeFolderFlag: Int = AT_REMOVEDIR
+
     override val searchOpen: Int = PIN_OPEN
+
+    override val traversalOpen: Int = PIN_OPEN
 
     override val user: Long? get() = effectiveUserId
 
@@ -82,19 +115,29 @@ internal class LinuxPosixCalls : FfmPosixCalls() {
         if (done == 0) Answer.Given(info.toPosixStatus()) else Answer.Failed(CapturedErrno.of(state))
     }
 
+    override fun renameExclusiveAt(
+        folder: Int,
+        from: OsString,
+        to: OsString,
+    ): Int = answered { state, arena ->
+        val number = LinuxSyscall.RENAMEAT2.number
+        val old = cString(arena, from.encodedBytes())
+        val new = cString(arena, to.encodedBytes())
+        val here = folder.toLong()
+        (renameat2.invokeWithArguments(state, number, here, old, here, new, RENAME_NOREPLACE) as Long).toInt()
+    }
+
     override fun namesIn(descriptor: Int): Answer<List<OsString>> {
         // A listing before this one left the descriptor's offset at the end.
-        val rewound = Arena.ofConfined().use { arena ->
-            val state = CapturedErrno.allocate(arena)
-            val offset = lseek.invokeWithArguments(state, descriptor, 0L, SEEK_SET) as Long
-            if (offset < 0L) CapturedErrno.of(state) else 0
+        val rewound = answered { state, _ ->
+            (lseek.invokeWithArguments(state, descriptor, 0L, SEEK_SET) as Long).toInt()
         }
-        if (rewound != 0) return Answer.Failed(rewound)
-        return folderStreamOf(descriptor).use { stream -> folderNames(stream::read) }
+        if (rewound < 0) return Answer.Failed(-rewound)
+        return folderStreamOf(descriptor).use { stream -> folderNames { readEntry(stream) } }
     }
 
     /** The folder open as [descriptor], read from its offset. */
-    fun folderStreamOf(descriptor: Int): FolderStream {
+    private fun folderStreamOf(descriptor: Int): FolderStream {
         val arena = Arena.ofConfined()
         val state = CapturedErrno.allocate(arena)
         val number = LinuxSyscall.GETDENTS64.number

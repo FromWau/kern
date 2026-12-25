@@ -7,9 +7,7 @@ import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.cString
 import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.Errno
-import com.fromwau.kern.host.LinuxCpu
 import com.fromwau.kern.host.NativeUnavailable
-import com.fromwau.kern.host.currentLinuxCpu
 import com.fromwau.kern.host.nativeUnavailableHere
 import com.fromwau.kern.host.valueHere
 import java.lang.foreign.Arena
@@ -26,21 +24,6 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.path.fromSystemBytes
 
-private const val AT_REMOVEDIR = 0x200
-
-/** The Linux system calls fs makes through `syscall`, by their numbers on each CPU. */
-internal enum class LinuxSyscall(val x86: Long, val arm: Long) {
-    // glibc wraps getdents64 only from 2.30, and kern's JVM floor is 2.28.
-    GETDENTS64(217L, 61L),
-
-    // glibc wraps renameat2 from 2.28, and musl does not.
-    RENAMEAT2(316L, 276L),
-    ;
-
-    val number: Long get() = if (currentLinuxCpu == LinuxCpu.Aarch64) arm else x86
-}
-
-private const val RENAME_NOREPLACE = 1L
 
 // struct flock on 64-bit Linux: l_type, l_whence, then l_start and l_len as 0 for the whole file, and l_pid.
 private const val FLOCK_BYTES = 32L
@@ -70,20 +53,6 @@ internal class FfmFiles private constructor() {
     private val readCall = libcHandle(
         "read",
         FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG),
-        errnoState,
-    )
-    private val renameCall = libcHandle("rename", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
-    private val symlinkCall = libcHandle("symlink", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
-    // syscall reads each argument after the number as a long.
-    private val renameat2 = libcHandle(
-        "syscall",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG),
-        errnoState,
-        Linker.Option.firstVariadicArg(1),
-    )
-    private val unlinkatCall = libcHandle(
-        "unlinkat",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT),
         errnoState,
     )
     private val listxattr = libcHandle(
@@ -118,27 +87,9 @@ internal class FfmFiles private constructor() {
     fun rename(
         from: Path,
         to: Path,
-    ): OsCallFailure? = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
-        val old = cString(arena, from.encodedBytes())
-        val new = cString(arena, to.encodedBytes())
-        if (renameCall.invokeWithArguments(state, old, new) as Int == 0) null else failure(state.errno(), from)
-    }
-
-    /** Renames [from] to [to] in one step that refuses anything at [to]. */
-    fun renameNoReplace(
-        from: Path,
-        to: Path,
-    ): NoReplaceRename = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
-        val number = LinuxSyscall.RENAMEAT2.number
-        val here = AT_FDCWD.toLong()
-        val old = cString(arena, from.encodedBytes())
-        val new = cString(arena, to.encodedBytes())
-        val done = renameat2.invokeWithArguments(state, number, here, old, here, new, RENAME_NOREPLACE) as Long
-        if (done == 0L) return NoReplaceRename.Renamed
-        val errno = state.errno()
-        noReplaceFailure(errno) { failure(errno, from) }
+    ): OsCallFailure? {
+        val here = posix.workingDirectory
+        return posix.failureOrNull(posix.renameAt(here, from.toOsString(), here, to.toOsString()), about = from)
     }
 
     /**
@@ -173,17 +124,6 @@ internal class FfmFiles private constructor() {
         // Let go of between the attempt and the question.
         if (answer == -1L || asked.get(JAVA_SHORT, 0L) == F_UNLCK) return null
         lockHolderOrNull(asked.get(JAVA_INT, FLOCK_PID))
-    }
-
-    /** Makes [path] a symlink holding [target]'s bytes as given, a trailing slash too: null once made, else why not. */
-    fun symlink(
-        path: Path,
-        target: Path,
-    ): OsCallFailure? = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
-        val held = cString(arena, target.encodedBytes())
-        val link = cString(arena, path.encodedBytes())
-        if (symlinkCall.invokeWithArguments(state, held, link) as Int == 0) null else failure(state.errno(), path)
     }
 
     fun close(fd: Int) = posix.close(fd)
@@ -231,47 +171,6 @@ internal class FfmFiles private constructor() {
         override fun remove(name: OsString): Boolean = Arena.ofConfined().use { arena ->
             removexattr.invokeWithArguments(cString(arena, path), cString(arena, name.encodedBytes())) as Int == 0
         }
-    }
-
-    /** The folder at [path] opened for reading, a link at it followed, or throws why not. */
-    fun openFolderStream(path: Path): FolderStream {
-        val flags = OpenFlag.RDONLY.bit or OpenFlag.DIRECTORY.bit or OpenFlag.CLOEXEC.bit
-        return when (val opened = openAt(AT_FDCWD, path.encodedBytes(), flags)) {
-            is Opened.Fd -> posix.folderStreamOf(opened.fd)
-            is Opened.Failed -> throw failure(opened.errno, path)
-        }
-    }
-
-    /** Closes a folder stream and its descriptor. */
-    fun closeFolderStream(stream: FolderStream) {
-        close(stream.fd)
-        stream.close()
-    }
-
-    /** The next entry [stream] reads. */
-    fun readEntry(stream: FolderStream): FolderRead = stream.read()
-
-    /**
-     * The names [stream] reads, `.` and `..` left out, each read by [read]; throws why a read failed, [about] naming
-     * the folder.
-     */
-    fun readNames(
-        stream: FolderStream,
-        about: Path,
-        read: (FolderStream) -> FolderRead = ::readEntry,
-    ): List<OsString> = folderNames { read(stream) }.orThrow(posix, about)
-
-    /** Removes [name] itself in the folder open as [folder], an empty folder when [isFolder], or throws why not. */
-    fun removeAt(
-        folder: Int,
-        name: ByteArray,
-        isFolder: Boolean,
-        about: Path,
-    ) = Arena.ofConfined().use { arena ->
-        val state = CapturedErrno.allocate(arena)
-        val flags = if (isFolder) AT_REMOVEDIR else 0
-        val done = unlinkatCall.invokeWithArguments(state, folder, cString(arena, name), flags) as Int
-        if (done != 0) throw failure(state.errno(), about)
     }
 
     /** What the file open as [fd] is, or throws why not; [about] names it in that. */

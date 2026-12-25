@@ -15,6 +15,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createSymbolicLinkPointingTo
 import kotlin.io.path.div
+import kotlin.io.path.readText
 import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
@@ -160,5 +161,66 @@ class PosixCallsJvmTest {
 
         assertNull(calls.statusOf(opened).orNull())
         assertNull(calls.namesIn(opened).orNull())
+    }
+
+    @Test
+    fun `a folder held open makes renames links and removes what is in it by name`() {
+        val folder = calls.openAt(calls.workingDirectory, dir.kern().toOsString(), calls.traversalOpen)
+        assertTrue(folder >= 0)
+        try {
+            assertEquals(0, calls.makeFolderAt(folder, OsString("made"), 0b111_000_000))
+            assertEquals(PosixFilePermissions.fromString("rwx------"), Files.getPosixFilePermissions(dir / "made"))
+            assertEquals(0, calls.symlinkAt(OsString("made/"), folder, OsString("link")))
+            assertEquals(OsString("made/"), calls.linkTargetAt((dir / "link").kern()))
+
+            assertEquals(0, calls.renameAt(folder, OsString("link"), folder, OsString("moved")))
+            assertEquals(setOf("made", "moved"), names())
+
+            assertEquals(0, calls.removeAt(folder, OsString("moved"), isFolder = false))
+            assertEquals(0, calls.removeAt(folder, OsString("made"), isFolder = true))
+            assertEquals(emptySet(), names())
+            val missing = calls.failureOrNull(calls.removeAt(folder, OsString("made"), isFolder = true), dir.kern())
+            assertEquals(SystemCause.NotFound, missing?.ioCause)
+        } finally {
+            calls.close(folder)
+        }
+    }
+
+    private fun names(): Set<String> = calls.namesAt(dir.kern()).map { it.toString() }.toSet()
+
+    @Test
+    fun `a rename that must not replace leaves a taken target as it is`() {
+        (dir / "from").writeText("from")
+        (dir / "taken").writeText("taken")
+
+        fun renamed(to: String): NoReplaceRename = calls.renameNoReplaceAt(
+            folder = calls.workingDirectory,
+            from = (dir / "from").kern().toOsString(),
+            to = (dir / to).kern().toOsString(),
+            about = dir.kern(),
+        )
+
+        assertEquals(NoReplaceRename.TargetTaken, renamed("taken"))
+        assertEquals("taken", (dir / "taken").readText())
+        assertEquals(NoReplaceRename.Renamed, renamed("free"))
+        assertEquals(setOf("free", "taken"), names())
+    }
+
+    @Test
+    fun `a folder held to delete lists and removes and refuses a link in its place`() {
+        (dir / "tree" / "sub").createDirectories()
+        (dir / "tree" / "sub" / "file").writeText("a")
+        val link = (dir / "link").createSymbolicLinkPointingTo(Paths.get("tree")).kern()
+
+        calls.holdFolder((dir / "tree").kern()).use { tree ->
+            assertEquals(listOf(OsString("sub")), tree.list())
+            tree.child(OsString("sub")).use { it.remove(OsString("file"), folder = false) }
+            tree.remove(OsString("sub"), folder = true)
+            assertEquals(emptyList(), tree.list())
+        }
+        val _ = assertFailsWith<LevelMoved> { calls.holdFolder(link) }
+        val _ = assertFailsWith<LevelMoved> { calls.pinFolder(link) }
+        assertEquals(setOf("tree"), calls.namesAt(dir.kern()).map { it.toString() }.toSet() - "link")
+        assertEquals(emptyList(), calls.namesAt(link))
     }
 }

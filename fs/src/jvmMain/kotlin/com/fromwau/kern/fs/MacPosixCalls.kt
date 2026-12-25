@@ -20,6 +20,8 @@ import kotlin.time.Instant
 
 // macOS's numbers, which its headers give and Linux gives to something else.
 private const val AT_SYMLINK_NOFOLLOW = 0x20
+private const val AT_REMOVEDIR = 0x80
+private const val RENAME_EXCL = 4
 private const val O_EXEC = 0x40000000
 
 /** `F_GETPATH_NOFIRMLINK`, there since macOS 10.15. */
@@ -74,11 +76,21 @@ internal class MacPosixCalls : FfmPosixCalls() {
         wideInode("readdir_r"),
         FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS),
     )
+    private val renameatxNp = libcHandle(
+        "renameatx_np",
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT),
+        errnoState,
+    )
     private val geteuid = libcHandle("geteuid", FunctionDescriptor.of(JAVA_INT))
+
+    override val removeFolderFlag: Int = AT_REMOVEDIR
 
     // As native: O_SEARCH, which is O_EXEC with O_DIRECTORY.
     override val searchOpen: Int =
         O_EXEC or OpenFlag.DIRECTORY.bit or OpenFlag.NOFOLLOW.bit or OpenFlag.CLOEXEC.bit
+
+    // macOS has no O_PATH, so the folder is held readable.
+    override val traversalOpen: Int = FOLDER_OPEN
 
     override val user: Long get() = (geteuid.invokeWithArguments() as Int).toUInt().toLong()
 
@@ -104,6 +116,16 @@ internal class MacPosixCalls : FfmPosixCalls() {
         } else {
             Answer.Failed(CapturedErrno.of(state))
         }
+    }
+
+    override fun renameExclusiveAt(
+        folder: Int,
+        from: OsString,
+        to: OsString,
+    ): Int = answered { state, arena ->
+        val old = cString(arena, from.encodedBytes())
+        val new = cString(arena, to.encodedBytes())
+        renameatxNp.invokeWithArguments(state, folder, old, folder, new, RENAME_EXCL) as Int
     }
 
     override fun namesIn(descriptor: Int): Answer<List<OsString>> = Arena.ofConfined().use { arena ->

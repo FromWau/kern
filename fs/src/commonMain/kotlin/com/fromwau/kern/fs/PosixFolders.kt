@@ -66,3 +66,78 @@ private class PosixFolder(
         return EntryStatus(status.toFileInfo(calls.user), status.key)
     }
 }
+
+/** The names in the folder at [path], links followed, or throws why it could not be listed. */
+internal fun PosixCalls.namesAt(path: Path): List<OsString> {
+    val opened = reaching(path, followLast = true) { folder, name -> openAt(folder, name, listOpen and noFollow.inv()) }
+    if (opened < 0) throw failure(-opened, about = path)
+    try {
+        return namesIn(opened).orThrow(this, about = path)
+    } finally {
+        close(opened)
+    }
+}
+
+/** [holdFolder] through these calls. */
+internal fun PosixCalls.holdFolder(path: Path): HeldFolder = held(workingDirectory, path.toOsString(), path)
+
+private fun PosixCalls.held(
+    folder: Int,
+    name: OsString,
+    path: Path,
+): HeldFolder = PosixHeldFolder(this, openInPlace(folder, name, listOpen, path), path)
+
+/** [pinFolder] through these calls. */
+internal fun PosixCalls.pinFolder(path: Path): FolderPin {
+    val opened = openInPlace(workingDirectory, path.toOsString(), traversalOpen, path)
+    val key = try {
+        statusOf(opened).orThrow(this, about = path).key
+    } catch (e: OsCallFailure) {
+        close(opened)
+        throw e
+    }
+    return FolderPin(key) { close(opened) }
+}
+
+/** The folder [name] in [folder], at [path], opened with [flags]; throws [LevelMoved] when no folder is there. */
+private fun PosixCalls.openInPlace(
+    folder: Int,
+    name: OsString,
+    flags: Int,
+    path: Path,
+): Int {
+    val opened = openAt(folder, name, flags)
+    if (opened >= 0) return opened
+    throw if ((-opened).meansFolderMoved()) LevelMoved(path) else failure(-opened, about = path)
+}
+
+/** A [HeldFolder] open as [descriptor], at [path], each name read and removed relative to it. */
+private class PosixHeldFolder(
+    private val calls: PosixCalls,
+    private val descriptor: Int,
+    private val path: Path,
+) : HeldFolder {
+    override fun list(): List<OsString> = calls.namesIn(descriptor).orThrow(calls, about = path)
+
+    override fun child(name: OsString): HeldFolder = calls.held(descriptor, name, path / name)
+
+    override fun remove(
+        name: OsString,
+        folder: Boolean,
+    ) {
+        calls.failureOrNull(calls.removeAt(descriptor, name, folder), about = path / name)?.let { throw it }
+    }
+
+    override fun close() = calls.close(descriptor)
+}
+
+/** [renameNoReplace] of [from] to [to] in the folder open as [folder], [about] naming the file in a failure. */
+internal fun PosixCalls.renameNoReplaceAt(
+    folder: Int,
+    from: OsString,
+    to: OsString,
+    about: Path,
+): NoReplaceRename {
+    val answer = renameExclusiveAt(folder, from, to)
+    return if (answer < 0) noReplaceFailure(-answer) { failure(-answer, about) } else NoReplaceRename.Renamed
+}

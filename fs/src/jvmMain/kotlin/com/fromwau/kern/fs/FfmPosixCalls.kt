@@ -31,7 +31,30 @@ internal abstract class FfmPosixCalls : PosixCalls {
         FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG),
         errnoState,
     )
+    private val mkdirat = libcHandle(
+        "mkdirat",
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT),
+        errnoState,
+    )
+    private val unlinkat = libcHandle(
+        "unlinkat",
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT),
+        errnoState,
+    )
+    private val renameat = libcHandle(
+        "renameat",
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS),
+        errnoState,
+    )
+    private val symlinkat = libcHandle(
+        "symlinkat",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS),
+        errnoState,
+    )
     private val strerror = libcHandle("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT))
+
+    /** `AT_REMOVEDIR` by this system's number. */
+    protected abstract val removeFolderFlag: Int
 
     final override val workingDirectory: Int = AT_FDCWD
 
@@ -72,6 +95,51 @@ internal abstract class FfmPosixCalls : PosixCalls {
             Answer.Given(buffer.asSlice(0, length).toArray(JAVA_BYTE))
         }
     }
+
+    final override fun makeFolderAt(
+        folder: Int,
+        name: OsString,
+        mode: Int,
+    ): Int = answered { state, arena ->
+        mkdirat.invokeWithArguments(state, folder, cString(arena, name.encodedBytes()), mode) as Int
+    }
+
+    final override fun removeAt(
+        folder: Int,
+        name: OsString,
+        isFolder: Boolean,
+    ): Int = answered { state, arena ->
+        val flags = if (isFolder) removeFolderFlag else 0
+        unlinkat.invokeWithArguments(state, folder, cString(arena, name.encodedBytes()), flags) as Int
+    }
+
+    final override fun renameAt(
+        fromFolder: Int,
+        from: OsString,
+        toFolder: Int,
+        to: OsString,
+    ): Int = answered { state, arena ->
+        val old = cString(arena, from.encodedBytes())
+        val new = cString(arena, to.encodedBytes())
+        renameat.invokeWithArguments(state, fromFolder, old, toFolder, new) as Int
+    }
+
+    final override fun symlinkAt(
+        target: OsString,
+        folder: Int,
+        name: OsString,
+    ): Int = answered { state, arena ->
+        val held = cString(arena, target.encodedBytes())
+        symlinkat.invokeWithArguments(state, held, folder, cString(arena, name.encodedBytes())) as Int
+    }
+
+    /** What [call] answers, given where it leaves errno, or that errno negated where it answers -1. */
+    protected inline fun answered(call: (state: MemorySegment, arena: Arena) -> Int): Int =
+        Arena.ofConfined().use { arena ->
+            val state = CapturedErrno.allocate(arena)
+            val answer = call(state, arena)
+            if (answer == -1) -CapturedErrno.of(state) else answer
+        }
 
     final override fun reason(errno: Int): String {
         val message = strerror.invokeWithArguments(errno) as MemorySegment

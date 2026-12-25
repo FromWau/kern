@@ -17,12 +17,9 @@ import kotlinx.cinterop.pointed
 import kotlinx.cinterop.readBytes
 import kotlinx.io.RawSource
 import platform.posix.DIR
-import platform.posix.close
 import platform.posix.closedir
 import platform.posix.dirent
 import platform.posix.errno
-import platform.posix.fdopendir
-import platform.posix.opendir
 import platform.posix.readdir
 import platform.posix.remove
 import platform.posix.rename
@@ -31,30 +28,11 @@ import platform.posix.strlen
 
 internal actual val fileCalls: FileCalls = PosixFileCalls()
 
-/** The C library's calls, a folder listed by [namesThenClosed], which tells a failed read from the end. */
-internal class PosixFileCalls(
-    private val read: (CPointer<DIR>) -> CPointer<dirent>? = ::readdir,
-) : FileCalls {
+/** The C library's calls, a folder listed by [calls]. */
+internal class PosixFileCalls(private val calls: PosixCalls = NativeCalls) : FileCalls {
     override fun source(path: Path): RawSource = openFileSource(path)
 
-    override fun list(folder: Path): Collection<Path> {
-        var stream: CPointer<DIR>? = null
-        val opened = reaching(
-            folder,
-            followLast = true,
-            direct = {
-                stream = memScoped { opendir(cPath(folder)) }
-                if (stream == null) -1 else 0
-            },
-            held = { parent, name ->
-                val descriptor = openAt(parent, name, READABLE_OPEN, 0)
-                if (descriptor >= 0) stream = folderStreamOf(descriptor, about = folder)
-                if (descriptor < 0) -1 else 0
-            },
-        )
-        if (opened != 0) throw errnoFailure(about = folder)
-        return checkNotNull(stream).namesThenClosed(read).orThrow(NativeCalls, about = folder).map { folder / it }
-    }
+    override fun list(folder: Path): Collection<Path> = calls.namesAt(folder).map { folder / it }
 
     override fun delete(
         path: Path,
@@ -73,19 +51,9 @@ internal class PosixFileCalls(
     }
 }
 
-/** A stream over the folder open as [descriptor], which it takes over, closing it also when it fails. */
-internal fun folderStreamOf(
-    descriptor: Int,
-    about: Path,
-): CPointer<DIR> = fdopendir(descriptor) ?: run {
-    val failure = errnoFailure(about = about)
-    close(descriptor)
-    throw failure
-}
-
 /** The names this stream reads, `.` and `..` left out, each read by [read]; the stream is closed after. */
 internal fun CPointer<DIR>.namesThenClosed(
-    read: (CPointer<DIR>) -> CPointer<dirent>? = ::readdir,
+    read: (CPointer<DIR>) -> CPointer<dirent>?,
 ): Answer<List<OsString>> = try {
     folderNames {
         // readdir answers null both at the end and on a failure, which only errno tells apart.

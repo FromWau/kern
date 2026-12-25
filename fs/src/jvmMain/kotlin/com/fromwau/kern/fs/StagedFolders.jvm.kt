@@ -5,4 +5,7 @@ import com.fromwau.kern.path.Path
 internal actual fun renameNoReplace(
     from: Path,
     to: Path,
-): NoReplaceRename = FfmFiles.calls().renameNoReplace(from, to)
+): NoReplaceRename {
+    val calls = FfmFiles.calls().posix
+    return calls.renameNoReplaceAt(calls.workingDirectory, from.toOsString(), to.toOsString(), about = from)
+}

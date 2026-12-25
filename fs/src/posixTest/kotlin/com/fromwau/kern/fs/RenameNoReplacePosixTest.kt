@@ -10,7 +10,10 @@ import kotlin.test.assertIs
 class RenameNoReplacePosixTest {
     private val about = Path("/kern-test/stage")
 
-    private fun failureOf(errno: Errno): NoReplaceRename = noReplaceFailure(errno.valueHere()!!, about)
+    private fun failureOf(errno: Errno): NoReplaceRename {
+        val number = errno.valueHere()!!
+        return noReplaceFailure(number) { errnoFailure(about, number) }
+    }
 
     @Test
     fun `EEXIST from an exclusive rename is TargetTaken`() {

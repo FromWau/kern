@@ -35,28 +35,9 @@ internal actual fun openLevel(path: Path): Level {
     return DescriptorLevel(current, path, readable = TRAVERSAL_READS)
 }
 
-/** [path] opened with the links on the way followed, but not one at its last name. */
-internal actual fun holdFolder(path: Path): HeldFolder {
-    val opened = openAt(WORKING_DIRECTORY, path.toOsString(), FOLDER_OPEN, 0)
-    if (opened >= 0) return DescriptorLevel(opened, path, readable = true)
-    if (errno.meansFolderMoved()) throw LevelMoved(path)
-    throw errnoFailure(about = path)
-}
+internal actual fun holdFolder(path: Path): HeldFolder = NativeCalls.holdFolder(path)
 
-internal actual fun pinFolder(path: Path): FolderPin {
-    val opened = openAt(WORKING_DIRECTORY, path.toOsString(), TRAVERSAL_OPEN, 0)
-    if (opened < 0) {
-        if (errno.meansFolderMoved()) throw LevelMoved(path)
-        throw errnoFailure(about = path)
-    }
-    val key = try {
-        keyOf(opened, path)
-    } catch (e: OsCallFailure) {
-        close(opened)
-        throw e
-    }
-    return FolderPin(key) { close(opened) }
-}
+internal actual fun pinFolder(path: Path): FolderPin = NativeCalls.pinFolder(path)
 
 /**
  * How a writer opens a folder to hold it or to reach the names in it: as Rust's `Dir::open_for_traversal` does, never
@@ -69,9 +50,6 @@ internal expect val SEARCH_OPEN: Int
 
 /** Whether a folder opened with [TRAVERSAL_OPEN] can be listed and synced through that descriptor itself. */
 internal expect val TRAVERSAL_READS: Boolean
-
-/** How [holdFolder] opens a folder: readable, never through a link at its name, and never handed to a child process. */
-private val FOLDER_OPEN = O_RDONLY or O_DIRECTORY or O_NOFOLLOW or O_CLOEXEC
 
 /** How a folder held open is opened again to read it. */
 internal val READABLE_OPEN = O_RDONLY or O_DIRECTORY or O_CLOEXEC
@@ -230,7 +208,7 @@ private class DescriptorLevel(
     override fun renameNoReplace(
         from: OsString,
         to: OsString,
-    ): NoReplaceRename = renameNoReplaceAt(descriptor, from, to, about = pathOf(from))
+    ): NoReplaceRename = NativeCalls.renameNoReplaceAt(descriptor, from, to, about = pathOf(from))
 
     override fun list(): List<OsString> = namesInHeld(descriptor, readable, about = path)
 
@@ -260,25 +238,12 @@ private fun namesInHeld(
     if (readable) return NativeCalls.namesIn(descriptor).orThrow(NativeCalls, about)
     val reopened = reopenReadable(descriptor)
     if (reopened < 0) throw errnoFailure(about = about)
-    return folderStreamOf(reopened, about).namesThenClosed().orThrow(NativeCalls, about)
+    try {
+        return NativeCalls.namesIn(reopened).orThrow(NativeCalls, about)
+    } finally {
+        close(reopened)
+    }
 }
-
-/** [renameNoReplace] of [from] to [to] in the folder open as [folder], [about] naming the file in a failure. */
-internal fun renameNoReplaceAt(
-    folder: Int,
-    from: OsString,
-    to: OsString,
-    about: Path,
-): NoReplaceRename {
-    val failed = renameExclusiveAt(folder, from, to)
-    return if (failed == 0) NoReplaceRename.Renamed else noReplaceFailure(failed, about)
-}
-
-/** What [errno] from a failed [renameExclusiveAt] means, [about] naming the file in a failure. */
-internal fun noReplaceFailure(
-    errno: Int,
-    about: Path,
-): NoReplaceRename = noReplaceFailure(errno) { errnoFailure(about, errno) }
 
 /** Renames [from] to [to] in the folder open as [folder] in one step that refuses a taken [to]: 0, or the errno. */
 internal expect fun renameExclusiveAt(

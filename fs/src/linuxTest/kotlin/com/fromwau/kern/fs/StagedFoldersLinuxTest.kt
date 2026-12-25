@@ -51,6 +51,6 @@ class StagedFoldersLinuxTest {
 
     @Test
     fun `EINVAL from renameat2 is Unavailable as a file system that does not take the flag`() {
-        assertEquals(NoReplaceRename.Unavailable, noReplaceFailure(Errno.EINVAL.linuxNumber, dir / "pkg"))
+        assertEquals(NoReplaceRename.Unavailable, noReplaceFailure(Errno.EINVAL.linuxNumber) { error("not Failed") })
     }
 }

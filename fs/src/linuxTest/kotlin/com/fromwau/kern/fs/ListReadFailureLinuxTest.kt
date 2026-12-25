@@ -25,7 +25,7 @@ class ListReadFailureLinuxTest {
     fun `a folder read that fails partway is Inaccessible with its cause`() {
         for (name in listOf("a.txt", "b.txt", "c.txt")) (dir / name).writeRaw(name)
         var reads = 0
-        val failing = PosixFileCalls { stream ->
+        val failing = NativePosixCalls { stream ->
             // Three entries, `.` and `..` among them, then a failure.
             if (++reads <= 3) {
                 readdir(stream)
@@ -35,7 +35,7 @@ class ListReadFailureLinuxTest {
             }
         }
 
-        val refused = dir.listWith(failing).assertError<FileError.Inaccessible>()
+        val refused = dir.listWith(PosixFileCalls(failing)).assertError<FileError.Inaccessible>()
 
         assertEquals(dir, refused.path)
         assertEquals(SystemCause.InputOutput, refused.cause)

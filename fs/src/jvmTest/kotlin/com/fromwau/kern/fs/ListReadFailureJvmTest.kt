@@ -20,14 +20,13 @@ class ListReadFailureJvmTest {
     @Test
     fun `a folder read that fails partway is Inaccessible with its cause`() {
         for (name in listOf("a.txt", "b.txt", "c.txt")) (dir / name).writeRaw(name)
-        val calls = FfmFiles.calls()
         var reads = 0
         // Three entries, `.` and `..` among them, then a failure.
-        val failing = FfmFileCalls { stream ->
-            if (++reads <= 3) calls.readEntry(stream) else FolderRead.Failed(Errno.EIO.linuxNumber)
+        val failing = LinuxPosixCalls { stream ->
+            if (++reads <= 3) stream.read() else FolderRead.Failed(Errno.EIO.linuxNumber)
         }
 
-        val refused = dir.listWith(failing).assertError<FileError.Inaccessible>()
+        val refused = dir.listWith(FfmFileCalls(failing)).assertError<FileError.Inaccessible>()
 
         assertEquals(dir, refused.path)
         assertEquals(SystemCause.InputOutput, refused.cause)

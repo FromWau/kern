@@ -12,9 +12,10 @@ internal actual fun createLink(
     target: Path,
 ): Exception? {
     val calls = try {
-        FfmFiles.calls()
+        FfmFiles.calls().posix
     } catch (e: NativeUnavailableFailure) {
         return e
     }
-    return calls.symlink(path, target)
+    val made = calls.symlinkAt(target.toOsString(), calls.workingDirectory, path.toOsString())
+    return calls.failureOrNull(made, about = path)
 }

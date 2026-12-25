@@ -27,6 +27,12 @@ internal interface PosixCalls {
     /** The flags that open a folder to list it, a link at its last name refused. */
     val listOpen: Int
 
+    /**
+     * The flags that open a folder to keep it and what is in it in reach, as Rust's `Dir::open_for_traversal` does, a
+     * link at its last name refused.
+     */
+    val traversalOpen: Int
+
     /** The effective user this process runs as, or null where it cannot be told. */
     val user: Long?
 
@@ -57,6 +63,42 @@ internal interface PosixCalls {
         name: OsString,
         room: Int,
     ): Answer<ByteArray>
+
+    /** `mkdirat`: 0, or the errno negated, as each call below that gives nothing answers. */
+    fun makeFolderAt(
+        folder: Int,
+        name: OsString,
+        mode: Int,
+    ): Int
+
+    /** `unlinkat`: removes the empty folder at the name when [isFolder], otherwise the file or link. */
+    fun removeAt(
+        folder: Int,
+        name: OsString,
+        isFolder: Boolean,
+    ): Int
+
+    /** `renameat`, replacing a file or link at [to]. */
+    fun renameAt(
+        fromFolder: Int,
+        from: OsString,
+        toFolder: Int,
+        to: OsString,
+    ): Int
+
+    /** Renames [from] to [to] in one step that refuses a taken [to]. */
+    fun renameExclusiveAt(
+        folder: Int,
+        from: OsString,
+        to: OsString,
+    ): Int
+
+    /** `symlinkat`: makes [name] a link holding [target] as given. */
+    fun symlinkAt(
+        target: OsString,
+        folder: Int,
+        name: OsString,
+    ): Int
 
     /** Every name in the folder open as [descriptor] with [listOpen], `.` and `..` left out, however often asked. */
     fun namesIn(descriptor: Int): Answer<List<OsString>>
@@ -117,6 +159,12 @@ internal fun <T> Answer<T>.orThrow(
 }
 
 internal fun <T : Any> Answer<T>.orNull(): T? = (this as? Answer.Given)?.value
+
+/** Why a call on [about] that answered [answer] failed, or null where it did not. */
+internal fun PosixCalls.failureOrNull(
+    answer: Int,
+    about: Path,
+): OsCallFailure? = if (answer < 0) failure(-answer, about) else null
 
 /** The status of [path], read from the folder open as [from], a link at its last name followed with [followLinks]. */
 internal fun PosixCalls.lookUp(
