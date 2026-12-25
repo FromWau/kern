@@ -471,13 +471,35 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
       Built on 2026-12-25 and compiled on Linux; its tests have not run yet, as they need the macOS CI. `logger-sentry`
       lacks `watchosDeviceArm64` until Sentry publishes it (not in 0.30.0). On tvOS `dirs` keeps config and data in
       Caches, the one place Apple lets an app write files there.
-    - [ ] 2. `process` on macOS, iOS, tvOS and watchOS.
-    - [ ] 3. The JVM on macOS and Windows: `fs` and all built on it answer `Unsupported(NotLinux)` there. This replaces the
-      path design's "No fs on the JVM off Linux".
-    - [ ] 4. `exec` on macOS, Windows, Node.js and Android, native and JVM.
-    - [ ] 5. `socket` on Apple, Windows, Node.js and Android, native and JVM.
-    - [ ] 6. The `logger` family on WASI; `fs-coroutines` and `logger-file` on the web and WASI.
-    - [ ] 7. `permissions` on iOS, tvOS, watchOS and the web.
+    - [ ] 2. `process` on macOS, iOS, tvOS and watchOS. Built on 2026-12-25: macOS shares Linux's code and its signal
+      tests, the others answer `Unsupported` for a shutdown request. Its C and its tests have not run yet, as they need
+      the macOS CI; the Kotlin was compiled here against stubs.
+    - Every module was checked on every platform on 2026-12-25, by six agents. Their reports, with the calls to use, the
+      sizes and each module's own order of steps, are in `docs/superpowers/specs/2026-12-25-platform-checks/`.
+    - [ ] 3. First, since the rest needs it: `host`'s `Errno` answers Linux's numbers on every JVM, wrong on macOS, and
+      `exec`'s and `socket`'s common code compares Linux's; `ffm` gets macOS values and layouts (`host`, `fs`, `socket`).
+    - [ ] 4. Bug: native Apple syncs with `fsync`, which leaves the data in the drive's cache; Rust uses `F_FULLFSYNC`
+      (`fs` 3.4).
+    - [ ] 5. Small ones: `time` reads `TZ` on WASI; `process` on Node.js on Windows (Ctrl-Break), on mingw (logoff and
+      system shutdown) and ending by the signal on Node.js; `terminal` asks each stream on Android; `fs` on the JVM on
+      Linux refuses to replace an empty folder and names a lock's holder; kern's docs say Node.js exits 128+N without a
+      handler, but it dies by the signal (`small`, `fs`).
+    - [ ] 6. The JVM on macOS, then on Windows: `fs` and all built on it answer `Unsupported(NotLinux)` there. This
+      replaces the path design's "No fs on the JVM off Linux". Large (`fs`).
+    - [ ] 7. `terminal` on the JVM: width, each stream asked alone, the Windows console, a closed pipe. Medium (`small`).
+    - [ ] 8. `exec` family: Linux arm64 JVM, macOS, Android, Windows, Node.js. Large (`exec`).
+    - [ ] 9. `socket`: split `commonMain`, then Apple, Android, Node.js, Windows, the JVM off Linux. Large (`socket`). `fs`
+      on Windows must first know a Unix socket's file.
+    - [ ] 10. `logger-file` and `fs-coroutines` on Node.js, then `logger`, `logger-test`, `logger-file` and
+      `fs-coroutines` on WASI. Medium (`logger`).
+    - [ ] 11. `permissions` on iOS, tvOS, watchOS, the browser, Node.js and WASI, and macOS's own prompts, which it does
+      not see today. Large (`permissions`).
+    - [ ] 12. CI: Apple tests of `env`, `time` and `terminal` moved out of the Linux source sets; JVM jobs on Windows
+      arm64, Intel Macs and musl arm64; README target lists (`small`).
+    - To decide, one at a time: Q7 rolling a log file on WASI, where no lock exists; Q8 `StdoutSink` and `StderrSink` on
+      Android, iOS, tvOS and watchOS; Q9 `stop(Signal.Interrupt)` on Windows; Q10 `granted()` as `suspend`; Q11 heart
+      rate on Apple, whose answer Apple hides; Q12 a busy or dead server's socket file on Apple; Q13 `terminal` on the
+      JVM where native access is not allowed.
   - Gaps counted on 2026-12-25 from the build itself, of 16 targets: `iosX64` and d8 nowhere. All 16: `env`, `fuzzy`,
     `host`, `number`, `path`, the `result` family, `text`, `time`. Without tvOS and watchOS: `dirs`, `fs`, `fs-test`,
     `logger` family, `terminal` family, `fs-coroutines`, `logger-file`. The `logger` family also without WASI;
