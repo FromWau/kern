@@ -457,10 +457,11 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
   - To decide, one at a time. Q3: which modules stay narrow on purpose.
     Q4: Android host tests or the emulator. Q5: `iosX64`, which no module builds and which needs an Intel macOS runner
     (`macos-26-intel`, `macos-15-intel`). Q6: the gaps without a stated reason.
-  - Gaps counted on 2026-12-16, before the logger work, so count again first: `iosX64` nowhere; d8 nowhere;
-    Android only compiled in 22 modules; tvOS and watchOS missing in 11 modules with Apple code; `process`
-    without Apple; the logger family without WASI; logger-sentry's Apple tests not linked; fs-coroutines, logger-file and
-    permissions without web; exec and socket Linux only; ffm JVM only.
+  - Gaps counted on 2026-12-25 from the build itself, of 16 targets: `iosX64` and d8 nowhere. All 16: `env`, `fuzzy`,
+    `host`, `number`, `path`, the `result` family, `text`, `time`. Without tvOS and watchOS: `dirs`, `fs`, `fs-test`,
+    `logger` family, `terminal` family, `fs-coroutines`, `logger-file`. The `logger` family also without WASI;
+    `fs-coroutines` and `logger-file` without web and WASI; `process` without Apple; `permissions` without iOS, tvOS,
+    watchOS, web and WASI; `exec` family and `socket` only JVM and Linux; `ffm` and `logger-slf4j` only JVM and Android.
 - **169, env's Android JNI to FFM** once Android offers `java.lang.foreign` (owner: FFI is preferred over JNI). The native
   calls sit behind `NativeEnviron`, so one file changes. Not in `android.jar` up to API 37.2; look again at each new API
   level (`unzip -l android.jar | grep java/lang/foreign/`).
