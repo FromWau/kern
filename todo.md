@@ -511,8 +511,11 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
       every platform and still only checks, never asks; `request()` stays `suspend`.
     - **Q11 decided: A** (2026-12-25): a third answer, `Granted.Undisclosed`: asked, but the system hides what the user
       chose, as Apple does for the heart rate. `requiring` counts it as granted and runs the work.
-    - To decide, one at a time: Q12 a busy or dead server's socket file on Apple; Q13 `terminal` on the
-      JVM where native access is not allowed.
+    - **Q12 decided: A** (2026-12-25): on Apple, where a full server refuses as a dead one does, `listen` asks a refusing
+      socket file again for up to one second before it replaces it.
+    - **Q13 decided: B** (2026-12-25), owner: "we already have some modules on 22 because they add the needed feature".
+      From Java 22 on, `terminal` on the JVM always calls the C library, allowed or not, as `fs`, `exec` and `env` do; the
+      README names the warning and `--enable-native-access`. Where a JVM refuses the call, today's answers stand.
   - Gaps counted on 2026-12-25 from the build itself, of 16 targets: `iosX64` and d8 nowhere. All 16: `env`, `fuzzy`,
     `host`, `number`, `path`, the `result` family, `text`, `time`. Without tvOS and watchOS: `dirs`, `fs`, `fs-test`,
     `logger` family, `terminal` family, `fs-coroutines`, `logger-file`. The `logger` family also without WASI;
