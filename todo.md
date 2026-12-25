@@ -502,7 +502,8 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
       - `nativeUnavailable` lets `fs` run on macOS only in the last of these commits, once every area is there.
       Done on 2026-12-25: `PosixCalls` with lookups, links and folders held open, which native and the JVM on Linux both
       run now; `MacPosixCalls` is there, and only its tests make it. A folder held open listed nothing the second time
-      on the JVM. Next: listing by path and `Levels`, then reads, writes and appends, then locks.
+      on the JVM. Listing by path, `holdFolder`, `pinFolder` and the rename that must not replace run through it
+      too. Next: the writer's `Level`, then reads, writes and appends, then locks.
     - [ ] 7. `terminal` on the JVM: width, each stream asked alone, the Windows console, a closed pipe. Medium (`small`).
     - [ ] 8. `exec` family: Linux arm64 JVM, macOS, Android, Windows, Node.js. Large (`exec`).
     - [ ] 9. `socket`: split `commonMain`, then Apple, Android, Node.js, Windows, the JVM off Linux. Large (`socket`). `fs`
