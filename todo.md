@@ -493,6 +493,18 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
       with `node:ffi` refuses to replace an empty folder, and both name a lock's holder on Linux. Found on the way:
       native `LockBusy` named a holder on Node.js as pid -1, now null. Left: Node.js on macOS names no holder, since
       `fcntl` takes its pointer there in a way `node:ffi` cannot pass on arm64 (`small`, `fs`).
+    - Where step 6 stands (2026-12-25): the JVM's `fs` makes only the C library's calls, on macOS too, with `fs-test`,
+      `logger-file` and `permissions`; java.nio's way is Android's alone. No Mac has run it yet: read the macOS JVM job
+      first. Next: `fs-coroutines`' watch on the JVM on macOS by kqueue, as native (until then its macOS job runs only
+      `LinuxOnlyJvmTest`), then Windows.
+    - CI of `928df2c8`, still open:
+      - `logger`, newest JDK: `BoundFieldsJvmTest`, "a fields block runs again on every thread after the stack
+        overflowed around it", failed in round 50 with the fields skipped: a run still counts as under way after the
+        overflow. Not looked into beyond reading `FieldsBlock.addTo`, whose `finally` marks the run over.
+      - Windows, Node.js: the Wasm tooling folder held no file under `node_modules`, though `kotlinWasmToolingSetup`
+        passed. `kotlinNpmInstall` ran at the same time. Suspected, not proven: the yarn that waits on `--mutex network`
+        ends without installing. To try: order `kotlinWasmToolingSetup` after `kotlinNpmInstall`.
+      - The Android emulator job was ended by a runner shutdown, not by a test.
     - [ ] 6. The JVM on macOS, then on Windows: `fs` and all built on it answer `Unsupported(NotLinux)` there. This
       replaces the path design's "No fs on the JVM off Linux". Large (`fs`).
       Looked at on 2026-12-25, no code yet. Against the report's order:
