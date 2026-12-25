@@ -2,7 +2,7 @@ plugins {
     id("kern-module")
 }
 
-description = "The Linux constants, struct layouts and C strings kern's modules hand to libc on the JVM and Android: " +
+description = "The Linux and macOS constants, struct layouts and C strings kern's modules hand to libc on the JVM and Android: " +
     "not for direct use."
 
 kotlin {
@@ -25,6 +25,8 @@ kotlin {
         commonMain.dependencies {
             // api: everything here is marked with text's InternalKernApi.
             api(project(":text"))
+            // Whether this is Linux or macOS, whose numbers differ.
+            implementation(project(":host"))
         }
     }
 }

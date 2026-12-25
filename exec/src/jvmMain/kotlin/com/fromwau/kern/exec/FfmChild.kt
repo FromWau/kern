@@ -8,6 +8,7 @@ import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.ControlMessage
 import com.fromwau.kern.ffm.DescriptorFlag
 import com.fromwau.kern.ffm.FcntlCommand
+import com.fromwau.kern.ffm.LINUX_MSG_CMSG_CLOEXEC
 import com.fromwau.kern.ffm.MessageFlag
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.SocketMessage
@@ -554,7 +555,7 @@ private fun receive(
     var errno: Int
     var reset = false
     while (true) {
-        received = Libc.recvmsg.invokeWithArguments(state, socket, header, MessageFlag.CMSG_CLOEXEC.bit) as Long
+        received = Libc.recvmsg.invokeWithArguments(state, socket, header, LINUX_MSG_CMSG_CLOEXEC) as Long
         errno = if (received < 0) CapturedErrno.of(state) else 0
         if (errno == Errno.EINTR.linux) continue
         // A helper that closed with part of the start unread resets the socket, reported once ahead of its messages.

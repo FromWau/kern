@@ -479,10 +479,11 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
     - [ ] 3. First, since the rest needs it: `host`'s `Errno` answers Linux's numbers on every JVM, wrong on macOS, and
       `exec`'s and `socket`'s common code compares Linux's; `ffm` gets macOS values and layouts (`host`, `fs`, `socket`).
       Built on 2026-12-25: the numbers (`Errno.apple`, checked against Apple's headers by a test that needs the macOS CI).
-      Open: `ffm`'s values and layouts.
+      `ffm` numbers its flags for macOS too, and keeps what only Linux has apart (`LINUX_O_PATH` and the like); macOS's
+      `msghdr` and `kevent` layouts come with `socket` (step 9), the only module that needs them.
     - [ ] 4. Bug: native Apple syncs with `fsync`, which leaves the data in the drive's cache; Rust uses `F_FULLFSYNC`
       (`fs` 3.4). Built on 2026-12-25; its tests need the macOS CI.
-    - [ ] 5. Small ones: `time` reads `TZ` on WASI; `process` on Node.js on Windows (Ctrl-Break), on mingw (logoff and
+    - [ ] 5. Small ones: `time` reads `TZ` on WASI (built on 2026-12-25); `process` on Node.js on Windows (Ctrl-Break), on mingw (logoff and
       system shutdown) and ending by the signal on Node.js; `terminal` asks each stream on Android; `fs` on the JVM on
       Linux refuses to replace an empty folder and names a lock's holder; kern's docs say Node.js exits 128+N without a
       handler, but it dies by the signal (`small`, `fs`).

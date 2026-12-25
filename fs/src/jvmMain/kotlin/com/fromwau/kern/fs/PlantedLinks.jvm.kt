@@ -1,6 +1,7 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.AT_FDCWD
+import com.fromwau.kern.ffm.LINUX_O_PATH
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.effectiveUserId
@@ -45,7 +46,7 @@ private object HeldLinks : LinkOwners {
         name: ByteArray,
         how: OpenFlag,
         about: Path,
-    ): Int = when (val opened = openAt(folder, name, OpenFlag.PATH.bit or how.bit or OpenFlag.CLOEXEC.bit)) {
+    ): Int = when (val opened = openAt(folder, name, LINUX_O_PATH or how.bit or OpenFlag.CLOEXEC.bit)) {
         is Opened.Fd -> opened.fd
         is Opened.Failed -> throw failure(opened.errno, about)
     }

@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.ffm.LINUX_O_PATH
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.entry
@@ -50,4 +51,4 @@ internal val FOLDER_OPEN: Int
 
 /** How [pinFolder] opens a folder: as Rust's `Dir::open_for_traversal` does on Linux, which needs no read permission. */
 internal val PIN_OPEN: Int
-    get() = OpenFlag.PATH.bit or OpenFlag.DIRECTORY.bit or OpenFlag.NOFOLLOW.bit or OpenFlag.CLOEXEC.bit
+    get() = LINUX_O_PATH or OpenFlag.DIRECTORY.bit or OpenFlag.NOFOLLOW.bit or OpenFlag.CLOEXEC.bit

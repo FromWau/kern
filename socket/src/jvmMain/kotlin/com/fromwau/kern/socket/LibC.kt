@@ -4,6 +4,7 @@ import com.fromwau.kern.ffm.AF_UNIX
 import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.DescriptorFlag
 import com.fromwau.kern.ffm.FcntlCommand
+import com.fromwau.kern.ffm.LINUX_MSG_CMSG_CLOEXEC
 import com.fromwau.kern.ffm.MessageFlag
 import com.fromwau.kern.ffm.SocketType
 import com.fromwau.kern.ffm.libcHandle
@@ -171,7 +172,7 @@ internal object LibC {
     private val NONBLOCK = DescriptorFlag.NONBLOCK.bit
     private val CLOEXEC = DescriptorFlag.CLOEXEC.bit
     private val STREAM = SocketType.STREAM.code or NONBLOCK or CLOEXEC
-    private val RECEIVE_FLAGS = MessageFlag.DONTWAIT.bit or MessageFlag.CMSG_CLOEXEC.bit
+    private val RECEIVE_FLAGS = MessageFlag.DONTWAIT.bit or LINUX_MSG_CMSG_CLOEXEC
     private val SEND_FLAGS = MessageFlag.DONTWAIT.bit or MessageFlag.NOSIGNAL.bit
     private const val SHUT_WR = 1
 }

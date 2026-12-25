@@ -36,8 +36,8 @@ jobs:
           warm-up-args: -Pkern.appleTargets=true -Pkern.mingwTarget=true -Pkern.linuxArm64Target=true
 
   # kern:exec starts children on x86_64 Linux alone, and builds its JVM jar's helper with an x86_64 musl-gcc.
-  # ffm holds Linux's constants and layouts. fs and everything built on it, fs-test, fs-coroutines, logger-file and
-  # permissions, and socket answer Unsupported(NotLinux) here, so each runs only its LinuxOnlyJvmTest, which pins that.
+  # fs and everything built on it, fs-test, fs-coroutines, logger-file and permissions, and socket answer
+  # Unsupported(NotLinux) here, so each runs only its LinuxOnlyJvmTest, which pins that.
   jvm:
     name: JVM (macOS arm64)
     needs: warm-up
@@ -51,7 +51,6 @@ jobs:
           -x :exec:jvmTest -x :exec:jvmTestOnTarget
           -x :exec-coroutines:jvmTest -x :exec-coroutines:jvmTestOnTarget
           -x :exec-test:jvmTest -x :exec-test:jvmTestOnTarget
-          -x :ffm:jvmTest -x :ffm:jvmTestOnTarget
           -x :fs:jvmTestOnTarget -x :fs-test:jvmTestOnTarget -x :fs-coroutines:jvmTestOnTarget
           -x :logger-file:jvmTestOnTarget -x :permissions:jvmTestOnTarget -x :socket:jvmTestOnTarget
           :fs:jvmTest --tests '*.LinuxOnlyJvmTest'

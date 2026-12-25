@@ -1,5 +1,6 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.ffm.LINUX_O_PATH
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
@@ -221,7 +222,7 @@ private fun holdOrMake(
     onMissing: () -> Unit,
 ): MadeOrFound? {
     val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
-    val finding = OpenFlag.PATH.bit or noFollow
+    val finding = LINUX_O_PATH or noFollow
     // Open for reading alone, so closing it tells no watcher that the file was written.
     val making = OpenFlag.CREAT.bit or OpenFlag.NONBLOCK.bit or noFollow
     if (!use.mustBeNew) {

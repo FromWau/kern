@@ -1,7 +1,7 @@
 package com.fromwau.kern.exec
 
 import com.fromwau.kern.ffm.CapturedErrno
-import com.fromwau.kern.ffm.FcntlCommand
+import com.fromwau.kern.ffm.LINUX_F_ADD_SEALS
 import com.fromwau.kern.ffm.MemfdFlag
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.Seal
@@ -74,7 +74,7 @@ private fun sealedMemfd(helper: ByteArray): Int? = Arena.ofConfined().use { aren
     val fd = aboveStandardStreams(made, state).takeIf { it >= 0 } ?: return null
     val seals = (Seal.WRITE.bit or Seal.GROW.bit or Seal.SHRINK.bit or Seal.SEAL.bit).toLong()
     if (writeAllWith(arena, fd, helper) != null ||
-        Libc.fcntl.invokeWithArguments(state, fd, FcntlCommand.ADD_SEALS.code, seals) as Int != 0
+        Libc.fcntl.invokeWithArguments(state, fd, LINUX_F_ADD_SEALS, seals) as Int != 0
     ) {
         closeFd(fd)
         return null
