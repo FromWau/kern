@@ -467,22 +467,22 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
   - **Q6 decided** (2026-12-25), owner: "all gaps on all platform ... look at each kern module and enable all platform
     targets for it that are possible/ make sense. kern is a utils/core repo that should be able to be used by every kmp
     project". Small gaps first:
-    - [ ] 1. tvOS and watchOS for `dirs`, `terminal`, `logger`, then `fs`, `fs-test`, `fs-coroutines`, `logger-file`.
-      Built on 2026-12-25 and compiled on Linux; its tests have not run yet, as they need the macOS CI. `logger-sentry`
+    - [x] 1. tvOS and watchOS for `dirs`, `terminal`, `logger`, then `fs`, `fs-test`, `fs-coroutines`, `logger-file`.
+      Built on 2026-12-25 and its tests passed in CI (run 51754648149). `logger-sentry`
       lacks `watchosDeviceArm64` until Sentry publishes it (not in 0.30.0). On tvOS `dirs` keeps config and data in
       Caches, the one place Apple lets an app write files there.
-    - [ ] 2. `process` on macOS, iOS, tvOS and watchOS. Built on 2026-12-25: macOS shares Linux's code and its signal
-      tests, the others answer `Unsupported` for a shutdown request. Its C and its tests have not run yet, as they need
-      the macOS CI; the Kotlin was compiled here against stubs.
+    - [x] 2. `process` on macOS, iOS, tvOS and watchOS. Built on 2026-12-25: macOS shares Linux's code and its signal
+      tests, the others answer `Unsupported` for a shutdown request. Passed in CI
+      (run 51754648149).
     - Every module was checked on every platform on 2026-12-25, by six agents. Their reports, with the calls to use, the
       sizes and each module's own order of steps, are in `docs/superpowers/specs/2026-12-25-platform-checks/`.
-    - [ ] 3. First, since the rest needs it: `host`'s `Errno` answers Linux's numbers on every JVM, wrong on macOS, and
+    - [x] 3. First, since the rest needs it: `host`'s `Errno` answers Linux's numbers on every JVM, wrong on macOS, and
       `exec`'s and `socket`'s common code compares Linux's; `ffm` gets macOS values and layouts (`host`, `fs`, `socket`).
       Built on 2026-12-25: the numbers (`Errno.apple`, checked against Apple's headers by a test that needs the macOS CI).
       `ffm` numbers its flags for macOS too, and keeps what only Linux has apart (`LINUX_O_PATH` and the like); macOS's
       `msghdr` and `kevent` layouts come with `socket` (step 9), the only module that needs them.
-    - [ ] 4. Bug: native Apple syncs with `fsync`, which leaves the data in the drive's cache; Rust uses `F_FULLFSYNC`
-      (`fs` 3.4). Built on 2026-12-25; its tests need the macOS CI.
+    - [x] 4. Bug: native Apple syncs with `fsync`, which leaves the data in the drive's cache; Rust uses `F_FULLFSYNC`
+      (`fs` 3.4). Built on 2026-12-25; passed in CI (run 51754648149).
     - [x] 5. Small ones. Built on 2026-12-25: `time` reads `TZ` on WASI; `process` takes Ctrl-Break on Node.js on Windows
       and a system shutdown on mingw (a logoff reaches only services, which run on), and ends Node.js by the signal, as
       Node.js does without a handler; `terminal` asks each stream on Android; `fs` on the JVM on Linux and on Node.js
@@ -565,6 +565,11 @@ Left from the ninth review:
 - [x] **A browser app on JS could not bundle `host`, `terminal` or `dirs`, nor what is built on them**: webpack ended
   with "Can't resolve 'os'", as `require('os')` stood in their main code as text. **Fixed**: `nodeModuleOrNull` in `host`
   is the one place that loads a Node module, by a name no bundler reads. The browser tests bundle every module.
+- [ ] `LoggerLoadingJvmTest` "a logger once made loads nothing a full heap could break" failed once on the slow macOS
+  arm64 runner (run 51754648149, second attempt; `jvmTestOnTarget` passed): `TimeoutCancellationException` was
+  initialized only after the logger was made. Likely, not proven: `loadAll` stops waiting after `LOADING_MILLIS` (5 s).
+  Reproduce with `CPUQuota=8%` (`systemd-run --user --scope`), which showed that for `ColdFullHeapJvmTest`, then decide
+  whether `logger` or the test has to wait. Not a reason to widen the time.
 - [ ] On Windows a full stack can end the whole program (exit -1073741571, `STATUS_STACK_OVERFLOW`), with no error to
   catch. Seen once in CI (run 51585881335, `ColdStackOverflowJvmTest` on JDK 25 and `NewProcessJvmTest` on JDK 17). Plain
   Java with no kern code does it too (probe in 6d875548, since removed), only on Intel runners and only where
