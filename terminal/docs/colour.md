@@ -67,7 +67,7 @@ fun resolveColumns(env: (String) -> String?, detected: Int? = null): Int
 - **Your own escape codes.** An escape code you put inside a `String` piece yourself is written unchanged. That is
   the one way to write a code the palette does not have. `length` and padding count its characters like any other
   text.
-- **The JVM and Android cannot ask about one stream.** The JDK's console probe is true only when stdin and stdout
+- **The JVM cannot ask about one stream.** The JDK's console probe is true only when stdin and stdout
   are both terminals, so `app < input.txt` prints plain text on the JVM though stdout is a terminal. `errAnsi` is
   on there only when forced. Set `FORCE_COLOR=1` where that matters.
-- **How Linux native asks.** Each stream is asked with `isatty`.
+- **How Linux native and Android ask.** Each stream is asked with `isatty`.

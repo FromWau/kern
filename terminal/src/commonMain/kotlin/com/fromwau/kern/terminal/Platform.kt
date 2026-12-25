@@ -15,9 +15,9 @@ internal class PlatformIo(
     /** Writes the bytes to standard output as they are; text reaches it as UTF-8. */
     val writeOut: (ByteArray) -> Unit,
     val writeErr: (ByteArray) -> Unit,
-    /** Whether standard output is a tty. The JVM's only probe covers stdin and stdout together. */
+    /** Whether standard output is a tty. The desktop JVM's only probe covers stdin and stdout together. */
     val isTty: () -> Boolean,
-    /** Whether standard error is a tty. The JVM has no probe for it. */
+    /** Whether standard error is a tty. The desktop JVM has no probe for it. */
     val errIsTty: () -> Boolean = { false },
     /** Detected width in columns, or null where it cannot be detected: JVM, Android, WASI, a browser. */
     val width: () -> Int?,
@@ -31,7 +31,7 @@ internal class PlatformIo(
     val failureOf: (Stream) -> WriteError? = { null },
     /** Calls back once every write so far has landed or failed, for a platform that reports failures later. */
     val afterPendingWrites: (landed: () -> Unit) -> Unit = { landed -> landed() },
-    /** Whether standard input is a tty. The JVM's only probe covers stdin and stdout together. */
+    /** Whether standard input is a tty. The desktop JVM's only probe covers stdin and stdout together. */
     val inIsTty: () -> Boolean = { false },
     /** Reads the next bytes of standard input into the buffer: how many, 0 at its end, or why the read failed. */
     val readInChunk: (buffer: ByteArray) -> Result<Int, ReadError> = { Ok(0) },

@@ -17,12 +17,14 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.getOrSet
 
 /**
- * Shared JVM/Android stdio; the platform actual supplies the [isTty] probe, which is all that differs per platform
- * (isTerminal() vs console presence). Standard input is System.in, so a program that replaced it through System.setIn
- * reads its replacement.
+ * Shared JVM/Android stdio; the platform actual supplies the probes for a terminal, which is all that differs per
+ * platform. The JVM's one probe, [isTty], covers standard input too, and it has none for standard error. Standard input
+ * is System.in, so a program that replaced it through System.setIn reads its replacement.
  */
 internal fun jvmPlatformIo(
     isTty: () -> Boolean,
+    inIsTty: () -> Boolean = isTty,
+    errIsTty: () -> Boolean = { false },
     outSink: OutputStream = FileOutputStream(FileDescriptor.out),
     errSink: OutputStream = FileOutputStream(FileDescriptor.err),
     inSource: InputStream = System.`in`,
@@ -31,17 +33,16 @@ internal fun jvmPlatformIo(
     // would decide every later terminal's answer too.
     val out = StreamSink(outSink, Stream.Out)
     val err = StreamSink(errSink, Stream.Err)
-    // One probe answers for both streams, so it runs once for both.
-    val tty = lazy(isTty)
     return PlatformIo(
         writeOut = out::write,
         writeErr = err::write,
-        isTty = tty::value,
+        isTty = lazy(isTty)::value,
+        errIsTty = lazy(errIsTty)::value,
         // No ioctl without JNI, so the COLUMNS env var handled by resolveColumns is the only width source.
         width = { null },
         ansiCapable = { true },
         failureOf = { if (it == Stream.Out) out.failure else err.failure },
-        inIsTty = tty::value,
+        inIsTty = lazy(inIsTty)::value,
         readInChunk = { buffer -> readChunk(inSource, buffer) },
     )
 }

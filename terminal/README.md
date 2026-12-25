@@ -195,7 +195,7 @@ val width = if (terminal.outIsTerminal) terminal.columns else 0  // 0: do not wr
 ```
 
 `outIsTerminal` comes from the probe that decides `ansi`, and `errIsTerminal` from the one that decides `errAnsi`.
-On the JVM and Android `outIsTerminal` is false whenever stdin is redirected, and `errIsTerminal` is always false.
+On the JVM `outIsTerminal` is false whenever stdin is redirected, and `errIsTerminal` is always false.
 
 Text takes as many columns as glibc's `wcwidth` says per character, not one per character: `displayColumns()` counts
 them, two for a character East Asian scripts write wide, emoji among them, none for a combining mark. An emoji built

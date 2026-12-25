@@ -1,5 +1,11 @@
 package com.fromwau.kern.terminal
 
-// Console.isTerminal() does not resolve on Android, so console presence is the only probe available:
-// null whenever either standard stream is redirected, and in an app process.
-internal actual fun platformIo(): PlatformIo = jvmPlatformIo(isTty = { System.console() != null })
+import android.system.Os
+import java.io.FileDescriptor
+
+// None is a terminal in an app process; one started through adb shell or a terminal app may have them.
+internal actual fun platformIo(): PlatformIo = jvmPlatformIo(
+    isTty = { Os.isatty(FileDescriptor.out) },
+    inIsTty = { Os.isatty(FileDescriptor.`in`) },
+    errIsTty = { Os.isatty(FileDescriptor.err) },
+)
