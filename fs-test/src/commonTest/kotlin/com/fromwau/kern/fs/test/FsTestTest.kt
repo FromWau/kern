@@ -91,7 +91,19 @@ class FsTestTest {
     }
 
     @Test
+    fun `hardLinkTo is Denied on Android alone which gives an app no hard link`() {
+        val file = dir / "a.txt"
+        file.writeText("one").assertSuccess()
+
+        val made = (dir / "b.txt").hardLinkTo(file)
+
+        if (hardLinksHere) return made.assertSuccess()
+        assertEquals(SystemCause.Denied, made.assertError<FileError.WriteFailed>().cause)
+    }
+
+    @Test
     fun `hardLinkTo gives the file a second name that sees every write`() {
+        if (!hardLinksHere) return println(NO_HARD_LINKS)
         val file = dir / "a.txt"
         file.writeText("one").assertSuccess()
         val second = dir / "b.txt"
@@ -105,6 +117,7 @@ class FsTestTest {
 
     @Test
     fun `hardLinkTo makes the missing folders on the way`() {
+        if (!hardLinksHere) return println(NO_HARD_LINKS)
         val file = dir / "a.txt"
         file.writeText("one").assertSuccess()
         val link = dir / "x" / "y" / "a.txt"

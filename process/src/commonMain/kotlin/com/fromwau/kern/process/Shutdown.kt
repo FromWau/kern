@@ -204,12 +204,13 @@ private val systemSource: ShutdownSource = object : ShutdownSource {
 
 /**
  * Installs one handler or stop per process through [installHandler] or [installStop]; [onWait] runs while another
- * call is installing.
+ * call is installing. What a handler throws goes to [report], as if it escaped a thread.
  */
 internal class Installation(
     private val installHandler: (onRequest: (ShutdownRequest) -> Int?) -> EmptyResult<ShutdownError>,
     private val installStop: (exitCode: Int?) -> Result<ShutdownStop, ShutdownError>,
     private val onWait: () -> Unit = {},
+    private val report: (Throwable) -> Unit = ::reportUncaught,
 ) {
     private enum class State {
         Idle,
@@ -227,6 +228,18 @@ internal class Installation(
     }
 
     fun stop(exitCode: Int?): Result<ShutdownStop, ShutdownError> = guarded(exitCode) { installStop(exitCode) }
+
+    /** Runs [handler]; true when it returned. */
+    private fun runHandler(
+        handler: (ShutdownRequest) -> Unit,
+        request: ShutdownRequest,
+    ): Boolean = try {
+        handler(request)
+        true
+    } catch (e: Throwable) {
+        report(e)
+        false
+    }
 
     private fun <T> guarded(
         exitCode: Int?,
@@ -246,18 +259,6 @@ internal class Installation(
             state.store(if (result is Result.Success) State.Installed else State.Idle)
         }
     }
-}
-
-/** Runs [handler]; true when it returned. What it throws goes to [reportUncaught], as if it escaped a thread. */
-private fun runHandler(
-    handler: (ShutdownRequest) -> Unit,
-    request: ShutdownRequest,
-): Boolean = try {
-    handler(request)
-    true
-} catch (e: Throwable) {
-    reportUncaught(e)
-    false
 }
 
 /**

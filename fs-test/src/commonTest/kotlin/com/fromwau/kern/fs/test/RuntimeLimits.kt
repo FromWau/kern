@@ -4,6 +4,8 @@ package com.fromwau.kern.fs.test
 
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.writeText
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -19,6 +21,12 @@ internal val chmodHere: Boolean by lazy {
 
 /** Why a test that sets permission bits checks nothing where [chmodHere] is false. */
 internal const val NO_CHMOD = "skipped: WASI has no permission bits to set"
+
+/** Whether an app may make a hard link. Decided by host, never by a probe, so a host that stops giving one fails. */
+internal val hardLinksHere: Boolean = hostOs != HostOs.Android
+
+/** Why a test of what a hard link does checks nothing where [hardLinksHere] is false. */
+internal const val NO_HARD_LINKS = "skipped: Android gives an app no hard link"
 
 /** Whether this runtime makes a symlink to any target, which wasmtime does not. */
 internal val anyLinkTargetHere: Boolean by lazy { probing { dir -> (dir / "probe").symlinkTo(dir) is Result.Success } }

@@ -5,7 +5,6 @@ import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
 
 plugins {
     id("kern-module")
-    id("kmp-device-tests")
     id("kmp-android-jni")
 }
 

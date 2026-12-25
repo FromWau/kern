@@ -108,7 +108,8 @@ internal fun Path.parentsMade(): FileError? {
  *   or [FileError.NotFound] for this path or [target] when an fs call would refuse it; [FileError.NotFound] naming
  *   this path's folder when a file or anything else that is no folder stands where a folder on the way belongs;
  *   [FileError.WriteFailed] when the link could not be made otherwise, with the cause an fs call gives, such as
- *   [SystemCause.NotFound] when [target] is missing.
+ *   [SystemCause.NotFound] when [target] is missing, or [SystemCause.Denied] on Android, which gives an app no hard
+ *   link.
  */
 @OptIn(InternalKernApi::class)
 public fun Path.hardLinkTo(target: Path): EmptyResult<FileError> {

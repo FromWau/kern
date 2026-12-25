@@ -92,6 +92,8 @@ kotlin {
                 jvmTarget = JvmTarget.fromTarget(targetJdk.toString())
             }
         }
+        // After the minSdk above, which a device run raises.
+        pluginManager.apply("kmp-device-tests")
     }
 
     jvm {

@@ -1,6 +1,5 @@
 plugins {
     id("kern-module")
-    id("kmp-device-tests")
 }
 
 description = "A time zone by name that answers alike on every Kotlin Multiplatform target, from the IANA time zone " +

@@ -458,7 +458,10 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
     missing target is a gap. So `exec` leaves out iOS, tvOS, watchOS and WASI, `socket` leaves out WASI, `logger-slf4j`
     and `ffm` stay JVM and Android, and `logger-benchmark` is no library. `fork` and `execve` are missing in Kotlin's tvOS
     and watchOS bindings; that iOS's sandbox refuses them is not checked here.
-  - To decide, one at a time. Q4: Android host tests or the emulator. Q5: `iosX64`, which no module builds and which
+  - **Q4 decided: A** (2026-12-25): Android counts as tested on the emulator, so every module with an Android target runs
+    there. **Built**: `kern-module` applies `kmp-device-tests`, and CI's emulator job runs all of them. The host tests of
+    `env`, `permissions` and `logger-slf4j` stay, each for the reason its build file gives.
+  - To decide, one at a time. Q5: `iosX64`, which no module builds and which
     needs an Intel macOS runner (`macos-26-intel`, `macos-15-intel`). Q6: the order of the gaps.
   - Gaps counted on 2026-12-25 from the build itself, of 16 targets: `iosX64` and d8 nowhere. All 16: `env`, `fuzzy`,
     `host`, `number`, `path`, the `result` family, `text`, `time`. Without tvOS and watchOS: `dirs`, `fs`, `fs-test`,

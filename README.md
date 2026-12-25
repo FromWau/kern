@@ -82,9 +82,13 @@ These modules differ:
 - `process` has no Apple targets, and `permissions` no iOS ones.
 
 A local build leaves the extra targets off; one line in `gradle.properties` turns each group on:
-`kern.linuxArm64Target=true`, `kern.mingwTarget=true` or `kern.appleTargets=true`. The browser tests need a download
-of several hundred megabytes for each engine, so they run only when asked for:
-`./gradlew jsBrowserTest wasmJsBrowserTest -Pkern.browsers=chromium,firefox,webkit`.
+`kern.linuxArm64Target=true`, `kern.mingwTarget=true` or `kern.appleTargets=true`. Two kinds of test run only when asked
+for:
+
+- In browsers, a download of several hundred megabytes for each engine:
+  `./gradlew jsBrowserTest wasmJsBrowserTest -Pkern.browsers=chromium,firefox,webkit`.
+- On an Android emulator, which Gradle downloads and starts, and which needs KVM:
+  `./gradlew atdApi30AndroidDeviceTest -PkmpDeviceTests=true`.
 
 ## Requirements
 

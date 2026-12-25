@@ -145,7 +145,8 @@ Every helper that takes a path checks it as `fs` checks it. An empty path is `No
   - the path checks every `fs` call makes, such as `Inaccessible(Loop)` for a folder on the way that is a symlink
     loop
   - `NotFound` naming `link`'s folder when a file stands on the way
-  - else `WriteFailed`, with the cause `NotFound` for a missing `target`.
+  - else `WriteFailed`, with the cause `NotFound` for a missing `target`, and `Denied` always on Android, which gives an
+    app no hard link.
 - `chmod`: `NotFound` for nothing at `path`, else `WriteFailed`.
 - `mkfifo`: `AlreadyExists` for anything at `fifo`, `NotFound` naming its folder when a file stands on the way, else
   `WriteFailed`.

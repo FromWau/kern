@@ -8,7 +8,6 @@ import org.jetbrains.kotlin.konan.target.Family
 
 plugins {
     id("kern-module")
-    id("kmp-device-tests")
 }
 
 description = "Path helpers for Kotlin Multiplatform that report failures as typed errors instead of throwing: " +

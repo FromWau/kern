@@ -41,9 +41,13 @@ class InstallationTest {
 
     @Test
     fun aHandlerThatThrowsEndsAsTheUnhandledRequestWouldEvenWithAnExitCodeGivenAtInstall() {
-        assertNull(
-            exitCodeAfterHandling(exitCode = 0, ShutdownRequest.Terminate) { throw IllegalStateException("handler") },
-        )
+        val thrown = IllegalStateException("handler")
+        // Not the real report, which on Android ends the test app, as an uncaught exception does there.
+        val reported = mutableListOf<Throwable>()
+
+        assertNull(exitCodeAfterHandling(exitCode = 0, ShutdownRequest.Terminate, reported::add) { throw thrown })
+
+        assertEquals(listOf<Throwable>(thrown), reported)
     }
 
     @Test
@@ -134,6 +138,7 @@ class InstallationTest {
     private fun exitCodeAfterHandling(
         exitCode: Int?,
         request: ShutdownRequest,
+        report: (Throwable) -> Unit = { fail("the handler threw", it) },
         handler: (ShutdownRequest) -> Unit = {},
     ): Int? {
         var onRequest: ((ShutdownRequest) -> Int?)? = null
@@ -143,6 +148,7 @@ class InstallationTest {
                 onRequest = platformOnRequest
                 Ok(Unit)
             },
+            report = report,
         )
         assertEquals<EmptyResult<ShutdownError>>(Ok(Unit), installation.install(exitCode, handler))
         return onRequest!!(request)
