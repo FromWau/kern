@@ -1,4 +1,5 @@
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.minutes
 import org.gradle.api.GradleException
 import org.gradle.api.NamedDomainObjectContainer
 import org.gradle.api.Project
@@ -63,6 +64,8 @@ private fun KotlinJsTargetDsl.onNodeAndInBrowsers() {
                     else -> error("-Pkern.browsers: no engine $browser, only chromium, firefox and webkit")
                 }
             }
+            // For all tests of a module together. Kotlin's default is 30 seconds, which logger takes on a busy machine.
+            timeout.set(5.minutes)
             // Kotlin's default is a new folder of some 35 MB in the temp folder for each run, which nothing deletes.
             val profiles = project.layout.buildDirectory.dir("browser-data/${this@onNodeAndInBrowsers.name}")
             browserRunners.configureEach { browserDataDir.set(profiles.map { it.dir(name) }) }
