@@ -454,9 +454,12 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
     runner of our own.
   - [ ] Kotlin's browser runner prints "Failed to load Kotlin ... tests entry point" and passes with the tests that loaded
     before, often none. `failWhereTestsDidNotLoad` in `KernTargets.kt` fails the task on that line. Report it to JetBrains.
-  - To decide, one at a time. Q3: which modules stay narrow on purpose.
-    Q4: Android host tests or the emulator. Q5: `iosX64`, which no module builds and which needs an Intel macOS runner
-    (`macos-26-intel`, `macos-15-intel`). Q6: the gaps without a stated reason.
+  - **Q3 decided: A** (2026-12-25): a module leaves out a target only where nothing in it can work there; every other
+    missing target is a gap. So `exec` leaves out iOS, tvOS, watchOS and WASI, `socket` leaves out WASI, `logger-slf4j`
+    and `ffm` stay JVM and Android, and `logger-benchmark` is no library. `fork` and `execve` are missing in Kotlin's tvOS
+    and watchOS bindings; that iOS's sandbox refuses them is not checked here.
+  - To decide, one at a time. Q4: Android host tests or the emulator. Q5: `iosX64`, which no module builds and which
+    needs an Intel macOS runner (`macos-26-intel`, `macos-15-intel`). Q6: the order of the gaps.
   - Gaps counted on 2026-12-25 from the build itself, of 16 targets: `iosX64` and d8 nowhere. All 16: `env`, `fuzzy`,
     `host`, `number`, `path`, the `result` family, `text`, `time`. Without tvOS and watchOS: `dirs`, `fs`, `fs-test`,
     `logger` family, `terminal` family, `fs-coroutines`, `logger-file`. The `logger` family also without WASI;
