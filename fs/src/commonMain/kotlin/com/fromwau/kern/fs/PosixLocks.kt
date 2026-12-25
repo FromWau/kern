@@ -28,10 +28,11 @@ internal fun Opening.tryLock(
     val key = calls.statusOf(descriptor).orNull()?.key
     val file = key?.let { enterOrHandOver(it, descriptor) ?: return busyHere() }
     val letGo = {
+        file?.beginLeaving(calls)
         try {
             calls.closeOrThrow(descriptor, path)
         } finally {
-            file?.leave(calls)
+            file?.leave()
         }
     }
     // From the working directory the whole path is asked again, links that lead elsewhere by now included.
@@ -45,8 +46,9 @@ internal fun Opening.tryLock(
     } else {
         OsLock.Failed(failure(-locked))
     }
+    file?.beginLeaving(calls)
     calls.close(descriptor)
-    file?.leave(calls)
+    file?.leave()
     return refused
 }
 
@@ -81,7 +83,8 @@ private fun heldHere(key: FileKey): HeldLockFile? = heldFiles.load().firstOrNull
 
 /**
  * Enters the lock file [key] tells, or answers null where this process has it open already: [descriptor] is then
- * closed by whoever holds it.
+ * closed by whoever holds it. One being closed is waited for, since [key] can be its own or, once it is closed, that of
+ * a new file given its inode.
  */
 @OptIn(ExperimentalAtomicApi::class)
 private fun enterOrHandOver(
@@ -91,11 +94,14 @@ private fun enterOrHandOver(
     val entered = HeldLockFile(key)
     while (true) {
         val known = heldFiles.load()
-        val holder = known.firstOrNull { it.key == key && it.isHeld }
-        if (holder != null) {
-            if (holder.takeOver(descriptor)) return null
-        } else if (heldFiles.compareAndSet(known, known.filter { it.isHeld } + entered)) {
-            return entered
+        val holder = known.firstOrNull { it.key == key && !it.hasLeft }
+        when {
+            holder == null -> if (heldFiles.compareAndSet(known, known.filter { !it.hasLeft } + entered)) return entered
+            holder.takeOver(descriptor) -> return null
+            // One close of a file nothing was written to is all that is left of it.
+            else -> {
+                val _ = sleepMillis(1)
+            }
         }
     }
 }
@@ -103,42 +109,50 @@ private fun enterOrHandOver(
 /** A lock file this process has open, from before its lock is tried until it [leaves][leave]. */
 @OptIn(ExperimentalAtomicApi::class)
 private class HeldLockFile(val key: FileKey) {
-    private val others = AtomicReference<Others>(Others.None)
+    private val state = AtomicReference<State>(State.Alone)
 
-    val isHeld: Boolean get() = others.load() != Others.Left
+    val isHeld: Boolean get() = state.load() is State.Held
 
-    /** Has [descriptor], another one of the file, closed once this leaves; false when it has left. */
+    val hasLeft: Boolean get() = state.load() == State.Left
+
+    /** Has [descriptor], another one of the file, closed as this leaves; false when it is leaving already. */
     fun takeOver(descriptor: Int): Boolean {
         while (true) {
-            val known = others.load()
-            if (known == Others.Left) return false
-            if (others.compareAndSet(known, Others.Descriptor(descriptor, known))) return true
+            val known = state.load() as? State.Held ?: return false
+            if (state.compareAndSet(known, State.WithOther(descriptor, known))) return true
         }
     }
 
     /**
-     * Closes what was [taken over][takeOver], once the file's own descriptor is closed. Takes no memory, so a lock is
-     * let go on a full heap too; the next to enter any lock file drops this one.
+     * Closes what was [taken over][takeOver] and takes over nothing more, before the file's own descriptor is closed.
+     * Takes no memory, as [leave] does not, so a lock is let go on a full heap too.
      */
-    fun leave(calls: PosixCalls) {
+    fun beginLeaving(calls: PosixCalls) {
         while (true) {
-            val known = others.load()
-            if (known !is Others.Descriptor) {
-                if (others.compareAndSet(known, Others.Left)) return
-            } else if (others.compareAndSet(known, known.next)) {
-                calls.close(known.number)
+            val known = state.load()
+            if (known is State.WithOther) {
+                if (state.compareAndSet(known, known.next)) calls.close(known.descriptor)
+            } else if (state.compareAndSet(known, State.Leaving)) {
+                return
             }
         }
     }
 
-    private sealed interface Others {
-        data object None : Others
+    /** Leaves, the file's own descriptor closed. The next to enter any lock file drops this one. */
+    fun leave() = state.store(State.Left)
 
-        data object Left : Others
+    private sealed interface State {
+        sealed interface Held : State
 
-        class Descriptor(
-            val number: Int,
-            val next: Others,
-        ) : Others
+        data object Alone : Held
+
+        class WithOther(
+            val descriptor: Int,
+            val next: Held,
+        ) : Held
+
+        data object Leaving : State
+
+        data object Left : State
     }
 }

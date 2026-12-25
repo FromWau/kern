@@ -5,6 +5,7 @@ import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -17,11 +18,13 @@ import com.fromwau.kern.test.support.javaExecutable
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -97,6 +100,39 @@ class FileLocksJvmTest {
 
             assertEquals(ProcessHandle.current().pid(), busy.holderPid)
         }
+    }
+
+    @Test
+    fun `a new lock file given the inode of one just let go is locked`() {
+        // A file system hands out the inode of a deleted file once its last descriptor is closed.
+        val key = FileKey(device = 1L, inode = 2L)
+        var onClosed: () -> Unit = {}
+        val real = FfmFiles.calls().posix
+        val calls = object : PosixCalls by real {
+            override fun statusOf(descriptor: Int) = real.statusOf(descriptor).withKey(key)
+
+            override fun statusAt(
+                folder: Int,
+                name: OsString,
+                followLast: Boolean,
+            ) = real.statusAt(folder, name, followLast).withKey(key)
+
+            override fun tryClose(descriptor: Int): Int = real.tryClose(descriptor).also { onClosed() }
+        }
+        fun lock(name: String): OsLock =
+            calls.opening(dir / name, WriteTarget(dir / name, followLinks = true)).tryLock(null, LOCK_FILE_MODE)
+        val old = assertIs<OsLock.Held>(lock("old.lock"))
+        val lockedNew = AtomicReference<OsLock>()
+        var locker: Thread? = null
+        onClosed = {
+            onClosed = {}
+            locker = thread { lockedNew.set(lock("new.lock")) }.also { it.join(200) }
+        }
+
+        old.release()
+
+        checkNotNull(locker).join()
+        assertIs<OsLock.Held>(lockedNew.get()).release()
     }
 
     @Test
@@ -360,4 +396,11 @@ class FileLocksJvmTest {
         }
         check(marker.exists()) { "the lock holder never reported holding the lock" }
     }
+}
+
+private fun Answer<PosixStatus>.withKey(key: FileKey): Answer<PosixStatus> = when (this) {
+    is Answer.Given -> with(value) {
+        Answer.Given(PosixStatus(key, mode, links, user, group, size, modifiedAt, changedAt))
+    }
+    is Answer.Failed -> this
 }
