@@ -35,7 +35,7 @@ internal fun Command.startFailure(
     program: Path,
 ): ExecError.StartError {
     val folder = workingDirectory
-    val known = Errno.fromLinuxOrNull(errno)
+    val known = Errno.hereOrNull(errno)
     return when {
         step == StartStep.WorkingDirectory && (known == Errno.ENOENT || known == Errno.ENOTDIR) && folder != null ->
             ExecError.WorkingDirectoryMissing(folder)
@@ -58,7 +58,7 @@ internal enum class ReadFailure {
 }
 
 /** [ReadFailure] for [errno]. */
-internal fun readFailureOf(errno: Int): ReadFailure = when (Errno.fromLinuxOrNull(errno)) {
+internal fun readFailureOf(errno: Int): ReadFailure = when (Errno.hereOrNull(errno)) {
     Errno.EINTR -> ReadFailure.Interrupted
     Errno.EAGAIN -> ReadFailure.NothingYet
     else -> ReadFailure.Failed
@@ -68,7 +68,7 @@ internal fun readFailureOf(errno: Int): ReadFailure = when (Errno.fromLinuxOrNul
 internal fun stopResult(
     pid: Int,
     errno: Int,
-): EmptyResult<ExecError> = if (errno == 0 || Errno.fromLinuxOrNull(errno) == Errno.ESRCH) {
+): EmptyResult<ExecError> = if (errno == 0 || Errno.hereOrNull(errno) == Errno.ESRCH) {
     Ok(Unit)
 } else {
     Err(ExecError.StopFailed(pid, SystemCause.ofStartErrno(errno), errno))

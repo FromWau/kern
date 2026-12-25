@@ -92,7 +92,7 @@ internal fun ChildCalls.awaitChild(
             waitid(WaitNumber.P_PID.linux, pid, options)
         }
         if (waited !is Waited.Failed) return waited
-        val errno = Errno.fromLinuxOrNull(waited.errno)
+        val errno = Errno.hereOrNull(waited.errno)
         when {
             // Linux 5.3 opens pidfds but can wait on one only from 5.4 on.
             byPidfd && errno == Errno.EINVAL -> byPidfd = false

@@ -2,6 +2,7 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.env.splitPaths
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
@@ -54,7 +55,7 @@ internal fun programFileOf(
     isRegularFile: () -> Boolean,
     mayExecute: () -> Boolean,
 ): ProgramFile = when {
-    errno == Errno.EACCES.linux -> ProgramFile.NotExecutable
+    errno == Errno.EACCES.valueHere() -> ProgramFile.NotExecutable
     PassedOver.entries.any { it.linux == errno } -> ProgramFile.Missing
     errno != 0 -> ProgramFile.Unreachable(errno)
     !isRegularFile() || !mayExecute() -> ProgramFile.NotExecutable

@@ -237,7 +237,7 @@ private class ChildReader(
 
         val failure = calls.poll(fds, ready)
         if (failure != 0) {
-            if (Errno.fromLinuxOrNull(failure) != Errno.EINTR) giveUp(failure)
+            if (Errno.hereOrNull(failure) != Errno.EINTR) giveUp(failure)
             return
         }
         if (ready[fds.lastIndex]) {

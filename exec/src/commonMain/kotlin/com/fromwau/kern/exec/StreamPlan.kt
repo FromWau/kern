@@ -2,6 +2,7 @@ package com.fromwau.kern.exec
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -33,7 +34,7 @@ internal sealed interface StreamPlan {
     /** A [Dup] of this process's own [fd], or `/dev/null` for the child when this process has it closed. */
     data class Inherited(val fd: Int) : StreamPlan {
         override fun instead(errno: Int): StreamPlan? =
-            if (errno == Errno.EBADF.linux) DevNull(write = true) else null
+            if (errno == Errno.EBADF.valueHere()) DevNull(write = true) else null
     }
 
     /**

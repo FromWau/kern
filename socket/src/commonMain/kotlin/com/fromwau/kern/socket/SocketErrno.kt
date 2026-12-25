@@ -4,6 +4,7 @@ import com.fromwau.kern.fs.FileType
 import com.fromwau.kern.fs.fileType
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.result.Err
@@ -14,7 +15,7 @@ import com.fromwau.kern.result.getOrElse
 // Both bindings run on Linux, so an errno is judged by its Linux number on the JVM and natively alike.
 
 /** Whether a call that failed with [errno] was cut short by a signal, and is made again. */
-internal fun interrupted(errno: Int): Boolean = errno == Errno.EINTR.linux
+internal fun interrupted(errno: Int): Boolean = errno == Errno.EINTR.valueHere()
 
 /** This call, failed with [errno], with the cause the errno stands for. */
 internal fun SocketCall.failed(errno: Int): SocketError.Failed = SocketError.Failed(this, causeOf(errno), errno)
@@ -39,8 +40,8 @@ internal fun failedConnect(
     errno: Int,
     path: Path,
 ): FailedConnect = when {
-    errno == Errno.EAGAIN.linux -> FailedConnect.BacklogFull
-    errno == Errno.ECONNREFUSED.linux -> FailedConnect.GaveUp(SocketError.Refused(path))
+    errno == Errno.EAGAIN.valueHere() -> FailedConnect.BacklogFull
+    errno == Errno.ECONNREFUSED.valueHere() -> FailedConnect.GaveUp(SocketError.Refused(path))
     else -> FailedConnect.GaveUp(
         when (SystemCause.ofErrno(errno)) {
             SystemCause.NotFound -> SocketError.NotFound(path)
@@ -55,8 +56,8 @@ internal fun failedBind(
     errno: Int,
     path: Path,
 ): ListenError = when {
-    errno == Errno.EADDRINUSE.linux -> ListenError.AlreadyExists(path, typeAt(path))
-    errno == Errno.ENAMETOOLONG.linux -> ListenError.PathTooLong(path)
+    errno == Errno.EADDRINUSE.valueHere() -> ListenError.AlreadyExists(path, typeAt(path))
+    errno == Errno.ENAMETOOLONG.valueHere() -> ListenError.PathTooLong(path)
     else -> when (SystemCause.ofErrno(errno)) {
         SystemCause.NotFound -> ListenError.NotFound(path)
         SystemCause.Denied -> ListenError.Denied(path)
@@ -69,8 +70,8 @@ private fun typeAt(path: Path): FileType = path.fileType(followLinks = false).ge
 
 /** What a `recvmsg` that failed with [errno] answers; an `EINTR` was retried before it got here. */
 internal fun failedReceive(errno: Int): Received = when (errno) {
-    Errno.EAGAIN.linux -> Received.NothingYet
-    Errno.ECONNRESET.linux -> Received.HungUp
+    Errno.EAGAIN.valueHere() -> Received.NothingYet
+    Errno.ECONNRESET.valueHere() -> Received.HungUp
     else -> Received.Failed(SocketCall.Receive.failed(errno))
 }
 
@@ -86,8 +87,8 @@ internal fun pathProblemOf(path: Path): PathProblem? {
 
 /** What a `sendmsg` that failed with [errno] answers. */
 internal fun failedSend(errno: Int): Sent = when (errno) {
-    Errno.EAGAIN.linux -> Sent.NothingYet
-    Errno.EPIPE.linux, Errno.ECONNRESET.linux -> Sent.Failed(SocketError.Closed)
+    Errno.EAGAIN.valueHere() -> Sent.NothingYet
+    Errno.EPIPE.valueHere(), Errno.ECONNRESET.valueHere() -> Sent.Failed(SocketError.Closed)
     else -> Sent.Failed(SocketCall.Send.failed(errno))
 }
 
@@ -104,8 +105,8 @@ internal sealed interface FailedAccept {
 
 /** What an `accept4` that failed with [errno] means. */
 internal fun failedAccept(errno: Int): FailedAccept = when (errno) {
-    Errno.EINTR.linux -> FailedAccept.Interrupted
-    Errno.EAGAIN.linux -> FailedAccept.NothingYet
+    Errno.EINTR.valueHere() -> FailedAccept.Interrupted
+    Errno.EAGAIN.valueHere() -> FailedAccept.NothingYet
     else -> FailedAccept.GaveUp(SocketCall.Accept.failed(errno))
 }
 
