@@ -40,6 +40,9 @@ public enum class FcntlCommand(
     GETFL(3, 3),
     SETFL(4, 4),
 
+    /** Who holds the lock a `struct flock` asks for. */
+    GETLK(5, 7),
+
     /** A copy of the descriptor, closed on exec, numbered as low as is free from the argument up. */
     DUPFD_CLOEXEC(1030, 67),
     ;

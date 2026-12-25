@@ -543,3 +543,9 @@ private fun enterGate(gate: Path): HeldGate? {
         if (heldGates.compareAndSet(known, held + entered)) return entered
     }
 }
+
+/**
+ * The process [pid] that `F_GETLK` names as a lock's holder, or null for none: -1 stands for a lock that belongs to an
+ * open file rather than to a process, as kern's own on Node.js do, and 0 for a holder in another pid namespace.
+ */
+internal fun lockHolderOrNull(pid: Int): Long? = pid.toLong().takeIf { it > 0 }

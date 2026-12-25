@@ -213,8 +213,8 @@ The table gives the short meaning of each case. Details, below the table, has th
   - `DriveRelative`: on Windows, a link target such as `C:notes.txt`, which Windows would store as absolute.
   - `NotUtf8`: this file system or call takes only names in UTF-8, as APFS and wasmtime do, and refused one that is not.
 - The `holderPid` of `LockBusy` is this process's own pid for a holder in this process. For another process:
-  - Native Linux names it.
-  - The JVM and Android answer null, since their `FileChannel` cannot say who holds a lock.
+  - Native Linux and Apple, the JVM, and Node.js on Linux name it.
+  - Android, Windows and Node.js elsewhere answer null, and so does a lock a Node.js program holds on Linux.
 - `RunTempClaimed`: the claim belongs to a `withRunTemp` on the same `AppDirs` still running, or to another process
   holding the same fixed run id. `holderPid` names the holder as `LockBusy` does. Nothing was created or cleared.
 - `LockFailed`: the lock file would not open, or the OS refused the call.

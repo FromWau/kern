@@ -198,8 +198,10 @@ You do not need this part on a first read. Come back when a lock waits, fails or
 **Who holds it:**
 
 - `LockBusy.holderPid` is this process's own pid for a holder in this process.
-- Another process is named on native Linux and Apple, where the system says who holds it. It is null on the JVM,
-  Android, Windows and Node.js, except from `singleInstance`.
+- Another process is named on native Linux and Apple, on the JVM, and on Node.js on Linux, where the system says who
+  holds it. It is null on Android, on Windows and on Node.js elsewhere, except from `singleInstance`.
+- A holder that is a Node.js program on Linux is not named either. Its lock belongs to the open file, not to the
+  process, so the system has no pid to give.
 - To name a holder there yourself, write your pid to a sibling file once you hold the lock, and read it on
   `LockBusy`. Never write it into the lock file.
 - That pid can be stale: a killed holder leaves its pid behind.

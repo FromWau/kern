@@ -134,7 +134,7 @@ internal actual fun sleepMillis(millis: Long): Boolean = memScoped {
 private fun holderPid(descriptor: Int, request: flock): Long? {
     request.requestWriteLock()
     val answered = retryingInterrupted { fcntl(descriptor, F_GETLK, request.ptr) } != -1
-    return if (answered && request.l_type.toInt() != F_UNLCK) request.l_pid.toLong() else null
+    return if (answered && request.l_type.toInt() != F_UNLCK) lockHolderOrNull(request.l_pid) else null
 }
 
 @OptIn(ExperimentalForeignApi::class)

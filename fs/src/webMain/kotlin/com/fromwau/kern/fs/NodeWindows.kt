@@ -39,6 +39,12 @@ internal external interface WindowsCalls : JsAny {
         to: String,
     ): Int
 
+    /** Renames [from] to [to] with `MoveFileExW` and no flag, which refuses anything at [to], as mingw's does. */
+    fun renameNoReplace(
+        from: String,
+        to: String,
+    ): Int
+
     /** Makes [link] a symlink storing [target] as given, one marked as a link to a [folder] or to a file. */
     fun makeSymlink(
         link: String,
@@ -64,6 +70,10 @@ internal external interface WindowsCalls : JsAny {
 
 /** `ERROR_LOCK_VIOLATION`, which [WindowsCalls.tryLock] answers for a lock another handle holds. */
 internal const val ERROR_LOCK_VIOLATION = 33
+
+/** `ERROR_FILE_EXISTS` and [ERROR_ALREADY_EXISTS], either of which a rename that refuses a taken name answers. */
+internal const val ERROR_FILE_EXISTS = 80
+internal const val ERROR_ALREADY_EXISTS = 183
 
 /** `ERROR_DIR_NOT_EMPTY`, which a POSIX rename onto a folder that holds entries answers. */
 internal const val ERROR_DIR_NOT_EMPTY = 145
@@ -107,6 +117,7 @@ internal fun openWindows(ffi: JsAny): FfiOpening = js(
             CloseHandle: { arguments: [pointer], return: i32 },
             SetFileTime: { arguments: [pointer, pointer, pointer, buffer], return: i32 },
             SetFileInformationByHandle: { arguments: [pointer, i32, buffer, u32], return: i32 },
+            MoveFileExW: { arguments: [buffer, buffer, u32], return: i32 },
             CreateSymbolicLinkW: { arguments: [buffer, buffer, u32], return: 'uint8' },
             GetFullPathNameW: { arguments: [buffer, u32, buffer, pointer], return: u32 },
             GetCurrentProcess: { arguments: [], return: pointer },
@@ -246,6 +257,7 @@ internal fun openWindows(ffi: JsAny): FfiOpening = js(
                     k.CloseHandle(handle);
                     return code;
                 },
+                renameNoReplace: (from, to) => failed(k.MoveFileExW(wide(from), wide(to), 0)),
                 makeSymlink: (link, target, folder) => {
                     const flags = SYMLINK_UNPRIVILEGED | (folder ? SYMLINK_DIRECTORY : 0);
                     return failed(k.CreateSymbolicLinkW(wide(link), wide(target), flags));

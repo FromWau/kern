@@ -1,6 +1,5 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.host.Errno
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.cName
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -26,8 +25,5 @@ internal actual fun renameExclusiveAt(
     )
     if (renamed == 0L) 0 else errno
 }
-
-// renameat2 answers EINVAL for a flag the file system does not take.
-internal actual val renameFlagRefusal: Errno? = Errno.EINVAL
 
 private const val RENAME_NOREPLACE = 1L

@@ -41,10 +41,21 @@ private const val STATX_BASIC_STATS = 0x7ff
 private enum class LinuxSyscall(val x86: Long, val arm: Long) {
     // glibc wraps getdents64 only from 2.30, and kern's JVM floor is 2.28.
     GETDENTS64(217L, 61L),
+
+    // glibc wraps renameat2 from 2.28, and musl does not.
+    RENAMEAT2(316L, 276L),
     ;
 
     val number: Long get() = if (currentLinuxCpu == LinuxCpu.Aarch64) arm else x86
 }
+
+private const val RENAME_NOREPLACE = 1L
+
+// struct flock on 64-bit Linux: l_type, l_whence, then l_start and l_len as 0 for the whole file, and l_pid.
+private const val FLOCK_BYTES = 32L
+private const val FLOCK_PID = 24L
+private const val F_WRLCK: Short = 1
+private const val F_UNLCK: Short = 2
 
 // struct statx, the same on every Linux CPU.
 private const val STATX_BYTES = 256L
@@ -84,6 +95,12 @@ internal class FfmFiles private constructor() {
         errnoState,
         Linker.Option.firstVariadicArg(2),
     )
+    private val fcntlLock = libcHandle(
+        "fcntl",
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS),
+        errnoState,
+        Linker.Option.firstVariadicArg(2),
+    )
     private val readCall = libcHandle(
         "read",
         FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG),
@@ -102,6 +119,12 @@ internal class FfmFiles private constructor() {
     private val getdents64 = libcHandle(
         "syscall",
         FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG),
+        errnoState,
+        Linker.Option.firstVariadicArg(1),
+    )
+    private val renameat2 = libcHandle(
+        "syscall",
+        FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG),
         errnoState,
         Linker.Option.firstVariadicArg(1),
     )
@@ -151,6 +174,56 @@ internal class FfmFiles private constructor() {
         val old = cString(arena, from.encodedBytes())
         val new = cString(arena, to.encodedBytes())
         if (renameCall.invokeWithArguments(state, old, new) as Int == 0) null else failure(state.errno(), from)
+    }
+
+    /** Renames [from] to [to] in one step that refuses anything at [to]. */
+    fun renameNoReplace(
+        from: Path,
+        to: Path,
+    ): NoReplaceRename = Arena.ofConfined().use { arena ->
+        val state = CapturedErrno.allocate(arena)
+        val number = LinuxSyscall.RENAMEAT2.number
+        val here = AT_FDCWD.toLong()
+        val old = cString(arena, from.encodedBytes())
+        val new = cString(arena, to.encodedBytes())
+        val done = renameat2.invokeWithArguments(state, number, here, old, here, new, RENAME_NOREPLACE) as Long
+        if (done == 0L) return NoReplaceRename.Renamed
+        val errno = state.errno()
+        noReplaceFailure(errno) { failure(errno, from) }
+    }
+
+    /**
+     * The process that holds the lock on the file at [path], a link there followed only with [followLinks], or null
+     * where none is named or the file is not the one [key] tells. It opens and closes the file, which drops every lock
+     * this process has on it.
+     */
+    fun lockHolder(
+        path: Path,
+        key: FileKey,
+        followLinks: Boolean,
+    ): Long? {
+        val noFollow = if (followLinks) 0 else OpenFlag.NOFOLLOW.bit
+        val flags = OpenFlag.RDONLY.bit or OpenFlag.CLOEXEC.bit or OpenFlag.NONBLOCK.bit or noFollow
+        val fd = (openAt(AT_FDCWD, path.encodedBytes(), flags) as? Opened.Fd ?: return null).fd
+        return try {
+            if (keyOf(fd, path) == key) lockHolder(fd) else null
+        } catch (_: OsCallFailure) {
+            null
+        } finally {
+            close(fd)
+        }
+    }
+
+    private fun lockHolder(fd: Int): Long? = Arena.ofConfined().use { arena ->
+        val state = CapturedErrno.allocate(arena)
+        val asked = arena.allocate(FLOCK_BYTES, Long.SIZE_BYTES.toLong())
+        asked.set(JAVA_SHORT, 0L, F_WRLCK)
+        val answer = retryingInterrupted({ state.errno() }) {
+            (fcntlLock.invokeWithArguments(state, fd, FcntlCommand.GETLK.code, asked) as Int).toLong()
+        }
+        // Let go of between the attempt and the question.
+        if (answer == -1L || asked.get(JAVA_SHORT, 0L) == F_UNLCK) return null
+        lockHolderOrNull(asked.get(JAVA_INT, FLOCK_PID))
     }
 
     /** Makes [path] a symlink holding [target]'s bytes as given, a trailing slash too: null once made, else why not. */

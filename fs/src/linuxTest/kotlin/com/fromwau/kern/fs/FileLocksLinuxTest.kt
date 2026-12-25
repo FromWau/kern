@@ -8,20 +8,26 @@ import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
 import kotlinx.cinterop.readBytes
 import com.fromwau.kern.path.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import platform.posix.FD_CLOEXEC
+import platform.posix.F_WRLCK
+import platform.posix.O_RDWR
 import platform.posix.F_GETFD
 import platform.posix.PATH_MAX
 import platform.posix.close
 import platform.posix.fcntl
+import platform.posix.flock
 import platform.posix.getpid
+import platform.posix.open
 import platform.posix.readlink
 
 class FileLocksLinuxTest {
@@ -46,6 +52,25 @@ class FileLocksLinuxTest {
             val busy = lockFile.tryLock().assertError<FileError.LockBusy>()
 
             assertEquals(getpid().toLong(), busy.holderPid)
+        }
+    }
+
+    @Test
+    fun `a holder whose lock belongs to its open file and to no process is not named`() {
+        lockFile.tryLock().assertSuccess().close()
+        val descriptor = open(lockFile.toString(), O_RDWR)
+        try {
+            val taken = memScoped {
+                val request = alloc<flock>()
+                request.l_type = F_WRLCK.convert()
+                request.l_pid = 0
+                fcntl(descriptor, F_OFD_SETLK, request.ptr)
+            }
+            assertEquals(0, taken)
+
+            assertEquals(null, lockFile.tryLock().assertError<FileError.LockBusy>().holderPid)
+        } finally {
+            close(descriptor)
         }
     }
 
@@ -94,3 +119,6 @@ class FileLocksLinuxTest {
         }
     }
 }
+
+// Kotlin/Native's headers leave it out.
+private const val F_OFD_SETLK = 37

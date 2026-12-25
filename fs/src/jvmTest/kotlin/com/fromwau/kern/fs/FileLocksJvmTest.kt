@@ -20,7 +20,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -67,7 +66,7 @@ class FileLocksJvmTest {
             val elapsed = started.elapsedNow()
             assertTrue(elapsed < GIVE_UP_BUDGET, "gave up after $elapsed, not on its own wait")
             val busy = outcome.assertError<FileError.LockBusy>()
-            assertNull(busy.holderPid)
+            assertEquals(holder.pid(), busy.holderPid)
             assertTrue(busy.waited >= DEFAULT_LOCK_WAIT, "waited ${busy.waited}")
         } finally {
             holder.destroyForcibly().waitFor()
@@ -75,14 +74,14 @@ class FileLocksJvmTest {
     }
 
     @Test
-    fun `tryLock behind another process is LockBusy naming no holder`() {
+    fun `tryLock behind another process is LockBusy naming that process`() {
         val marker = File(dir.toString(), "held")
         val holder = spawnHolder(lockFile, marker)
 
         try {
             awaitHeld(marker, holder)
 
-            val busy = FileError.LockBusy(lockFile, holderPid = null, waited = Duration.ZERO)
+            val busy = FileError.LockBusy(lockFile, holder.pid(), waited = Duration.ZERO)
             assertEquals(Err(busy), lockFile.tryLock())
         } finally {
             holder.destroyForcibly().waitFor()
@@ -222,7 +221,7 @@ class FileLocksJvmTest {
     }
 
     @Test
-    fun `a run temp another process claims under a fixed run id is RunTempClaimed naming no holder`() {
+    fun `a run temp another process claims under a fixed run id is RunTempClaimed naming that process`() {
         val base = BaseDirs(dir, dir / "c", dir / "d", dir / "s", dir / "k", tempHome = dir / "tmp")
         val app = base.forApp("app", Uuid.random()).assertSuccess()
         val runs = checkNotNull(app.temp.parentOrNull())
@@ -233,7 +232,7 @@ class FileLocksJvmTest {
         try {
             awaitHeld(marker, holder)
 
-            assertEquals(Err(FileError.RunTempClaimed(app.temp, holderPid = null)), app.withRunTemp { })
+            assertEquals(Err(FileError.RunTempClaimed(app.temp, holder.pid())), app.withRunTemp { })
         } finally {
             holder.destroyForcibly().waitFor()
         }
@@ -297,7 +296,7 @@ class FileLocksJvmTest {
     }
 
     @Test
-    fun `singleInstance behind another process whose pid file names a process gone names no holder`() {
+    fun `singleInstance behind another process names it though the pid file names a process gone`() {
         val app = BaseDirs.under(dir).forApp("app").assertSuccess()
         createDirectoriesRaw(app.state)
         val ended = ProcessBuilder(javaExecutable, "-version").redirectErrorStream(true).start()
@@ -310,7 +309,7 @@ class FileLocksJvmTest {
         try {
             awaitHeld(marker, holder)
 
-            val busy = FileError.LockBusy(app.state / ".mirror.lock", holderPid = null, waited = Duration.ZERO)
+            val busy = FileError.LockBusy(app.state / ".mirror.lock", holder.pid(), waited = Duration.ZERO)
             assertEquals(Err(busy), app.singleInstance("mirror"))
         } finally {
             holder.destroyForcibly().waitFor()
@@ -318,7 +317,7 @@ class FileLocksJvmTest {
     }
 
     @Test
-    fun `singleInstance behind another process whose pid file holds no pid names no holder`() {
+    fun `singleInstance behind another process names it though the pid file holds no pid`() {
         val app = BaseDirs.under(dir).forApp("app").assertSuccess()
         createDirectoriesRaw(app.state)
         (app.state / "mirror.pid").writeRaw("not a pid")
@@ -328,7 +327,7 @@ class FileLocksJvmTest {
         try {
             awaitHeld(marker, holder)
 
-            val busy = FileError.LockBusy(app.state / ".mirror.lock", holderPid = null, waited = Duration.ZERO)
+            val busy = FileError.LockBusy(app.state / ".mirror.lock", holder.pid(), waited = Duration.ZERO)
             assertEquals(Err(busy), app.singleInstance("mirror"))
         } finally {
             holder.destroyForcibly().waitFor()

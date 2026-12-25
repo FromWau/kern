@@ -329,9 +329,9 @@ public sealed interface FileError : ResultError {
      * how long the attempt waited, zero for [tryLock].
      *
      * [holderPid] names the holder: this process's own id when the holder is in this process, on every platform.
-     * Another process is named on native Linux and Apple. It is null on the JVM and Android, where a `FileChannel`
-     * cannot say who holds a lock, and on Windows native, which names no holder, except from [singleInstance], which
-     * then reads the pid from its pid file.
+     * Another process is named on native Linux and Apple, on the JVM, and on Node.js on Linux, unless its lock belongs
+     * to an open file rather than to the process, as kern's own lock on Node.js on Linux does. It is null on Android,
+     * on Windows and on Node.js elsewhere. Where it would be null, [singleInstance] reads the pid from its pid file.
      */
     public data class LockBusy(
         override val path: Path,

@@ -5,9 +5,37 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toNodeBuffer
 
-// Node has no rename that refuses a taken target, so a file is linked to its new name and unlinked from the old one;
-// a folder cannot be hard linked, and a link at the old name is one macOS's link() would follow.
+// Node's fs has no rename that refuses a taken target, so it is the system's own through node:ffi, where there is one.
 internal actual fun renameNoReplace(
+    from: Path,
+    to: Path,
+): NoReplaceRename {
+    val renamed = systemRenameNoReplace(from, to)
+    return if (renamed == NoReplaceRename.Unavailable) linkAndUnlink(from, to) else renamed
+}
+
+/** The system's rename that refuses a taken target, [NoReplaceRename.Unavailable] where there is none to call. */
+private fun systemRenameNoReplace(
+    from: Path,
+    to: Path,
+): NoReplaceRename {
+    nodeWindowsHere()?.let { windows ->
+        return when (val code = windows.renameNoReplace(windowsNameOf(from, windows), windowsNameOf(to, windows))) {
+            0 -> NoReplaceRename.Renamed
+            ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS -> NoReplaceRename.TargetTaken
+            else -> NoReplaceRename.Failed(windowsFailure(code, about = from))
+        }
+    }
+    val renames = nodeLibcOrNull?.renames ?: return NoReplaceRename.Unavailable
+    val errno = renames.renameNoReplace(from.toNodeBuffer(), to.toNodeBuffer())
+    return if (errno == 0) NoReplaceRename.Renamed else noReplaceFailure(errno) { errnoFailure(from, errno) }
+}
+
+/**
+ * [renameNoReplace] of a file, linked to its new name and unlinked from the old one: a folder cannot be hard linked,
+ * and a link at the old name is one macOS's `link()` would follow.
+ */
+private fun linkAndUnlink(
     from: Path,
     to: Path,
 ): NoReplaceRename {

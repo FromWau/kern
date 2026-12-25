@@ -52,9 +52,9 @@ internal fun tryOsLock(
         when {
             // Deleted again while it was opened by its name, so another claimant is at work on it.
             key == null -> OsLock.Busy(holderPid = null)
-            // A null tryLock means another process holds it. java.nio exposes no F_GETLK, so it cannot be named.
             opened.tryLock() != null -> held
-            else -> OsLock.Busy(holderPid = null)
+            // Another process holds it, so opening and closing the file once more drops no lock of this one.
+            else -> OsLock.Busy(holderPidOf(lockFile, key, followLinks))
         }
     } catch (_: OverlappingFileLockException) {
         // This JVM already holds it, under a spelling of the file that passed the in-process gate.
@@ -75,6 +75,16 @@ internal fun tryOsLock(
     }
     return outcome
 }
+
+/**
+ * The process that holds the lock on [lockFile], a link there followed only with [followLinks], or null where the
+ * system names none or the file is no longer the one [key] tells.
+ */
+internal expect fun holderPidOf(
+    lockFile: Path,
+    key: FileKey,
+    followLinks: Boolean,
+): Long?
 
 /** [lockFile] opened to be locked, again while it is replaced; throws [ReplacedMeanwhile] when that keeps happening. */
 private fun openLockFile(

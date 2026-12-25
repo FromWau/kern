@@ -145,7 +145,7 @@ private fun tryLock(
         if (errno == 0) return null
         return when (Errno.hereOrNull(errno)) {
             Errno.EINTR -> continue
-            Errno.EACCES, Errno.EAGAIN -> OsLock.Busy(holderPid = null)
+            Errno.EACCES, Errno.EAGAIN -> OsLock.Busy(lockHolderOrNull(lock.holder(fd)))
             else -> OsLock.Failed(errnoFailure(lockFile, errno))
         }
     }

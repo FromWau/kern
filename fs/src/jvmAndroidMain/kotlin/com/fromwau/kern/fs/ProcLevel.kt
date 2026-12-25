@@ -164,7 +164,10 @@ internal class ProcLevel(
     override fun renameNoReplace(
         from: OsString,
         to: OsString,
-    ): NoReplaceRename = inside.renameNoReplace(from, to)
+    ): NoReplaceRename = when (val renamed = inside.renameNoReplace(from, to)) {
+        is NoReplaceRename.Failed -> NoReplaceRename.Failed(renamed.failure.renamed(from = held.link, to = path))
+        else -> renamed
+    }
 
     override fun openAppend(
         name: OsString,

@@ -1,6 +1,5 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.host.Errno
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.cName
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -17,6 +16,3 @@ internal actual fun renameExclusiveAt(
 ): Int = memScoped {
     if (renameatx_np(folder, cName(from), folder, cName(to), RENAME_EXCL.toUInt()) == 0) 0 else errno
 }
-
-// renameatx_np answers ENOTSUP for a flag the file system does not take, which is already Unsupported.
-internal actual val renameFlagRefusal: Errno? = null

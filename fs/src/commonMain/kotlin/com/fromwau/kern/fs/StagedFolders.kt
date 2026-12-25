@@ -1,5 +1,9 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
@@ -25,11 +29,12 @@ import kotlin.time.Duration
  * For a folder of your app, [Writer.createDirectoryAtomically] builds the same way and keeps every name below its root.
  *
  * Something already at this path, a folder, a file or a link, is [FileError.AlreadyExists] before anything is made,
- * and so is one that appears while [build] runs, which is never replaced. The JVM and Android have no rename that
- * refuses an existing folder, so there an empty folder made between the last check and the rename is replaced, as it
- * is on Linux and Apple on a file system or kernel without an exclusive rename. While [build] runs, a claim
- * `.<name>.<id>.lock` beside the stage is held, so [Writer.discard] leaves the stage of a running build alone; the
- * claim file is removed with the stage. A stage left behind by a process killed during [build] is what [leftovers]
+ * and so is one that appears while [build] runs, which is never replaced. Android and WASI have no rename that refuses
+ * an existing folder, and Node has one only with `node:ffi`, so there an empty folder made between the last check and
+ * the rename is replaced, as it is on Linux and Apple on a file system or kernel without an exclusive rename.
+ *
+ * While [build] runs, a claim `.<name>.<id>.lock` beside the stage is held, so [Writer.discard] leaves the stage of a
+ * running build alone; the claim file is removed with the stage. A stage left behind by a process killed during [build] is what [leftovers]
  * finds as a [Leftover.StagedFolder].
  *
  * @param build fills the stage it is handed, whose path stays valid only while it runs, and returns the value this
@@ -162,6 +167,21 @@ internal sealed interface NoReplaceRename {
     data object Unavailable : NoReplaceRename
 
     data class Failed(val failure: Exception) : NoReplaceRename
+}
+
+/** What [errno] from a rename that refuses a taken target means, [failure] making the failure of any other. */
+internal fun noReplaceFailure(
+    errno: Int,
+    failure: () -> Exception,
+): NoReplaceRename {
+    val known = Errno.hereOrNull(errno)
+    // An old kernel, or a file system that does not take the flag, for which Linux answers EINVAL.
+    val isRefusedFlag = known?.cause == SystemCause.Unsupported || known == Errno.EINVAL && hostOs == HostOs.Linux
+    return when {
+        known == Errno.EEXIST -> NoReplaceRename.TargetTaken
+        isRefusedFlag -> NoReplaceRename.Unavailable
+        else -> NoReplaceRename.Failed(failure())
+    }
 }
 
 /** Renames [from] to [to] in one step that never replaces anything at [to]. */

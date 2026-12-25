@@ -90,6 +90,16 @@ class NodeWindowsCallsTest {
     }
 
     @Test
+    fun `a rename that refuses a taken name gives MoveFileExW no flag and reads the error right after`() {
+        val fake = fakeFfi("rename refused")
+
+        assertEquals(ERROR_ACCESS_DENIED, windows(fake).renameNoReplace("a", "b"))
+
+        assertEquals(listOf("MoveFileExW($WIDE_A, $WIDE_B, 0)", "GetLastError()"), callsAfterOpening(fake))
+        assertEquals(0, windows(fakeFfi("lock")).renameNoReplace("a", "b"))
+    }
+
+    @Test
     fun `an open Windows refuses answers its error from the very next call`() {
         val fake = fakeFfi("open refused")
 
@@ -296,6 +306,7 @@ private fun fakeFfi(scenario: String): JsAny = js(
             RtlNtStatusToDosError: (status) => status === 0xC0000055 ? 33 : 317,
             SetFileTime: 1,
             SetFileInformationByHandle: scenario.startsWith('rename refused') ? 0 : 1,
+            MoveFileExW: scenario.startsWith('rename refused') ? 0 : 1,
             CreateSymbolicLinkW: 1,
             CloseHandle: 1,
             LocalFree: BigInt(0),

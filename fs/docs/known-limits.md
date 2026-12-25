@@ -178,11 +178,11 @@ link leads to can then be written to or removed from, by a mirror into that `Wri
   the deepest. A tree nested deeper than the process may open files fails with the cause `TooManyOpenFiles`.
 - [Writer](writer.md#permissions-and-platforms) says more.
 
-**`createDirectoryAtomically` on the JVM, Android and Node.js** can replace an empty folder made at the path between
-the last check and the rename, since java.nio and Node.js have no rename that refuses one. A folder with entries, a
-file or a link there is `AlreadyExists`.
+**`createDirectoryAtomically` on Android, WASI and Node.js without `node:ffi`** can replace an empty folder made at the
+path between the last check and the rename, since they have no rename that refuses one. A folder with entries, a file
+or a link there is `AlreadyExists`.
 
-- Linux native refuses it, with `RENAME_NOREPLACE`.
+- Everywhere else the system's own rename refuses it, as `renameat2` does with `RENAME_NOREPLACE` on Linux.
 - The exception is Linux before 3.15, or a file system without that flag.
 
 **Names Windows reserves are not refused.** A path call refuses only a NUL, a name over 255 bytes and, on Windows, a

@@ -113,6 +113,9 @@ internal external interface NodeLibc : JsAny {
     /** The lock call, or null where this CPU has none, as on any but x64 and arm64. */
     val lock: LockCalls?
 
+    /** The rename that refuses a taken target, or null where kern knows none, as on a CPU but x64 and arm64. */
+    val renames: RenameCalls?
+
     /** The exact time calls, or null where this host and CPU have none, as on Windows. */
     val times: TimeCalls?
 
@@ -128,6 +131,21 @@ internal external interface LockCalls : JsAny {
      * whole process holds. Both are fcntl locks, which `lockf` and `fcntl` in other processes contend with too.
      */
     fun tryLock(fd: Int): Int
+
+    /**
+     * The process that holds the lock on the file open as [fd]: 0 for none by now, -1 for one that belongs to an open
+     * file, and 0 everywhere but on Linux, since macOS passes a variadic pointer as `node:ffi` cannot on arm64.
+     */
+    fun holder(fd: Int): Int
+}
+
+/** `renameat2` with `RENAME_NOREPLACE` on Linux and `renamex_np` with `RENAME_EXCL` on macOS. */
+internal external interface RenameCalls : JsAny {
+    /** Renames [from] to [to] in one step that refuses anything at [to]: 0 or the errno. */
+    fun renameNoReplace(
+        from: NodeBuffer,
+        to: NodeBuffer,
+    ): Int
 }
 
 /** `futimens` and `utimensat` of a time, leaving the access time as it is; each answers 0 or the errno. */
@@ -178,7 +196,8 @@ internal external interface AttributeRead : JsAny {
 
 // The process's own symbols come last: Node links the C library, glibc or musl, so they hold these calls on a Linux
 // that names its library otherwise. Only 64-bit CPUs get calls: there off_t, lockf's length, and size_t, an xattr
-// size, are BigInts, a timespec is two 64-bit numbers, and struct flock is 32 bytes with l_type at 0 and l_whence at 2.
+// size, are BigInts, a timespec is two 64-bit numbers, and struct flock is 32 bytes with l_type at 0, l_whence at 2 and
+// l_pid at 24. renameat2 goes through syscall, since musl does not wrap it.
 // fcntl is variadic, and on x64 and arm64 Linux a variadic pointer passes as a fixed one does. macOS's xattr calls take
 // two arguments more, and kern copies no attribute there, as its native build does not.
 private fun openLibc(
@@ -202,6 +221,12 @@ private fun openLibc(
             calls.getxattr = { arguments: ['buffer', 'buffer', 'buffer', 'int64'], return: 'int64' };
             calls.setxattr = { arguments: ['buffer', 'buffer', 'buffer', 'int64', 'int32'], return: 'int32' };
             calls.removexattr = { arguments: ['buffer', 'buffer'], return: 'int32' };
+            calls.syscall = {
+                arguments: ['int64', 'int64', 'buffer', 'int64', 'buffer', 'int64'],
+                return: 'int64',
+            };
+        } else {
+            calls.renamex_np = { arguments: ['buffer', 'buffer', 'uint32'], return: 'int32' };
         }
         let c = null;
         for (const library of [mac ? 'libSystem.B.dylib' : 'libc.so.6', null]) {
@@ -228,7 +253,9 @@ private fun openLibc(
         const errno = () => ffi.getInt32(c[errnoCall](), 0);
         // errno must be read by the very next ffi call: JS work between replaced it 30 times in 300,000 on Node 26.15.
         const failed = (result) => result === 0 ? 0 : errno();
-        const F_OFD_SETLK = 37, F_WRLCK = 1, F_TLOCK = 2;
+        const F_OFD_GETLK = 36, F_OFD_SETLK = 37, F_WRLCK = 1, F_UNLCK = 2, F_TLOCK = 2;
+        const RENAME_NOREPLACE = 1, RENAME_EXCL = 4;
+        const renameat2 = process.arch === 'arm64' ? 276 : 316;
         const wholeFile = () => {
             const flock = Buffer.alloc(32);
             flock.writeInt16LE(F_WRLCK, 0);
@@ -237,6 +264,16 @@ private fun openLibc(
         const tryLock = linux
             ? (fd) => failed(c.fcntl(fd, F_OFD_SETLK, wholeFile()))
             : (fd) => failed(c.lockf(fd, F_TLOCK, BigInt(0)));
+        const holder = (fd) => {
+            if (!linux) return 0;
+            const asked = wholeFile();
+            if (c.fcntl(fd, F_OFD_GETLK, asked) !== 0 || asked.readInt16LE(0) === F_UNLCK) return 0;
+            return asked.readInt32LE(24);
+        };
+        const renameNoReplace = linux
+            ? (from, to) => failed(Number(c.syscall(BigInt(renameat2), BigInt(here), cPath(from), BigInt(here),
+                cPath(to), BigInt(RENAME_NOREPLACE))))
+            : (from, to) => failed(c.renamex_np(cPath(from), cPath(to), RENAME_EXCL));
         // A null buffer of size 0 asks for the size a read needs.
         const read = (call) => {
             const size = call(null, BigInt(0));
@@ -250,7 +287,8 @@ private fun openLibc(
         return {
             denied: false,
             calls: {
-                lock: wide ? { tryLock } : null,
+                lock: wide ? { tryLock, holder } : null,
+                renames: exact ? { renameNoReplace } : null,
                 times: !exact ? null : {
                     futimens: (fd, seconds, nanos) => failed(c.futimens(fd, times(seconds, nanos))),
                     utimensat: (path, seconds, nanos) =>

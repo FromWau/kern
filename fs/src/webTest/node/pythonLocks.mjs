@@ -114,7 +114,7 @@ async function startPython() {
         python.kill('SIGKILL');
         rmSync(folder, { recursive: true, force: true });
         const fail = () => { throw new Error(`python3 ${start.failure}`); };
-        return { isMissing: start.missing === true, take: fail, free: () => {} };
+        return { isMissing: start.missing === true, pid: 0, take: fail, free: () => {} };
     }
     for (const kept of [python, python.stdin, python.stdout, python.stderr]) kept.unref();
 
@@ -136,7 +136,7 @@ async function startPython() {
         if (told.startsWith('failed')) throw new Error(`python3 ${told}`);
         return told;
     };
-    return { isMissing: false, take: ask, free: () => { ask(''); } };
+    return { isMissing: false, pid: python.pid, take: ask, free: () => { ask(''); } };
 }
 
 // Kotlin starts Node once before each run only to list the tests, told so by this argument for Wasm and this module for

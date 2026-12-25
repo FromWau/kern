@@ -292,16 +292,7 @@ internal fun renameNoReplaceAt(
 internal fun noReplaceFailure(
     errno: Int,
     about: Path,
-): NoReplaceRename {
-    val known = Errno.hereOrNull(errno)
-    return when {
-        known == Errno.EEXIST -> NoReplaceRename.TargetTaken
-        // An old kernel, or a file system that does not take the flag.
-        known?.cause == SystemCause.Unsupported || known != null && known == renameFlagRefusal ->
-            NoReplaceRename.Unavailable
-        else -> NoReplaceRename.Failed(errnoFailure(about, errno))
-    }
-}
+): NoReplaceRename = noReplaceFailure(errno) { errnoFailure(about, errno) }
 
 /** Renames [from] to [to] in the folder open as [folder] in one step that refuses a taken [to]: 0, or the errno. */
 internal expect fun renameExclusiveAt(
@@ -309,6 +300,3 @@ internal expect fun renameExclusiveAt(
     from: OsString,
     to: OsString,
 ): Int
-
-/** The errno besides the [SystemCause.Unsupported] ones with which [renameExclusiveAt] refuses its flag, if any. */
-internal expect val renameFlagRefusal: Errno?

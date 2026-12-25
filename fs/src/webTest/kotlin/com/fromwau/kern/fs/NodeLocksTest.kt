@@ -39,19 +39,21 @@ class NodeLocksTest {
         holder = started
         waitForReady()
 
-        assertEquals(Err(FileError.LockBusy(lockFile, holderPid = null, waited = Duration.ZERO)), lockFile.tryLock())
+        val named = started.pid.toLong().takeIf { hostOs == HostOs.Linux }
+        assertEquals(Err(FileError.LockBusy(lockFile, named, waited = Duration.ZERO)), lockFile.tryLock())
 
         assertTrue(started.kill("SIGKILL"))
         lockFile.tryLockAfterHolderEnds().close()
     }
 
     @Test
-    fun `a lock held by a Python process is LockBusy`() {
+    fun `a lock held by a Python process is LockBusy and on Linux names it`() {
         if (pythonLocks.isMissing) return println(NO_PYTHON)
         lockFile.tryLock().assertSuccess().close()
         assertEquals("taken", pythonLocks.take(lockFile.toString()))
 
-        assertEquals(Err(FileError.LockBusy(lockFile, holderPid = null, waited = Duration.ZERO)), lockFile.tryLock())
+        val named = pythonLocks.pid.toLong().takeIf { hostOs == HostOs.Linux }
+        assertEquals(Err(FileError.LockBusy(lockFile, named, waited = Duration.ZERO)), lockFile.tryLock())
     }
 
     @Test
@@ -151,6 +153,8 @@ private const val NODE_HOLDER_WINDOWS = """
 """
 
 private external interface ChildProcess : JsAny {
+    val pid: Int
+
     fun kill(signal: String): Boolean
 }
 
@@ -168,6 +172,8 @@ private fun spawnNodeHolder(
 private external interface PythonLocks : JsAny {
     /** Whether there is no `python3` here. */
     val isMissing: Boolean
+
+    val pid: Int
 
     /** Lets go of the lock it holds, then "taken" once it holds the one on [file], or "busy" where it is refused. */
     @IgnorableReturnValue
