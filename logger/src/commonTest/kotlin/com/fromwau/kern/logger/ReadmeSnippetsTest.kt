@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
@@ -7,6 +9,8 @@ import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.eventually
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -161,15 +165,16 @@ class ReadmeSnippetsTest {
         assertEquals(SinkError.Lost(3), errors["remote"]?.last())
     }
 
-    /** Stands in for an HTTP client whose server is busy at the first call and refuses every body with "bad" in it. */
+    /** An HTTP client whose server is [busy] until told otherwise, and then refuses every body with "bad" in it. */
     private class StatusClient {
+        val busy = AtomicBoolean(true)
         val bodies = mutableListOf<List<String>>()
         val stored = mutableListOf<String>()
 
         fun post(messages: List<String>): Int {
             bodies += messages
             return when {
-                bodies.size == 1 -> 503
+                busy.load() -> 503
                 "bad" in messages -> 400
                 else -> 200.also { stored += messages }
             }
@@ -205,6 +210,7 @@ class ReadmeSnippetsTest {
         // Busy, so the entry waits to be tried again.
         assertTrue(Log.awaitFlushed() is Ok)
         show(installed.health.value)
+        client.busy.store(false)
         assertEquals(Err(FlushError.Lost(mapOf("remote" to 1L), emptyMap())), Log.awaitFlushed())
         show(installed.health.value)
         log.i { "good" }
@@ -247,6 +253,7 @@ class ReadmeSnippetsTest {
         listOf("good 1", "bad", "good 2").forEach { log.i { it } }
         // Busy, so the entries wait to be tried again.
         assertTrue(Log.awaitFlushed() is Ok)
+        client.busy.store(false)
         assertEquals(Err(FlushError.Lost(mapOf("remote" to 1L), emptyMap())), Log.awaitFlushed())
         assertEquals(installed.closeFailed(SinkError.Lost(1)), Log.awaitClosed())
 

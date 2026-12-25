@@ -596,19 +596,28 @@ class ThreadedTest {
 
     @Test
     fun `close running out of time drops what a slow sink still has queued`() = runTest {
-        val slow = Recorder(name = "slow", onWrite = { val _ = runBlockingOrNull { delay(200.milliseconds) } })
+        val release = CompletableDeferred<Unit>()
+        val slow = Recorder(
+            name = "slow",
+            onWrite = {
+                if (it.message == "entry 1") {
+                    val _ = runBlockingOrNull { release.await() }
+                }
+            },
+        )
         val installed = logger.addOrFail(slow)
         repeat(5) { logger.tag("app").i { "entry $it" } }
+        eventually { slow.attempts == 2 }
 
-        // Midway between the second write and the third, so a slow runner's late start still finishes one.
-        val closed = withContext(Dispatchers.Default) { installed.close(500.milliseconds) }
+        val closed = withContext(Dispatchers.Default) { installed.close(100.milliseconds) }
 
         val timedOut = closed.assertError<CloseError>().errors.getValue(installed.name).single() as SinkError.TimedOut
-        val pending = timedOut.pending
-        assertTrue(pending in 2..4, "$pending pending")
-        eventually { installed.queued == 0 }
-        assertEquals(5L, slow.messages.size + installed.health.value.dropped)
-        assertEquals(pending - 1L, installed.health.value.dropped, "all but the write still running")
+        assertEquals(4, timedOut.pending)
+        release.complete(Unit)
+        eventually { installed.queued == 0 && "entry 1" in slow.messages }
+        // The logger's own entry about the drop may follow them.
+        assertEquals(listOf("entry 0", "entry 1"), slow.messages.take(2))
+        assertEquals(3L, installed.health.value.dropped, "all but the write still running")
     }
 
     @Test
