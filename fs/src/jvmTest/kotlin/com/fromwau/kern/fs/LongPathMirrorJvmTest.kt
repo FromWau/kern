@@ -63,7 +63,5 @@ class LongPathMirrorJvmTest {
     private companion object {
         /** Enough folders of 200 bytes each to take a path well past [PATH_MAX_BYTES]. */
         const val LEVELS = 25
-
-        const val PATH_MAX_BYTES = 4096
     }
 }

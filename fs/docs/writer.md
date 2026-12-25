@@ -493,9 +493,9 @@ when each one comes.
 - Windows keeps no such permissions, so there a private writer is a shared one. By default, Windows' own rules on a
   user's profile, which holds `%APPDATA%` and `%LOCALAPPDATA%`, let in only that user, `SYSTEM` and the Administrators,
   so files kern's base directories hold are private there all the same.
-- Native Linux, macOS and iOS, and the JVM and Android with `/proc` mounted, hold each folder on the way open and work
+- Native Linux, macOS and iOS, the JVM, and Android with `/proc` mounted, hold each folder on the way open and work
   in it, so a folder swapped for a link while a call runs is never entered.
-- Windows, Node.js and WASI, and the JVM and Android without `/proc`, reach each folder by its path and check it just
+- Windows, Node.js and WASI, and Android without `/proc`, reach each folder by its path and check it just
   before use. A folder swapped for a link in that moment is followed, and what the link leads to can be written to or
   removed from.
 - Linux and Android hold a writer's root open as a path alone, with `O_PATH`, so a root its owner may write and enter

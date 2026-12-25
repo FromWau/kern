@@ -2,7 +2,9 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.fs.test.mkfifo
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -107,9 +109,11 @@ class FileLocksJvmTest {
 
             val pid = ProcessHandle.current().pid()
             assertEquals(Err(FileError.LockBusy(other, pid, waited = Duration.ZERO)), busy)
-            // Closing any descriptor of the file would have dropped the first lock.
-            val inode = checkNotNull(fileKeyOrNull(lockFile)).inode
-            assertTrue(File("/proc/locks").readLines().any { " $pid " in it && ":$inode " in it })
+            // Closing any descriptor of the file would have dropped the first lock, which only Linux lists.
+            if (hostOs == HostOs.Linux) {
+                val inode = checkNotNull(fileKeyOrNull(lockFile)).inode
+                assertTrue(File("/proc/locks").readLines().any { " $pid " in it && ":$inode " in it })
+            }
         }
     }
 

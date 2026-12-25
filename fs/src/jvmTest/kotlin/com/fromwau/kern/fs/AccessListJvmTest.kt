@@ -8,5 +8,5 @@ class AccessListJvmTest : AccessListContract() {
         path: Path,
         name: String,
         value: ByteArray,
-    ): Boolean = FfmFiles.calls().attributesOf(path).set(OsString(name), value)
+    ): Boolean = FfmFiles.calls().attributes?.of(path)?.set(OsString(name), value) ?: false
 }

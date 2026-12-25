@@ -161,7 +161,7 @@ shows [the recipe](../logger/README.md#console-sinks).
 | `Inaccessible(cause, exception)` | the path may not be looked up                                            |
 | `InvalidRelativePath`, `Escapes` | a `NameRefused`: a `name` a sink's `Writer` refuses, or a link out of it |
 | `FolderReplaced`                 | the folder of a sink's `Writer` was moved, deleted or replaced           |
-| `Unsupported`                    | the JVM is [not on Linux, or denies native access](#platform-notes)      |
+| `Unsupported`                    | the JVM is [on Windows, or denies native access](#platform-notes)      |
 
 `cause` is a `SystemCause` such as `Denied` or `NoSpace`. It is typed only where the platform says so without its
 message being read. Otherwise it is `Other`, with the platform's own exception in `exception`.
@@ -316,7 +316,7 @@ Writing them again can fail, as any write can. That is a failure of the sink lik
 
 ## Platform notes
 
-**The JVM needs Linux.** A JVM on macOS or Windows fails every write with `FileError.Unsupported`.
+**The JVM needs Linux or macOS.** A JVM on Windows fails every write with `FileError.Unsupported`.
 
 **The JVM's native access.** `kern:fs` calls the C library through the JDK's foreign function API. Run your app with
 `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access: ALL-UNNAMED` in an executable jar's manifest.

@@ -13,10 +13,10 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-// The one fs-test test CI runs on the JVM off Linux, where every other one needs a scratch folder fs cannot make.
+// The one fs-test test CI runs on the JVM on Windows, where every other one needs a scratch folder fs cannot make.
 @OptIn(InternalKernApi::class)
 class LinuxOnlyJvmTest {
-    // java.nio, not kern: off Linux every kern file call answers Unsupported.
+    // java.nio, not kern: on Windows every kern file call answers Unsupported.
     private val dir = Files.createTempDirectory("kern-linux-only")
 
     @AfterTest
@@ -25,11 +25,11 @@ class LinuxOnlyJvmTest {
     }
 
     @Test
-    fun `a symlink is made on Linux and answers Unsupported NotLinux on any other system`() {
+    fun `a symlink is made on Linux and macOS and answers Unsupported NotLinux on any other system`() {
         val link = Path(dir.resolve("link").toString())
 
         val expected = when (hostOs) {
-            HostOs.Linux -> Ok(Unit)
+            HostOs.Linux, HostOs.Apple.MacOs -> Ok(Unit)
             else -> Err(FileError.Unsupported(link, NativeUnavailable.NotLinux))
         }
         assertEquals(expected, link.symlinkTo(Path("a.txt")))

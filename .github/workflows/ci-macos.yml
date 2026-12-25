@@ -36,9 +36,8 @@ jobs:
           warm-up-args: -Pkern.appleTargets=true -Pkern.mingwTarget=true -Pkern.linuxArm64Target=true
 
   # kern:exec starts children on x86_64 Linux alone, and builds its JVM jar's helper with an x86_64 musl-gcc.
-  # fs and everything built on it, fs-test, fs-coroutines, logger-file and permissions, and socket answer
-  # Unsupported(NotLinux) here, so each runs only its LinuxOnlyJvmTest, which pins that; fs runs the tests of its
-  # macOS calls too, which nothing in fs makes yet.
+  # socket answers Unsupported(NotLinux) here, so it runs only its LinuxOnlyJvmTest, which pins that. So does
+  # fs-coroutines, whose JVM side has no watch of the system's here yet.
   jvm:
     name: JVM (macOS arm64)
     needs: warm-up
@@ -52,13 +51,8 @@ jobs:
           -x :exec:jvmTest -x :exec:jvmTestOnTarget
           -x :exec-coroutines:jvmTest -x :exec-coroutines:jvmTestOnTarget
           -x :exec-test:jvmTest -x :exec-test:jvmTestOnTarget
-          -x :fs:jvmTestOnTarget -x :fs-test:jvmTestOnTarget -x :fs-coroutines:jvmTestOnTarget
-          -x :logger-file:jvmTestOnTarget -x :permissions:jvmTestOnTarget -x :socket:jvmTestOnTarget
-          :fs:jvmTest --tests '*.LinuxOnlyJvmTest' --tests '*.PosixCallsJvmTest' --tests '*.MacLayoutJvmTest'
-          :fs-test:jvmTest --tests '*.LinuxOnlyJvmTest'
+          -x :fs-coroutines:jvmTestOnTarget -x :socket:jvmTestOnTarget
           :fs-coroutines:jvmTest --tests '*.LinuxOnlyJvmTest'
-          :logger-file:jvmTest --tests '*.LinuxOnlyJvmTest'
-          :permissions:jvmTest --tests '*.LinuxOnlyJvmTest'
           :socket:jvmTest --tests '*.LinuxOnlyJvmTest'
           --continue
       - uses: actions/upload-artifact@v7

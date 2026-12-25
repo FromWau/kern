@@ -191,7 +191,7 @@ name that is not WTF-8. A `Writer` call given a `name: String` also refuses half
 or `a.` goes to Windows as written.
 
 **The JVM on Windows has no file calls.** Every call with a `Result` answers `Unsupported` with `why`
-`NotLinux`. Use Windows native or Node.js there.
+`NotLinux`. Use Windows native or Node.js there. On Linux and macOS the JVM calls the C library as native does.
 
 ## Names that are not UTF-8
 

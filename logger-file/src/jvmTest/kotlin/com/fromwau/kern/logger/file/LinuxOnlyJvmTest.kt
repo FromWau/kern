@@ -15,10 +15,10 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-// The one logger-file test CI runs on the JVM off Linux, where kern:fs opens no file.
+// The one logger-file test CI runs on the JVM on Windows, where kern:fs opens no file.
 @OptIn(InternalKernApi::class)
 class LinuxOnlyJvmTest {
-    // java.nio, not kern: off Linux every kern file call answers Unsupported.
+    // java.nio, not kern: on Windows every kern file call answers Unsupported.
     private val dir = Files.createTempDirectory("kern-linux-only")
 
     @AfterTest
@@ -27,7 +27,7 @@ class LinuxOnlyJvmTest {
     }
 
     @Test
-    fun `a write lands on Linux and is dropped as Unsupported NotLinux on any other system`() {
+    fun `a write lands on Linux and macOS and is dropped as Unsupported NotLinux on any other system`() {
         val file = Path(dir.resolve("app.log").toString())
         val sink = FileSink(file)
 
@@ -35,7 +35,7 @@ class LinuxOnlyJvmTest {
         val _ = sink.close()
 
         val expected = when (hostOs) {
-            HostOs.Linux -> Ok(Unit)
+            HostOs.Linux, HostOs.Apple.MacOs -> Ok(Unit)
             else -> Err(SinkError.Dropped(FileError.Unsupported(file, NativeUnavailable.NotLinux)))
         }
         assertEquals(expected, written)

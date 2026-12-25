@@ -1,7 +1,6 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -73,14 +72,14 @@ public data class FileInfo(
  * send("AUTH EXTERNAL ${hex(uid.toString())}")
  * ```
  *
- * Linux and Apple ask `geteuid`, and Android `Os.geteuid`. The JVM reads the owner of Linux's `/proc/self`, the
- * effective uid too; elsewhere, as on macOS, the JDK's `UnixSystem`, the real uid, the same unless the JVM was
- * started setuid.
+ * Linux and Apple ask `geteuid`, as the JVM does on macOS, and Android `Os.geteuid`. The JVM on Linux reads the owner
+ * of `/proc/self`, the effective uid too. A JVM on macOS that denies native access asks the JDK's `UnixSystem`, for the
+ * real uid, the same unless the JVM was started setuid.
  *
  * @return the uid, 0 for root, as the unsigned 32-bit number the system keeps. Null on Windows, native or JVM, where
- *   a user is a SID rather than a number, and on a JVM off Linux without the `jdk.security.auth` module.
+ *   a user is a SID rather than a number.
  */
-public fun currentUserId(): Long? = effectiveUserId
+public expect fun currentUserId(): Long?
 
 /** [info] of [path] from the platform's own lookup, following symlinks, throwing why it could not be read. */
 internal expect fun fileInfoAt(path: Path): FileInfo

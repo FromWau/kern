@@ -3,16 +3,24 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.ffm.LINUX_O_PATH
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.host.Errno
-import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 
-internal actual val systemLinkOwners: LinkOwners? = HeldLinks
+// macOS has no O_PATH to hold a link by, so it is looked up by its path, as native does there.
+internal actual val systemLinkOwners: LinkOwners? = if (hostOs is HostOs.Apple) linksByPath else HeldLinks
+
+private val linksByPath: LinkOwners
+    get() = LinkOwnersByPath(
+        own = { FfmFiles.calls().posix.statusOf(it, followLinks = false).toEntryOwner() },
+        followed = { FfmFiles.calls().posix.statusOf(it, followLinks = true).toEntryOwner() },
+    )
 
 /** [LinkOwners] from the link held open, in the folder it was opened in, which no other program can replace. */
 private object HeldLinks : LinkOwners {
-    override val me: Long? get() = effectiveUserId
+    override val me: Long? get() = currentUserId()
 
     override fun linkAt(path: Path): OwnedLink? {
         val calls = FfmFiles.calls().posix

@@ -2,7 +2,9 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
@@ -255,6 +257,7 @@ class FileReadsJvmTest {
 
     @Test
     fun `a deleted file read through its proc fd link is read by a judged read`() {
+        assumeTrue(hostOs == HostOs.Linux, "only Linux has /proc")
         val file = (dir / "a.txt").writeRaw("abc")
 
         FileInputStream(file.toString()).use {

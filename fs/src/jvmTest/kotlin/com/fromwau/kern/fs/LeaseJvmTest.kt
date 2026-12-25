@@ -2,6 +2,8 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.libcHandle
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
@@ -19,6 +21,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimedValue
 import kotlin.time.measureTimedValue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 
 /** Reads and writes of a file under another open's write lease, which the kernel holds back until the holder lets go. */
 class LeaseJvmTest {
@@ -61,6 +64,7 @@ class LeaseJvmTest {
         file: Path,
         block: () -> T,
     ): TimedValue<T> {
+        assumeTrue(hostOs == HostOs.Linux, "only Linux has leases")
         // The kernel tells the holder by SIGIO, which would otherwise end this process.
         val previous = signal.invokeWithArguments(SIGIO, SIG_IGN) as MemorySegment
         try {

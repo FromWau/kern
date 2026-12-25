@@ -19,10 +19,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
 
-// The one fs-coroutines test CI runs on the JVM off Linux, where every other one needs a scratch folder fs cannot make.
+// The one fs-coroutines test CI runs on the JVM on Windows, where every other one needs a scratch folder fs cannot make.
 @OptIn(InternalKernApi::class)
 class LinuxOnlyJvmTest {
-    // java.nio, not kern: off Linux every kern file call answers Unsupported.
+    // java.nio, not kern: on Windows every kern file call answers Unsupported.
     private val dir = Files.createTempDirectory("kern-linux-only")
 
     @AfterTest
@@ -31,7 +31,7 @@ class LinuxOnlyJvmTest {
     }
 
     @Test
-    fun `a watch reads the text on Linux and answers Unsupported NotLinux on any other system`() = runTest {
+    fun `a watch reads the text on Linux and macOS and answers Unsupported NotLinux on any other system`() = runTest {
         val file = Path(dir.resolve("a.txt").apply { writeText("a") }.toString())
 
         val first = withTimeout(60.seconds) {
@@ -39,7 +39,7 @@ class LinuxOnlyJvmTest {
         }
 
         val expected = when (hostOs) {
-            HostOs.Linux -> Ok("a")
+            HostOs.Linux, HostOs.Apple.MacOs -> Ok("a")
             else -> Err(FileError.Unsupported(file, NativeUnavailable.NotLinux))
         }
         assertEquals(expected, first)

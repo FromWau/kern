@@ -5,7 +5,10 @@ package com.fromwau.kern.host
  * would fix it.
  */
 public enum class NativeUnavailable {
-    /** The JVM runs on a system other than Linux, where kern calls no C library from the JVM. Run it on Linux. */
+    /**
+     * The JVM runs on a system where kern does not make this call from the JVM. Files work on Linux and macOS, sockets
+     * and child processes on Linux alone.
+     */
     NotLinux,
 
     /**

@@ -300,9 +300,9 @@ on a platform.
   decides what runs.
 - `currentUserId()` is the effective uid, the user `ownedByMe` compares the owner with. It is what D-Bus `EXTERNAL`
   authentication and a polkit `unix-user` subject ask for.
-- `currentUserId()` is `geteuid` on Linux and `Os.geteuid` on Android. The JVM reads the owner of Linux's
-  `/proc/self`, the effective uid too. Off Linux, as on macOS, it asks the JDK's `UnixSystem`, which reads `getuid`,
-  the same uid unless the JVM was started setuid; there it is null without the `jdk.security.auth` module.
+- `currentUserId()` is `geteuid` on Linux and Apple, the JVM on macOS included, and `Os.geteuid` on Android. The JVM
+  on Linux reads the owner of `/proc/self`, the effective uid too. A JVM on macOS that denies native access asks the
+  JDK's `UnixSystem`, which reads `getuid`, the same uid unless the JVM was started setuid.
 - `currentUserId()` is null on Windows, where a user is a SID rather than a number.
 
 **`info()` by platform:**

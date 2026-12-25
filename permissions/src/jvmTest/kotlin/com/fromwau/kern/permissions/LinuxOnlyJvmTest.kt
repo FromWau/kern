@@ -14,10 +14,10 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-// The one permissions test CI runs on the JVM off Linux, where the record lives in a file kern:fs cannot write.
+// The one permissions test CI runs on the JVM on Windows, where the record lives in a file kern:fs cannot write.
 @OptIn(InternalKernApi::class)
 class LinuxOnlyJvmTest {
-    // java.nio, not kern: off Linux every kern file call answers Unsupported.
+    // java.nio, not kern: on Windows every kern file call answers Unsupported.
     private val dir = Files.createTempDirectory("kern-linux-only")
 
     @AfterTest
@@ -26,7 +26,7 @@ class LinuxOnlyJvmTest {
     }
 
     @Test
-    fun `forget writes the record on Linux and answers Unsupported NotLinux on any other system`() {
+    fun `forget writes the record on Linux and macOS and answers Unsupported NotLinux on any other system`() {
         val root = Path(dir.toString())
         val dirs = AppDirs(
             config = root / "config",
@@ -38,7 +38,7 @@ class LinuxOnlyJvmTest {
         val permissions = SystemPermissions(dirs, ask = { Consent.Deny })
 
         val expected = when (hostOs) {
-            HostOs.Linux -> Ok(Unit)
+            HostOs.Linux, HostOs.Apple.MacOs -> Ok(Unit)
             else -> Err(FileError.Unsupported(dirs.config / "permissions.json", NativeUnavailable.NotLinux))
         }
         assertEquals(expected, permissions.forget(Permission.Camera))

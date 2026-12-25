@@ -13,10 +13,10 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-// The one fs test CI runs on the JVM off Linux, where every other fs test needs a scratch folder fs cannot make.
+// The one fs test CI runs on the JVM on Windows, where every other fs test needs a scratch folder fs cannot make.
 @OptIn(InternalKernApi::class)
 class LinuxOnlyJvmTest {
-    // java.nio, not kern: off Linux every kern file call answers Unsupported.
+    // java.nio, not kern: on Windows every kern file call answers Unsupported.
     private val dir = Files.createTempDirectory("kern-linux-only")
 
     @AfterTest
@@ -25,11 +25,11 @@ class LinuxOnlyJvmTest {
     }
 
     @Test
-    fun `a read answers the text on Linux and Unsupported NotLinux on any other system`() {
+    fun `a read answers the text on Linux and macOS and Unsupported NotLinux on any other system`() {
         val file = Path(dir.resolve("a.txt").apply { writeText("a") }.toString())
 
         val expected = when (hostOs) {
-            HostOs.Linux -> Ok("a")
+            HostOs.Linux, HostOs.Apple.MacOs -> Ok("a")
             else -> Err(FileError.Unsupported(file, NativeUnavailable.NotLinux))
         }
         assertEquals(expected, file.readText())

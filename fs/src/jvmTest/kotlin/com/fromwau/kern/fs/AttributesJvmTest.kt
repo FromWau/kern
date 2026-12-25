@@ -26,7 +26,8 @@ class AttributesJvmTest {
 
     /** Runs [block] on a file carrying an attribute, on Linux, the one system whose JVM looks, where it takes one. */
     private fun withAttribute(block: (Path) -> Unit) {
-        assumeTrue(System.getProperty("os.name") == "Linux", "the JVM looks for attributes on Linux only")
+        val calls = FfmFiles.calls().attributes
+        assumeTrue(calls != null, "fs copies attributes on Linux only")
         val file = (dir / "a.toml").writeRaw("old")
         assumeTrue(file.setAttribute(), "$dir takes no user attribute")
         block(file)
@@ -57,12 +58,12 @@ class AttributesJvmTest {
     @Test
     fun `an Auto write keeps an attribute whose name is not UTF-8 byte for byte`() = withAttribute { file ->
         val name = OsString.fromSystemBytes("user.k".encodeToByteArray() + byteArrayOf(-1))
-        val attributes = FfmFiles.calls().attributesOf(file)
+        val attributes = checkNotNull(FfmFiles.calls().attributes).of(file)
         assertTrue(attributes.set(name, byteArrayOf(4)))
 
         assertEquals(Ok(WriteWay.Renamed), file.writeText("new").way())
 
-        val copy = FfmFiles.calls().attributesOf(file)
+        val copy = checkNotNull(FfmFiles.calls().attributes).of(file)
         val kept = checkNotNull(copy.names()).filterNot { it.startsWithText("security.") }
         assertEquals(setOf(OsString("user.$ATTRIBUTE"), name), kept.toSet())
         assertContentEquals(byteArrayOf(4), copy.value(name))

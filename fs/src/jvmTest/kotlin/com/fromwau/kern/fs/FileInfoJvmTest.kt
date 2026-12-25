@@ -1,7 +1,6 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.fs.test.mkfifo
-import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import java.nio.file.FileSystems
@@ -154,7 +153,7 @@ class FileInfoJvmTest {
         path: Path,
         vararg options: LinkOption,
     ): FileInfo {
-        assumeTrue(effectiveUserId != null, "this runtime cannot name its uid")
+        assumeTrue(currentUserId() != null, "this runtime cannot name its uid")
         val unix = Files.readAttributes(Paths.get(path.toString()), "unix:*", *options)
         val mode = unix.getValue("mode") as Int
         return FileInfo(
@@ -163,7 +162,7 @@ class FileInfoJvmTest {
             modifiedAt = (unix.getValue("lastModifiedTime") as FileTime).toKotlinInstant(),
             changedAt = (unix.getValue("ctime") as FileTime).toKotlinInstant(),
             permissions = Permissions(mode and 0b111_111_111_111),
-            ownedByMe = (unix.getValue("uid") as Int).toUInt().toLong() == effectiveUserId,
+            ownedByMe = (unix.getValue("uid") as Int).toUInt().toLong() == currentUserId(),
             links = unix.getValue("nlink") as Int,
         )
     }

@@ -199,7 +199,7 @@ These differ by platform. Check them when a test passes on one target and fails 
   there. Every other platform sets its time.
 - **Windows native** keeps only whether the owner may write. `chmod` sets that as the file's read-only flag.
 - Making a symlink on Windows needs Developer Mode or the right to make links.
-- **The JVM makes files on Linux only.** On Windows `scratchDir()` throws, and every other helper answers
+- **The JVM makes files on Linux and macOS.** On Windows `scratchDir()` throws, and every other helper answers
   `Unsupported` with `why` `NotLinux`.
 - **Node.js is tested on Linux and Windows.** A browser makes no files: every helper answers `Unsupported` there.
 - **WASI** works in the folders the host pre-opened, so pre-open the temp folder `scratchDir()` uses. It has no

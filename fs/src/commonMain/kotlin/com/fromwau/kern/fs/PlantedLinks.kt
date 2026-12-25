@@ -2,7 +2,6 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
-import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
@@ -70,7 +69,7 @@ internal class LinkOwnersByPath(
     private val followed: (Path) -> EntryOwner,
     private val readTarget: (Path) -> OsString = ::readLinkTarget,
 ) : LinkOwners {
-    override val me: Long? get() = effectiveUserId
+    override val me: Long? get() = currentUserId()
 
     override fun ownKeyAt(path: Path): FileKey = own(path).key
 

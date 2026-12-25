@@ -2,8 +2,8 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.Path
-import com.fromwau.kern.test.support.linuxNumber
 import java.io.File
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.MemorySegment
@@ -86,7 +86,7 @@ internal fun otherGroupOrNull(): Int? = runCatching {
 /** What the running C library says for [errno], so a test of kern's messages holds for glibc and musl alike. */
 internal fun systemMessage(errno: Errno): String {
     val strerror = libcHandle("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT))
-    val message = strerror.invokeWithArguments(errno.linuxNumber) as MemorySegment
+    val message = strerror.invokeWithArguments(checkNotNull(errno.valueHere())) as MemorySegment
     return message.reinterpret(Long.MAX_VALUE).getString(0)
 }
 

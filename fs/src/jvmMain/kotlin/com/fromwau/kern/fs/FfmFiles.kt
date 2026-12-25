@@ -1,89 +1,20 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.ffm.CapturedErrno
-import com.fromwau.kern.ffm.cString
-import com.fromwau.kern.ffm.libcHandle
-import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.NativeUnavailable
-import com.fromwau.kern.host.nativeUnavailableHere
-import com.fromwau.kern.host.valueHere
-import java.lang.foreign.Arena
-import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.MemorySegment
-import java.lang.foreign.ValueLayout.ADDRESS
-import java.lang.foreign.ValueLayout.JAVA_BYTE
-import java.lang.foreign.ValueLayout.JAVA_INT
-import java.lang.foreign.ValueLayout.JAVA_LONG
-import com.fromwau.kern.path.OsString
-import com.fromwau.kern.path.Path
-import com.fromwau.kern.path.encodedBytes
+import com.fromwau.kern.host.hostOs
+import com.fromwau.kern.host.nativeUnavailable
 
-/** The libc calls fs makes itself on Linux, each capturing errno. */
-internal class FfmFiles private constructor() {
-    /** The calls fs shares with Kotlin/Native. */
-    val posix = LinuxPosixCalls()
-
-    private val errnoState = CapturedErrno.OPTION
-
-    private val listxattr = libcHandle(
-        "listxattr",
-        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG),
-        errnoState,
-    )
-    private val getxattr = libcHandle("getxattr", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG))
-    private val setxattr = libcHandle(
-        "setxattr",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT),
-    )
-    private val removexattr = libcHandle("removexattr", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS))
-
-    private fun MemorySegment.errno(): Int = CapturedErrno.of(this)
-
-    /** The extended attributes of the file at [path], through the xattr calls. */
-    fun attributesOf(path: Path): AttributeStore = XattrStore(path.encodedBytes())
-
-    private inner class XattrStore(private val path: ByteArray) : AttributeStore {
-        override fun names(): List<OsString>? = Arena.ofConfined().use { arena ->
-            val state = CapturedErrno.allocate(arena)
-            val file = cString(arena, path)
-            val size = listxattr.invokeWithArguments(state, file, MemorySegment.NULL, 0L) as Long
-            if (size < 0L) return if (state.errno() == Errno.ENOTSUP.valueHere()) emptyList() else null
-            if (size == 0L) return emptyList()
-            val names = arena.allocate(size)
-            val read = listxattr.invokeWithArguments(state, file, names, size) as Long
-            if (read < 0L) return null
-            names
-                .asSlice(0, read)
-                .toArray(JAVA_BYTE)
-                .attributeNames()
-        }
-
-        override fun value(name: OsString): ByteArray? = Arena.ofConfined().use { arena ->
-            val file = cString(arena, path)
-            val key = cString(arena, name.encodedBytes())
-            val size = getxattr.invokeWithArguments(file, key, MemorySegment.NULL, 0L) as Long
-            if (size < 0L) return null
-            if (size == 0L) return ByteArray(0)
-            val value = arena.allocate(size)
-            val read = getxattr.invokeWithArguments(file, key, value, size) as Long
-            if (read < 0L) null else value.asSlice(0, read).toArray(JAVA_BYTE)
-        }
-
-        override fun set(
-            name: OsString,
-            value: ByteArray,
-        ): Boolean = Arena.ofConfined().use { arena ->
-            val bytes = arena.allocate(value.size.coerceAtLeast(1).toLong()).copyFrom(MemorySegment.ofArray(value))
-            val file = cString(arena, path)
-            val key = cString(arena, name.encodedBytes())
-            setxattr.invokeWithArguments(file, key, bytes, value.size.toLong(), 0) as Int == 0
-        }
-
-        override fun remove(name: OsString): Boolean = Arena.ofConfined().use { arena ->
-            removexattr.invokeWithArguments(cString(arena, path), cString(arena, name.encodedBytes())) as Int == 0
-        }
-    }
-
+/**
+ * The C library's calls fs makes on this system.
+ *
+ * @property posix the calls fs shares with Kotlin/Native.
+ * @property attributes the calls on extended attributes, or null on macOS, where fs copies none, as native.
+ */
+internal class FfmFiles private constructor(
+    val posix: FfmPosixCalls,
+    val attributes: LinuxAttributes?,
+) {
     companion object {
         private val made: Made by lazy { make() }
 
@@ -96,10 +27,18 @@ internal class FfmFiles private constructor() {
             is Made.Refused -> throw NativeUnavailableFailure(made.why)
         }
 
+        /** The calls, or null where there are none. */
+        fun callsOrNull(): FfmFiles? = (made as? Made.Calls)?.calls
+
         private fun make(): Made {
-            nativeUnavailableHere?.let { return Made.Refused(it) }
+            filesUnavailable(hostOs, System.getProperty("os.arch"))?.let { return Made.Refused(it) }
             return try {
-                Made.Calls(FfmFiles())
+                Made.Calls(
+                    when (hostOs) {
+                        is HostOs.Apple -> FfmFiles(MacPosixCalls(), attributes = null)
+                        else -> FfmFiles(LinuxPosixCalls(), LinuxAttributes())
+                    },
+                )
             } catch (_: NoSuchElementException) {
                 // A symbol this C library lacks, as statx before glibc 2.28.
                 Made.Refused(NativeUnavailable.OldLibc)
@@ -117,3 +56,19 @@ internal class FfmFiles private constructor() {
         class Refused(val why: NativeUnavailable) : Made
     }
 }
+
+/**
+ * Why a JVM on [os] with the CPU [osArch], as `os.arch` names it, cannot reach files through the C library, as far as
+ * the system and CPU tell, or null.
+ */
+internal fun filesUnavailable(
+    os: HostOs,
+    osArch: String?,
+): NativeUnavailable? = when {
+    os != HostOs.Apple.MacOs -> nativeUnavailable(os, osArch)
+    osArch in macArchs -> null
+    else -> NativeUnavailable.UnsupportedCpu
+}
+
+/** What a JVM's `os.arch` names Apple chips and Intel Macs, which it calls `amd64` on Linux. */
+private val macArchs = setOf("aarch64", "x86_64")

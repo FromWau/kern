@@ -1,6 +1,5 @@
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.host.effectiveUserId
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.javaCommand
@@ -66,6 +65,7 @@ class NonUtf8NameJvmTest {
 
     // The JVM cannot name the folder `caf` E9 under a UTF-8 locale, so a shell makes it and starts the child there.
     private fun assertRelativeCallsWorkInOddFolder(locale: Map<String, String>) {
+        if (onlyUtf8NamesHere) return println(ONLY_UTF8_NAMES)
         val oddName = "\"\$(printf 'caf\\351')\""
         val enterOddFolder = "cd \"\$0\" && mkdir $oddName && cd $oddName && exec \"\$@\""
         val child = javaCommand(RelativeCallsProgram::class, jvmArgs = NATIVE_ACCESS)
@@ -78,7 +78,7 @@ class NonUtf8NameJvmTest {
     // The system reaches the working directory itself, so a folder above it that may not be searched blocks nothing.
     @Test
     fun `a relative path works in a working directory below a folder that may not be searched`() {
-        assumeTrue(effectiveUserId != 0L, "root searches every folder")
+        assumeTrue(currentUserId() != 0L, "root searches every folder")
         val blocked = "cd \"\$0/t/a/b\" && chmod 000 \"\$0/t/a\" && exec \"\$@\""
         val child = javaCommand(RelativeCallsProgram::class, jvmArgs = NATIVE_ACCESS)
         (dir / "t/a/b").createDirectories().assertSuccess()
