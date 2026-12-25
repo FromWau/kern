@@ -75,6 +75,7 @@ These modules differ:
   deprecated. Their tests run on each compiler backend here: the JVM, Kotlin/Native on linuxX64, Node.js and the
   browsers for JS and Wasm, and wasmtime for WASI.
 - `logger-slf4j` builds for the JVM and Android only.
+- `logger-sentry` has no watchosDeviceArm64, which Sentry's own library does not publish.
 - `exec`, `exec-coroutines`, `exec-test` and `socket` build for the JVM, linuxX64 and linuxArm64 only.
 - `fs` and `fs-test` build the web targets too, and make files on Node.js and under WASI, in the folders the host
   pre-opened; a browser answers `Unsupported`.

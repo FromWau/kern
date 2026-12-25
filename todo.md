@@ -468,6 +468,9 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
     targets for it that are possible/ make sense. kern is a utils/core repo that should be able to be used by every kmp
     project". Small gaps first:
     - [ ] 1. tvOS and watchOS for `dirs`, `terminal`, `logger`, then `fs`, `fs-test`, `fs-coroutines`, `logger-file`.
+      Built on 2026-12-25 and compiled on Linux; its tests have not run yet, as they need the macOS CI. `logger-sentry`
+      lacks `watchosDeviceArm64` until Sentry publishes it (not in 0.30.0). On tvOS `dirs` keeps config and data in
+      Caches, the one place Apple lets an app write files there.
     - [ ] 2. `process` on macOS, iOS, tvOS and watchOS.
     - [ ] 3. The JVM on macOS and Windows: `fs` and all built on it answer `Unsupported(NotLinux)` there. This replaces the
       path design's "No fs on the JVM off Linux".

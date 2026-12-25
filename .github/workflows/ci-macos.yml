@@ -157,7 +157,11 @@ jobs:
         id: setup
         with:
           konan: 'true'
-      - run: ./gradlew -Pkern.appleTargets=true tvosSimulatorArm64Test tvosArm64TestBinaries --continue
+      - run: >-
+          ./gradlew -Pkern.appleTargets=true tvosSimulatorArm64Test tvosArm64TestBinaries
+          -x :logger-sentry:tvosSimulatorArm64Test -x :logger-sentry:linkDebugTestTvosArm64
+          :logger-sentry:compileTestKotlinTvosSimulatorArm64 :logger-sentry:compileTestKotlinTvosArm64
+          --continue
       - uses: actions/cache/save@v6
         if: ${{ !cancelled() && steps.setup.outputs.konan-key != '' && steps.setup.outputs.konan-hit != 'true' }}
         with:
@@ -185,7 +189,10 @@ jobs:
           konan: 'true'
       - run: >-
           ./gradlew -Pkern.appleTargets=true watchosSimulatorArm64Test watchosArm64TestBinaries
-          watchosDeviceArm64TestBinaries --continue
+          watchosDeviceArm64TestBinaries
+          -x :logger-sentry:watchosSimulatorArm64Test -x :logger-sentry:linkDebugTestWatchosArm64
+          :logger-sentry:compileTestKotlinWatchosSimulatorArm64 :logger-sentry:compileTestKotlinWatchosArm64
+          --continue
       - uses: actions/cache/save@v6
         if: ${{ !cancelled() && steps.setup.outputs.konan-key != '' && steps.setup.outputs.konan-hit != 'true' }}
         with:

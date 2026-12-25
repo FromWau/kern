@@ -1,6 +1,9 @@
+@file:OptIn(UnsafeNumber::class)
+
 package com.fromwau.kern.dirs
 
 import com.fromwau.kern.path.Path
+import kotlinx.cinterop.UnsafeNumber
 import platform.Foundation.NSSearchPathDirectory
 import platform.Foundation.NSSearchPathDomainMask
 import platform.Foundation.NSSearchPathForDirectoriesInDomains

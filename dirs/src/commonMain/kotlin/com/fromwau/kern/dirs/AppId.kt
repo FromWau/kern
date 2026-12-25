@@ -3,8 +3,8 @@ package com.fromwau.kern.dirs
 /**
  * An app's full identity, from which [BaseDirs.forApp] builds the folder name each platform expects.
  *
- * @param qualifier the reverse domain's top level, such as `com`; only macOS and iOS use it.
- * @param organization who makes the app, such as `Foo Corp`; macOS, iOS and Windows use it.
+ * @param qualifier the reverse domain's top level, such as `com`; only Apple's platforms use it.
+ * @param organization who makes the app, such as `Foo Corp`; Apple's platforms and Windows use it.
  * @param application the app's name, such as `Bar App`.
  */
 public data class AppId(
@@ -21,7 +21,7 @@ public enum class AppNaming {
      */
     Xdg,
 
-    /** A bundle identifier, spaces turned into `-`: `com.Foo-Corp.Bar-App`. macOS and iOS. */
+    /** A bundle identifier, spaces turned into `-`: `com.Foo-Corp.Bar-App`. Apple's platforms. */
     Apple,
 
     /** The organization's folder holding the application's: `Foo Corp\Bar App`. Windows. */

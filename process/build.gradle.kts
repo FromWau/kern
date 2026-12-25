@@ -19,7 +19,7 @@ kotlin {
     // under it. Re-applying it before the custom set below keeps both.
     applyDefaultHierarchyTemplate()
 
-    kernTerminalTargets()
+    kernWebTargets()
     kernThreadedTest().dependencies {
         implementation(libs.kotlinx.coroutines.core)
     }

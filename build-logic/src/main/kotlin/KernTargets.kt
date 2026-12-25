@@ -23,11 +23,7 @@ fun KotlinMultiplatformExtension.kernEveryTarget() {
     macosArm64()
     iosArm64()
     iosSimulatorArm64()
-    tvosArm64()
-    tvosSimulatorArm64()
-    watchosArm64()
-    watchosSimulatorArm64()
-    watchosDeviceArm64()
+    kernTvosAndWatchos()
     kernWebTargets()
 }
 
@@ -105,26 +101,26 @@ fun KotlinMultiplatformExtension.kernLoggerTargets() {
     jsAndWasm()
 }
 
-/**
- * kern:terminal's targets on top of the kern-module convention's, which kern:terminal-test shares: every target a
- * command-line program may run on, the web on Node.js among them.
- */
-fun KotlinMultiplatformExtension.kernTerminalTargets() {
-    kernWebTargets()
+/** The Apple targets that are neither a Mac nor iOS, less [watchosDeviceArm64] where [watchosDevice] is false. */
+fun KotlinMultiplatformExtension.kernTvosAndWatchos(watchosDevice: Boolean = true) {
+    tvosArm64()
+    tvosSimulatorArm64()
+    watchosArm64()
+    watchosSimulatorArm64()
+    if (watchosDevice) watchosDeviceArm64()
 }
 
 /**
- * Every target on top of the kern-module convention's, for the modules the others build on, such as kern:host and
- * kern:env. The web always, as kern:terminal builds it; tvOS and watchOS where opted in.
+ * `appleDeviceMain`, for what iOS, tvOS and watchOS share and macOS does not: an app there sees its own container alone.
+ * Call it after `applyDefaultHierarchyTemplate()`.
  */
-fun KotlinMultiplatformExtension.kernAllTargets() {
-    kernWebTargets()
-    if (kernOptIn.apple) {
-        tvosArm64()
-        tvosSimulatorArm64()
-        watchosArm64()
-        watchosSimulatorArm64()
-        watchosDeviceArm64()
+fun KotlinMultiplatformExtension.appleDeviceSourceSet() {
+    if (!kernOptIn.apple) return
+    // Created here rather than in whenPresent, whose callback may not add a source set.
+    val appleDeviceMain = sourceSets.create("appleDeviceMain")
+    sourceSets.whenPresent("appleMain") { appleDeviceMain.dependsOn(this) }
+    listOf("iosMain", "tvosMain", "watchosMain").forEach { name ->
+        sourceSets.whenPresent(name) { dependsOn(appleDeviceMain) }
     }
 }
 

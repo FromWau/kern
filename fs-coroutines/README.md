@@ -4,7 +4,8 @@ The file lock from [`kern:fs`](../fs/docs/locking.md) blocks the thread while it
 rather suspend. This module gives you the same lock with a suspending wait, and a flow that tells you when a file
 changes.
 
-**Targets:** JVM, Android, linuxX64.
+**Targets:** JVM, Android, linuxX64. A release also has
+linuxArm64, mingwX64, macosArm64, and iOS, tvOS and watchOS with their simulators.
 
 ## Quick start
 

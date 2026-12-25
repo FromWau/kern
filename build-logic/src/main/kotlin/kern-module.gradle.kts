@@ -58,8 +58,12 @@ val androidTarget = flag("kern.androidTarget", default = true)
 // klib, which its publication would still name.
 val linuxTarget = flag("kern.linuxTarget", default = true)
 
-// A module whose code is wrong on iOS sets `kern.iosTargets=false`, and still builds macOS where Apple is opted in.
+// A module whose code is wrong on iOS sets `kern.iosTargets=false`, which leaves tvOS and watchOS out with it, and
+// still builds macOS where Apple is opted in.
 val iosTargets = flag("kern.iosTargets", default = true)
+
+// A module whose dependency has no watchosDeviceArm64, the 64-bit watch, sets `kern.watchosDeviceTarget=false`.
+val watchosDeviceTarget = flag("kern.watchosDeviceTarget", default = true)
 
 // A module with no Windows or no Apple code sets these to false. Their own names, as a `-P` switching the group on
 // for the whole build would win over a module's `kern.mingwTarget=false`.
@@ -118,6 +122,7 @@ kotlin {
 
     if (optIn.apple && appleSupported) {
         val ios = if (iosTargets) listOf(iosArm64(), iosSimulatorArm64()) else emptyList()
+        if (iosTargets) kernTvosAndWatchos(watchosDeviceTarget)
         (listOf(macosArm64()) + ios).forEach { appleTarget ->
             appleTarget.binaries.framework {
                 baseName = "Kern$frameworkName"

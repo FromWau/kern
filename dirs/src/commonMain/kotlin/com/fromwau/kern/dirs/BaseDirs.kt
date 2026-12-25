@@ -18,11 +18,14 @@ import kotlin.uuid.Uuid
  *
  * [home] is `$HOME` on Linux, or the account's home when that is unset, blank or relative. It is the account's
  * home on macOS, except in a sandboxed native app, where it is the app's container; the user profile on Windows;
- * `filesDir` on Android; and the app's sandbox on iOS.
+ * `filesDir` on Android; and the app's sandbox on iOS, tvOS and watchOS.
+ *
+ * On tvOS [configHome], [dataHome] and [stateHome] are a folder in Caches, the one place an Apple TV lets an app write
+ * files. The system may empty it while the app is not running, so keep there only what the app can fetch or make again.
  *
  * [tempHome] is where scratch files go: `$TMPDIR` on Linux and on the JVM on Linux and macOS, falling back to `/tmp`;
- * the folder Foundation reports on macOS and iOS native, which is the container's inside a sandbox; `%TEMP%` on
- * Windows, native or JVM; and `tmp` in the app's cache directory on Android.
+ * the folder Foundation reports on every native Apple platform, which is the container's inside a sandbox; `%TEMP%`
+ * on Windows, native or JVM; and `tmp` in the app's cache directory on Android.
  *
  * [runtimeHome] is `$XDG_RUNTIME_DIR` on Linux, a folder only this user may enter that is emptied at logout,
  * for sockets and other per-session files. It is taken only when it names an existing folder this user owns with
@@ -33,17 +36,17 @@ import kotlin.uuid.Uuid
  * first, for files installed for every user. On Linux and macOS under [DirLayout.Xdg] they are `$XDG_DATA_DIRS` and
  * `$XDG_CONFIG_DIRS` split at `:`, else `/usr/local/share`, `/usr/share` and `/etc/xdg`. A relative entry is listed in
  * [ignored], a blank one is skipped, and a list with no absolute entry left counts as unset. Both are
- * `/Library/Application Support` on macOS's own layout and `%ProgramData%` on Windows, when set. Android and iOS have
- * no folder shared between apps, so both are empty there.
+ * `/Library/Application Support` on macOS's own layout and `%ProgramData%` on Windows, when set. Android, iOS,
+ * tvOS and watchOS have no folder shared between apps, so both are empty there.
  *
  * [naming] is how this platform names an app's folder from an [AppId], set by the factory.
  *
  * [ignored] lists each environment variable the factory read as unset because of its value, with the reason: one set
  * but blank, one set to something other than an absolute path, such as a relative `XDG_CONFIG_HOME=cfg`, or an
  * `XDG_RUNTIME_DIR` that names no private folder. A list variable is listed once per relative entry, with that entry
- * as its value. An unset variable is not listed. It is always empty on Android and iOS, which read none, and from a
- * factory made with `strict = true`, which answers [DirsError.Blank], [DirsError.NotAbsolute] or [DirsError.NotPrivate]
- * instead.
+ * as its value. An unset variable is not listed. It is always empty on Android, iOS, tvOS and
+ * watchOS, which read none, and from a factory made with `strict = true`, which answers [DirsError.Blank],
+ * [DirsError.NotAbsolute] or [DirsError.NotPrivate] instead.
  */
 public data class BaseDirs(
     val home: Path,
@@ -120,9 +123,9 @@ public data class BaseDirs(
          * This account's own home, which [current] takes when `HOME` is unset, blank or relative, and on Windows native
          * `USERPROFILE`: the account database's on Linux native, Foundation's `NSHomeDirectory()` on macOS native,
          * `user.home` on the JVM, `os.homedir()` on Node and the profile folder `GetUserProfileDirectoryW` names on
-         * Windows native. Null where the platform has no such home, as on Android, iOS, WASI and in a browser, or when
-         * it is not an absolute path. Pass it to [fromXdg] to resolve a set of variables as [current] resolves the real
-         * environment.
+         * Windows native. Null where the platform has no such home, as on Android, iOS, tvOS, watchOS, WASI and in
+         * a browser, or when it is not an absolute path. Pass it to [fromXdg] to resolve a set of variables as
+         * [current] resolves the real environment.
          *
          * ```kotlin
          * val base = BaseDirs.fromXdg(variables, accountHome = BaseDirs.accountHome())
@@ -245,7 +248,7 @@ private fun String.isOneFolderName(): Boolean = oneNameProblem() == null
 
 /**
  * One app's directories. Outside the XDG layout (Linux, or macOS under [DirLayout.Xdg]), config and data are the
- * same directory, and so is state on macOS and iOS. Cache never shares a directory with state, so clearing it
+ * same directory, and so is state on Apple's platforms. Cache never shares a directory with state, so clearing it
  * never loses state.
  *
  * [temp] is this run's own scratch folder, `tempHome/<name>/<runId>`. Like every path here it is only

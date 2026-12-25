@@ -24,6 +24,7 @@ kotlin {
     // Adding dependsOn edges by hand switches the default hierarchy off, which strands nativeMain and every leaf
     // under it. Re-applying it before the custom set below keeps both.
     applyDefaultHierarchyTemplate()
+    appleDeviceSourceSet()
 
     sourceSets {
         // Every target but Android, whose factory needs a Context, so BaseDirs.current() can make one without it.

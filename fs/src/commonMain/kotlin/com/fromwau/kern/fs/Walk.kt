@@ -68,7 +68,7 @@ import kotlin.time.Instant
  * whose folder above was swapped for a link are each skipped as [WalkSkip.Changed]. Another folder at the name by then
  * is walked in its place.
  *
- * On native Linux, macOS and iOS, on the JVM, and on Android and Node.js on Linux with `/proc` mounted, the walk holds
+ * On native Linux and Apple, on the JVM, and on Android and Node.js on Linux with `/proc` mounted, the walk holds
  * each folder open while it lists it and looks at its entries, so this holds while another program changes the tree
  * too. Elsewhere, as on Windows and WASI, it reaches each folder by its path, and a folder swapped for a link and back
  * between two of its lookups can show names and sizes from outside the root. A [WalkEntry.File] is read where the walk

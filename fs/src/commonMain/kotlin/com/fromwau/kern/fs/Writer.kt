@@ -184,7 +184,7 @@ internal fun writerAt(
  *   with `keepAttributes`, its root, locks and appended files included: the umask may narrow that but never widen it.
  *   A file a write replaces by rename keeps that file's own mode.
  *
- * On native Linux, macOS and iOS, and on the JVM and Android with `/proc` mounted, each call holds the folders on its
+ * On native Linux and Apple, and on the JVM and Android with `/proc` mounted, each call holds the folders on its
  * way open, so one another program swaps for a link meanwhile is never followed. On Windows, Node.js and WASI, and
  * where `/proc` is not mounted, such a folder can be followed, and the folder the link leads to written to or removed
  * from. Windows, native or under Node.js, and WASI

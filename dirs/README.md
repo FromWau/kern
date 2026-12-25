@@ -4,7 +4,8 @@ Every platform keeps an app's config, data, state, cache and temp files in place
 places on each of its targets and hands them to you as `Path`s. Ask `BaseDirs.current()` for them once
 at startup and pass the `AppDirs` down. Reading, writing and locking files under them is [`fs`](../fs/README.md).
 
-**Targets:** JVM, Android, linuxX64, js, wasmJs and wasmWasi.
+**Targets:** JVM, Android, linuxX64, js, wasmJs and wasmWasi. A release also has
+linuxArm64, mingwX64, macosArm64, and iOS, tvOS and watchOS with their simulators.
 
 ## Quick start
 

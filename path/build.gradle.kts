@@ -8,7 +8,7 @@ description = "A path kept as the bytes the system gave, under one set of rules 
 kotlin {
     applyDefaultHierarchyTemplate()
 
-    kernAllTargets()
+    kernWebTargets()
 
     compilerOptions {
         optIn.add("com.fromwau.kern.text.InternalKernApi")

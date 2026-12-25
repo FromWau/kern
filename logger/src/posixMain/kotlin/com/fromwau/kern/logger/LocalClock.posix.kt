@@ -1,8 +1,9 @@
-@file:OptIn(ExperimentalForeignApi::class)
+@file:OptIn(ExperimentalForeignApi::class, UnsafeNumber::class)
 
 package com.fromwau.kern.logger
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
@@ -25,7 +26,7 @@ internal actual fun systemLocalClock(): LocalClock {
             val seconds = alloc<time_tVar>().apply { value = instant.epochSeconds.convert() }
             val parts = alloc<tm>()
             // Fails only for a year a tm cannot hold; a zone the C library cannot read it already takes as UTC.
-            if (localtime_r(seconds.ptr, parts.ptr) == null) 0 else parts.tm_gmtoff.toInt()
+            if (localtime_r(seconds.ptr, parts.ptr) == null) 0 else parts.tm_gmtoff.convert()
         }
         UtcOffset(seconds = offsetSeconds)
     }

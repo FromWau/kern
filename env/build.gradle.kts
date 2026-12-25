@@ -16,7 +16,7 @@ kotlin {
     // it. Re-applying it before the custom set below keeps both.
     applyDefaultHierarchyTemplate()
 
-    kernAllTargets()
+    kernWebTargets()
 
     // The tests run on the host JVM against android.jar too, where Os is a stub, so its System.getenv fallback runs.
     (this as ExtensionAware).extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {

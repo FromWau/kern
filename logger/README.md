@@ -5,8 +5,8 @@
 `logger` is a Kotlin Multiplatform logger that never throws and never makes your code wait for a sink. A log call
 queues the entry and returns, so a slow disk or a failing network holds up only that one destination.
 
-**Targets:** JVM, Android, linuxX64, js, wasmJs. A release also has iosArm64, iosSimulatorArm64, macosArm64, linuxArm64
-and mingwX64.
+**Targets:** JVM, Android, linuxX64, js, wasmJs. A release also has
+linuxArm64, mingwX64, macosArm64, and iOS, tvOS and watchOS with their simulators.
 
 ```kotlin
 implementation("com.fromwau.kern:logger:$kernVersion")

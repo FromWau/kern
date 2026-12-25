@@ -118,7 +118,7 @@ stderr, call [`kern:process`](../../process/README.md#writes-to-a-closed-pipe)'s
 `main`. Writes to the closed pipe then fail as `BrokenPipe`, and its `endByBrokenPipe()` ends the process by `SIGPIPE`
 once you are done, as GNU tools end.
 
-kern:process does not build for macOS and iOS yet. There, ignore the signal yourself; programs your program starts
+kern:process does not build for Apple's platforms yet. There, ignore the signal yourself; programs your program starts
 then inherit the ignore, so a `yes` started from it prints an error in `yes | head -1` instead of stopping quietly:
 
 ```kotlin

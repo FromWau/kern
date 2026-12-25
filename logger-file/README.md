@@ -6,8 +6,8 @@
 logrotate can manage it, or the sink [rolls it by size](#rolling-by-size) itself. Every failure comes back as a typed
 `FileError` from [`kern:fs`](../fs/docs/types.md).
 
-**Targets:** JVM, Android, linuxX64. A release also has iosArm64, iosSimulatorArm64, macosArm64, linuxArm64 and
-mingwX64.
+**Targets:** JVM, Android, linuxX64. A release also has
+linuxArm64, mingwX64, macosArm64, and iOS, tvOS and watchOS with their simulators.
 
 ```kotlin
 implementation("com.fromwau.kern:logger-file:$kernVersion")

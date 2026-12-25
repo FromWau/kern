@@ -1092,7 +1092,7 @@ internal fun moveRefusal(
 
 /**
  * Removes this path and, when it is a directory, everything under it, like `rm -rf`. Every entry goes as it is, so a
- * symlink is removed as a link and its target is untouched. On Linux, macOS, iOS and the JVM each folder is held open
+ * symlink is removed as a link and its target is untouched. On Linux, Apple and the JVM each folder is held open
  * while its entries are removed, so a folder swapped for a link meanwhile never leads the removal elsewhere, and a tree
  * deeper than the system's longest path is removed too. Whatever is already gone, this path included, counts as
  * removed, so a missing path is `Ok`. Any other failure stops the walk and is returned, which can leave part of the

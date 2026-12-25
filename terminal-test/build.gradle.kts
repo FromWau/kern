@@ -7,7 +7,7 @@ description = "A test Terminal for kern:terminal: RecordingTerminal keeps what e
 
 kotlin {
     // The same targets as terminal, so the tests of anything that writes to a terminal can use this one.
-    kernTerminalTargets()
+    kernWebTargets()
     compilerOptions {
         optIn.add("com.fromwau.kern.text.InternalKernApi")
     }

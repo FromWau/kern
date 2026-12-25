@@ -26,8 +26,8 @@ import kotlin.time.Duration
  *
  * Everything done in [dst] goes through the [Writer], so every folder made, file copied and entry removed stays below
  * its root: a symlink in [dst] is never followed, and one where this folder has a folder or a file is removed first.
- * While another program changes [dst], that holds only where a [Writer] holds its folders open: on native Linux, macOS
- * and iOS, and on the JVM and Android with `/proc` mounted. Elsewhere a folder of [dst] swapped for a link just then
+ * While another program changes [dst], that holds only where a [Writer] holds its folders open: on native Linux
+ * and Apple, and on the JVM and Android with `/proc` mounted. Elsewhere a folder of [dst] swapped for a link just then
  * can be followed, and the folder the link leads to written to or removed from.
  * A folder goes to its own relative path, and a file into its folder's, under the name [outputOf] gives it. Two
  * entries with one output: the first in walk order takes it, and the other is a [FileError.OutputClash]

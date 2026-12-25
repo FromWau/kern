@@ -6,7 +6,7 @@ description = "Facts about the process kern runs in, read once for every kern mo
 
 kotlin {
     // Every target of the modules that use it: env, the widest, builds for all of them.
-    kernAllTargets()
+    kernWebTargets()
 
     compilerOptions {
         optIn.add("com.fromwau.kern.text.InternalKernApi")

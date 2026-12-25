@@ -12,7 +12,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 /**
  * One folder a [Writer] has opened on its way to a name, [path] being its real path. Every name a call takes is one
  * entry in this folder, and a symlink at it is never followed: the writer follows one only where it stays below its
- * boundary. Linux, macOS, iOS and, with `/proc`, the JVM and Android hold the folder open, so a folder on the way
+ * boundary. Linux, Apple and, with `/proc`, the JVM and Android hold the folder open, so a folder on the way
  * swapped for a link after it was opened is never entered; elsewhere it is reached by its path. Every call throws what
  * the platform said.
  */
@@ -78,7 +78,7 @@ internal interface Level : WriteFolder, HeldFolder {
 }
 
 /**
- * A folder held for one call to read and remove its entries by name. Linux, macOS, iOS, the JVM and, with `/proc`,
+ * A folder held for one call to read and remove its entries by name. Linux, Apple, the JVM and, with `/proc`,
  * Android hold it open, so each name is read and removed in that folder even after it is moved or swapped for a link;
  * elsewhere it is reached by its path. Every call throws what the platform said.
  */

@@ -1,6 +1,9 @@
+@file:OptIn(UnsafeNumber::class)
+
 package com.fromwau.kern.terminal
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped

@@ -10,7 +10,7 @@ kotlin {
     // every leaf under it. Re-applying it before the custom set below keeps both.
     applyDefaultHierarchyTemplate()
 
-    kernTerminalTargets()
+    kernWebTargets()
 
     sourceSets {
         commonMain.dependencies {

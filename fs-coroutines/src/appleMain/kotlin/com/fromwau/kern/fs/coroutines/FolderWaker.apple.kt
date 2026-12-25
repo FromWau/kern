@@ -1,3 +1,5 @@
+@file:OptIn(UnsafeNumber::class)
+
 package com.fromwau.kern.fs.coroutines
 
 import com.fromwau.kern.host.Errno
@@ -6,6 +8,7 @@ import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.cPath
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
@@ -145,7 +148,7 @@ private class KqueueWaker(
         val events = allocArray<kevent>(EVENTS_AT_ONCE)
         val timeout = alloc<timespec>()
         timeout.tv_sec = 0
-        timeout.tv_nsec = WAIT_SLICE_MILLIS * 1_000_000L
+        timeout.tv_nsec = (WAIT_SLICE_MILLIS * 1_000_000L).convert()
         val count = kevent(queue, null, 0, events, EVENTS_AT_ONCE, timeout.ptr)
         if (count < 0) {
             if (errno == EINTR) return null

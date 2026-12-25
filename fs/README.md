@@ -7,6 +7,8 @@ so you deal with a failure where it happens.
 **Targets:** JVM, Android, linuxX64, js and wasmJs on Node.js, and wasmWasi on the folders the host pre-opened. In a
 browser every call with a `Result` answers `Unsupported`. [Known limits](docs/known-limits.md#nodejs) says what
 differs on Node.js and [under WASI](docs/known-limits.md#wasi), which takes no lock and has no permission bits.
+A release also has linuxArm64, mingwX64, macosArm64, and iOS, tvOS and watchOS with their simulators. tvOS and watchOS
+behave as these pages say of iOS.
 
 ## Quick start
 

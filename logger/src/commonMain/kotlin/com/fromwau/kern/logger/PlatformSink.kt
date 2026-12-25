@@ -4,9 +4,9 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 
 /**
- * The platform's own log: logcat on Android, the unified log (`os_log`) on iOS and in a macOS app, the console
- * method of each severity on JS and Wasm, and standard output, as coloured text, on the JVM, Linux, Windows and in
- * a macOS command-line tool. Logcat and the unified log carry their own timestamp and level, so they get the
+ * The platform's own log: logcat on Android, the unified log (`os_log`) in an app on any Apple platform, the
+ * console method of each severity on JS and Wasm, and standard output, as coloured text, on the JVM, Linux, Windows
+ * and in a macOS command-line tool. Logcat and the unified log carry their own timestamp and level, so they get the
  * message, fields and error alone. Every new [Logger], [Log] included, starts with one.
  */
 public class PlatformSink(

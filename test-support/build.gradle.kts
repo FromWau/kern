@@ -7,7 +7,7 @@ description = "Test helpers kern's own tests share: waiting in real time, starti
 
 kotlin {
     // Every target of the modules whose tests use it.
-    kernAllTargets()
+    kernWebTargets()
 
     sourceSets {
         commonMain.dependencies {
