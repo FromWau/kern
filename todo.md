@@ -478,8 +478,10 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
       sizes and each module's own order of steps, are in `docs/superpowers/specs/2026-12-25-platform-checks/`.
     - [ ] 3. First, since the rest needs it: `host`'s `Errno` answers Linux's numbers on every JVM, wrong on macOS, and
       `exec`'s and `socket`'s common code compares Linux's; `ffm` gets macOS values and layouts (`host`, `fs`, `socket`).
+      Built on 2026-12-25: the numbers (`Errno.apple`, checked against Apple's headers by a test that needs the macOS CI).
+      Open: `ffm`'s values and layouts.
     - [ ] 4. Bug: native Apple syncs with `fsync`, which leaves the data in the drive's cache; Rust uses `F_FULLFSYNC`
-      (`fs` 3.4).
+      (`fs` 3.4). Built on 2026-12-25; its tests need the macOS CI.
     - [ ] 5. Small ones: `time` reads `TZ` on WASI; `process` on Node.js on Windows (Ctrl-Break), on mingw (logoff and
       system shutdown) and ending by the signal on Node.js; `terminal` asks each stream on Android; `fs` on the JVM on
       Linux refuses to replace an empty folder and names a lock's holder; kern's docs say Node.js exits 128+N without a
@@ -496,9 +498,20 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
       not see today. Large (`permissions`).
     - [ ] 12. CI: Apple tests of `env`, `time` and `terminal` moved out of the Linux source sets; JVM jobs on Windows
       arm64, Intel Macs and musl arm64; README target lists (`small`).
-    - To decide, one at a time: Q7 rolling a log file on WASI, where no lock exists; Q8 `StdoutSink` and `StderrSink` on
-      Android, iOS, tvOS and watchOS; Q9 `stop(Signal.Interrupt)` on Windows; Q10 `granted()` as `suspend`; Q11 heart
-      rate on Apple, whose answer Apple hides; Q12 a busy or dead server's socket file on Apple; Q13 `terminal` on the
+    - **Q7 decided: A** (2026-12-25): on WASI a `Rolling` rolls without a lock, and the docs say only one program may use
+      a log there. WASI has no lock call: left out of preview 1, cut from preview 2 for time
+      (WebAssembly/wasi-filesystem#136; WebAssembly/WASI#773 is open).
+    - **Q8 settled by the rule** that public API lives in `commonMain`: `StdoutSink` and `StderrSink` move there, on every
+      target, and write as asked; on Android, iOS, tvOS and watchOS the KDoc says nobody reads the stream and names
+      `PlatformSink`.
+    - **Q9 decided: A** (2026-12-25): on Windows `stop(Signal.Interrupt)` sends Ctrl-Break to the child's group, and
+      answers `StopFailed` where the child does not share this console. The docs say a JVM child prints its threads and
+      runs on, so it needs `Terminate`, which ends the whole tree at once.
+    - **Q10 decided: A** (2026-12-25), owner: "if the check takes times then suspend". `granted()` becomes `suspend` on
+      every platform and still only checks, never asks; `request()` stays `suspend`.
+    - **Q11 decided: A** (2026-12-25): a third answer, `Granted.Undisclosed`: asked, but the system hides what the user
+      chose, as Apple does for the heart rate. `requiring` counts it as granted and runs the work.
+    - To decide, one at a time: Q12 a busy or dead server's socket file on Apple; Q13 `terminal` on the
       JVM where native access is not allowed.
   - Gaps counted on 2026-12-25 from the build itself, of 16 targets: `iosX64` and d8 nowhere. All 16: `env`, `fuzzy`,
     `host`, `number`, `path`, the `result` family, `text`, `time`. Without tvOS and watchOS: `dirs`, `fs`, `fs-test`,
