@@ -97,7 +97,7 @@ class OwnBugTest {
         val _ = runCatching { child.drain() }
         awaitThrower()
 
-        assertEquals(before, openPipes())
+        assertEquals(emptySet(), openPipes() - before)
         assertFalse(File("/proc/${child.pid}").exists(), "the child was not reaped")
     }
 
@@ -107,7 +107,7 @@ class OwnBugTest {
         val child = probing(throwingOnceAt(ChildStep.Started)) { SystemStarter.start(sh("echo hi")).assertSuccess() }
         awaitThrower()
 
-        assertEquals(before, openPipes())
+        assertEquals(emptySet(), openPipes() - before)
         assertFalse(File("/proc/${child.pid}").exists(), "the child was not reaped")
     }
 
@@ -186,7 +186,7 @@ class OwnBugTest {
         val child = probing(probe) { SystemStarter.start(Command(listOf("/bin/true"))).assertSuccess() }
         awaitThrower()
 
-        assertEquals(before, openPipes())
+        assertEquals(emptySet(), openPipes() - before)
         assertSame(bug, assertFails { child.drain() })
         assertEquals(listOf<Throwable>(again), bug.suppressedExceptions)
         assertEquals(listOf<Throwable>(bug, again), uncaught)
@@ -304,12 +304,18 @@ class OwnBugTest {
 }
 
 /** This process's open pipes, eventfds and pidfds, as `/proc/self/fd` names them. */
-private fun openPipes(): Set<String> = File("/proc/self/fd")
+private fun openPipes(): Set<OpenPipe> = File("/proc/self/fd")
     .listFiles()
     .orEmpty()
-    .mapNotNull { runCatching { java.nio.file.Files.readSymbolicLink(it.toPath()).toString() }.getOrNull() }
-    .filter { it.startsWith("pipe:") || it == "anon_inode:[eventfd]" || it == "anon_inode:[pidfd]" }
+    .mapNotNull { fd ->
+        val target = runCatching { java.nio.file.Files.readSymbolicLink(fd.toPath()).toString() }.getOrNull()
+        target?.let { OpenPipe(fd.name, it) }
+    }
+    .filter { it.target.startsWith("pipe:") || it.target in setOf("anon_inode:[eventfd]", "anon_inode:[pidfd]") }
     .toSet()
+
+/** The descriptor numbered [fd], which leads to [target]: every pidfd leads to the same one. */
+private data class OpenPipe(val fd: String, val target: String)
 
 /** A command whose program is found but cannot be started: its script names an interpreter that is not there. */
 private fun unspawnable(stdin: Stdin): Command {
