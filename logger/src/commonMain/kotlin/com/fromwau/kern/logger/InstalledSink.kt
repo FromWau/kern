@@ -2038,7 +2038,10 @@ public class InstalledSink internal constructor(
      * a coroutine that does not start costs nobody else. One at a time, as a full queue drops with every log call.
      */
     private fun signalProgressLater() {
-        if (waiters.load() == 0 || !isSignalling.compareAndSet(expectedValue = false, newValue = true)) return
+        if (waiters.load() == 0 || isSignalling.load()) return
+        // First, as a full stack may have no room to take the claim back, and no drop would be signalled again.
+        requireStackRoom()
+        if (!isSignalling.compareAndSet(expectedValue = false, newValue = true)) return
         try {
             val _ = scope.launchWithRoom {
                 try {

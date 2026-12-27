@@ -614,7 +614,10 @@ These are not atomics:
   - [x] `Logger.isMendDue`: queued entries waited for a later log call, `flush` or `close`. **Decided** (2026-12-27):
     `@Volatile`, as is `Delivery.isCountOff`, set next to it. Both are only set and read. On JDK 25 the last entry stayed
     queued in 34 of 40 fresh JVMs before, on JDK 25 and 27 in 0 of 100 after.
-  - [ ] `InstalledSink.isSignalling`: a flush hears late of drops. 1 of 20 JVMs, not compared with `@Volatile`.
+  - [x] `InstalledSink.isSignalling`: a flush heard late of drops. **Fixed** (2026-12-27): the log call looks for room on
+    the stack before it claims the flag, so it never has to give the claim back without room. It stays an atomic, as many
+    threads claim it (owner). Too rare to meet by chance (0 of 32,000 overflows), so its test keeps the JVM from
+    compiling `AtomicBoolean.set`: 7 of 8 programs got stuck before, 0 of 48 after.
   - [ ] By reading, not reproduced: `ThrowReport.hasFailed`.
 
 Measured, three rounds in turns at load 5 to 10, so rough: a call that no sink takes went from 0.58 to 0.77 ns, in every
