@@ -2,11 +2,13 @@
 
 package com.fromwau.kern.logger
 
-import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.update
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -43,6 +45,9 @@ internal class Published<T>(
     // whose dispatcher throws as it is resumed does not touch the others.
     private val collectors = AtomicReference<List<Mailbox<Version<T>>>>(emptyList())
     private val showing: Showing = behind?.showing ?: Showing(scope)
+
+    /** Runs as a round reads the newest value, so a test can fail it there as a full heap does. */
+    internal var beforeShown: (() -> Unit)? = null
 
     init {
         showing.values += this
@@ -105,16 +110,26 @@ internal class Published<T>(
         val values = mutableListOf<Published<*>>()
         private val asked = AtomicInt(0)
 
-        /** Whether a task was launched that has not begun, and so will show what is the newest by then. */
-        private val isStarting = AtomicBoolean(false)
+        /** Since when a launched task has not begun, and so will show what is the newest by then; null for none. */
+        private val startingSince = AtomicReference<TimeMark?>(null)
 
-        /** One task at a time, as a value may change with every log call. One that cannot start loses its round alone. */
+        // After this long a task that has not begun counts as lost. Not in the file, whose initializer would first run
+        // in a change, on what may be a full stack.
+        private val longestStart = 1.seconds
+
+        /**
+         * One task at a time, as a value may change with every log call. Where one cannot start, what changed until then
+         * is shown with the next change.
+         */
         fun ask() {
             try {
-                if (joinRound() || isStarting.load()) return
-                // First, as a full stack may have no room to take the claim back, and no change would be shown again.
+                if (joinRound()) return
+                val since = startingSince.load()
+                // A full heap can end a task before it begins. Two at once do no harm, as only one of them shows.
+                if (since != null && since.elapsedNow() < longestStart) return
+                // First, as a full stack may have no room to take the claim back.
                 requireStackRoom()
-                if (isStarting.compareAndSet(expectedValue = false, newValue = true)) start()
+                if (startingSince.compareAndSet(since, TimeSource.Monotonic.markNow())) start()
             } catch (_: Throwable) {
             }
         }
@@ -135,11 +150,11 @@ internal class Published<T>(
             try {
                 val _ = scope.launchWithRoom {
                     // Cleared first, so what changes from here on joins the round or starts the next task.
-                    isStarting.store(false)
+                    startingSince.store(null)
                     show()
                 }
             } catch (e: Throwable) {
-                isStarting.store(false)
+                startingSince.store(null)
                 throw e
             }
         }
@@ -149,8 +164,12 @@ internal class Published<T>(
             if (asked.fetchAndAdd(1) > 0) return
             do {
                 val answered = asked.load()
-                // Read last to first, so what a later one builds on is in what is read of the earlier ones.
-                values.asReversed().map { it.newestToShow() }.asReversed().forEach { show -> show() }
+                try {
+                    // Read last to first, so what a later one builds on is in what is read of the earlier ones.
+                    values.asReversed().map { it.newestToShow() }.asReversed().forEach { show -> show() }
+                } catch (_: Throwable) {
+                    // A full heap. Thrown on, it would leave the count above zero, and no later round would begin.
+                }
             } while (asked.addAndFetch(-answered) > 0)
         }
     }
@@ -164,6 +183,7 @@ internal class Published<T>(
     }
 
     private fun newestToShow(): () -> Unit {
+        beforeShown?.invoke()
         val version = newest.load()
         return { collectors.load().forEach { it.show(version) } }
     }

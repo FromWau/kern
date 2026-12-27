@@ -102,6 +102,49 @@ class PublishedThreadedTest {
     }
 
     @Test
+    fun `collectors see the next change after a round failed`() = runTest {
+        val published = Published(0, scope)
+        val seen = atomic(-1)
+        val failed = atomic(false)
+        val collecting = scope.launch(Dispatchers.Unconfined) { published.collect { seen.value = it } }
+        eventually { seen.value == 0 }
+        published.beforeShown = {
+            failed.value = true
+            error("full")
+        }
+        published.value = 1
+        eventually { failed.value }
+        published.beforeShown = null
+
+        // The failing round may be under way still, and take the first of these with it.
+        eventually {
+            published.update { it + 1 }
+            seen.value > 1
+        }
+        collecting.cancel()
+    }
+
+    @Test
+    fun `collectors see a later change after a task ended before it began`() = runTest {
+        val launches = atomic(0)
+        val ended = Job().apply { cancel() }
+        val losingFirst = object : CoroutineScope {
+            override val coroutineContext: CoroutineContext
+                get() = if (launches.getAndIncrement() == 0) ended else scope.coroutineContext
+        }
+        val published = Published(0, losingFirst)
+        val seen = atomic(-1)
+        val collecting = scope.launch(Dispatchers.Unconfined) { published.collect { seen.value = it } }
+        eventually { seen.value == 0 }
+
+        eventually {
+            published.update { it + 1 }
+            seen.value > 0
+        }
+        collecting.cancel()
+    }
+
+    @Test
     fun `a collector whose dispatcher throws stops no other one`() = runTest {
         val broken = atomic(false)
         val dispatcher = object : CoroutineDispatcher() {
