@@ -641,6 +641,9 @@ These are not atomics:
   `SinkWorker.replaceWorker` gave the old worker's place away before the launch looked for room. **Fixed**: it looks
   first, for a little more than a launch needs, as the launch is a few calls further down. On the JVM the queue was left
   at 5 or 6 of 8 depths before and at none after; on JS and Wasm `FlushFullStackWebTest` failed before.
+  - [x] That fix widened a band of 200 to 250 levels of room, where the wake-up failed but the wait still began (sixth
+    review): with a pause longer than the timeout, `flush` waited all of it for nothing and `close` then dropped the
+    queue. **Fixed**: the task that waits has a stack of its own and repeats the failed wake-up (`Wait.isWorkerAwake`).
 - [x] **`flush` or `close` near the end of a full stack could stop `Dispatchers.IO` for the whole process** (found by the third
   review of 2026-12-27, older than its range): the call overflowed inside the coroutine scheduler as it queued its task,
   and coroutines of the app no longer ran. With a `flush` in each call on the way back from an overflow, 17 to 28 of 42

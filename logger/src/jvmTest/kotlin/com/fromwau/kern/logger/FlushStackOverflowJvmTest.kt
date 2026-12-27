@@ -13,6 +13,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -47,6 +48,15 @@ class FlushStackOverflowJvmTest {
     @Test
     fun `a sleeping worker writes the queue after a flush or close found too little stack`() {
         val programs = listOf("flush", "close").map { listOf(SleepingWorkerProgram::class.java.name, it) }
+
+        val outputs = outputsOf(programs, heap = "256m", limit = 60.seconds, withStandardError = false)
+
+        assertEquals(List(2) { "fine\n" }, outputs)
+    }
+
+    @Test
+    fun `a flush or close with little stack never waits for a worker that nothing woke`() {
+        val programs = listOf("flush", "close").map { listOf(LongPauseProgram::class.java.name, it) }
 
         val outputs = outputsOf(programs, heap = "256m", limit = 60.seconds, withStandardError = false)
 
@@ -130,34 +140,67 @@ internal object WaitingFlushProgram {
     }
 }
 
+/** Runs [call] where there is no longer room for [levels] of the logger's own check. */
+private fun withLess(levels: Int, call: () -> Unit): Int {
+    val hasMore = try {
+        requireStackRoom(levels)
+        true
+    } catch (_: StackOverflowError) {
+        false
+    }
+    if (hasMore) return withLess(levels, call) + 1
+    call()
+    return 0
+}
+
+/** A logger whose one sink has three entries queued and sleeps after its first write failed. */
+private fun pausedLogger(sink: Recorder): Logger {
+    val logger = Logger()
+    logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+    repeat(3) { logger.tag("app").i { "queued" } }
+    while (sink.attempts == 0 || !logger.sinks.value.single().isAsleep) Thread.sleep(1)
+    return logger
+}
+
+private fun failingOnce(pause: Duration) = Recorder(
+    onFailure = SinkFailure.Retry(pause),
+    failWith = { attempt, _ -> refused.takeIf { attempt == 1 } },
+)
+
+/** Flushes or closes with little stack left while the worker sleeps for longer than the call may take. */
+internal object LongPauseProgram {
+    private val timeout = 10.seconds
+
+    private fun isFine(room: Int, isFlush: Boolean): Boolean {
+        val sink = failingOnce(pause = 10.minutes)
+        val logger = pausedLogger(sink)
+        var took = Duration.ZERO
+        runDeep(300_000L) {
+            val _ = withLess(room) {
+                val start = TimeSource.Monotonic.markNow()
+                val _ = if (isFlush) logger.flush(timeout) else logger.close(timeout)
+                took = start.elapsedNow()
+            }
+        }
+        return took < timeout && logger.sinks.value.single().health.value.dropped == 0L
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val waited = (200..290 step 5).firstOrNull { !isFine(it, isFlush = args.single() == "flush") }
+        println(if (waited == null) "fine" else "waited for nothing with less room than $waited")
+        exitProcess(0)
+    }
+}
+
 /** Flushes or closes with little stack left while the worker waits for a retry, and calls the logger no more. */
 internal object SleepingWorkerProgram {
     // Around what the logger looks for before a launch, and some of it further down than the call that asks.
     private val rooms = listOf(120, 160, 200, 205, 210, 220, 240, 260)
 
-    /** Runs [call] where there is no longer room for [levels] of the logger's own check. */
-    private fun withLess(levels: Int, call: () -> Unit): Int {
-        val hasMore = try {
-            requireStackRoom(levels)
-            true
-        } catch (_: StackOverflowError) {
-            false
-        }
-        if (hasMore) return withLess(levels, call) + 1
-        call()
-        return 0
-    }
-
     private fun isWritten(room: Int, isFlush: Boolean): Boolean {
-        val sink = Recorder(
-            onFailure = SinkFailure.Retry(200.milliseconds),
-            failWith = { attempt, _ -> refused.takeIf { attempt == 1 } },
-        )
-        val logger = Logger()
-        logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
-        val installed = logger.sinks.value.single()
-        repeat(3) { logger.tag("app").i { "queued" } }
-        while (sink.attempts == 0 || !installed.isAsleep) Thread.sleep(1)
+        val sink = failingOnce(pause = 200.milliseconds)
+        val logger = pausedLogger(sink)
         runDeep(300_000L) {
             val _ = withLess(room) { val _ = if (isFlush) logger.flush(1.seconds) else logger.close(1.seconds) }
         }
