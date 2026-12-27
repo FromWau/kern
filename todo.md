@@ -611,10 +611,11 @@ These are not atomics:
     so a full stack loses that one notice. 44 of 72 fresh JVMs on JDK 25 and 27 missed a change before, 0 of 140
     after. The price: a task for each change while someone collects. A plain `MutableStateFlow` inside does not do, as
     one collector whose dispatcher throws would silence the others (`cf662a4f`).
-  - [ ] `Logger.isMendDue`: queued entries wait for a later log call, `flush` or `close`. 19 of 40 JVMs, 0 of 40 as
-    `@Volatile`.
+  - [x] `Logger.isMendDue`: queued entries waited for a later log call, `flush` or `close`. **Decided** (2026-12-27):
+    `@Volatile`, as is `Delivery.isCountOff`, set next to it. Both are only set and read. On JDK 25 the last entry stayed
+    queued in 34 of 40 fresh JVMs before, on JDK 25 and 27 in 0 of 100 after.
   - [ ] `InstalledSink.isSignalling`: a flush hears late of drops. 1 of 20 JVMs, not compared with `@Volatile`.
-  - [ ] By reading, not reproduced: `ThrowReport.hasFailed` and `isCountOff`.
+  - [ ] By reading, not reproduced: `ThrowReport.hasFailed`.
 
 Measured, three rounds in turns at load 5 to 10, so rough: a call that no sink takes went from 0.58 to 0.77 ns, in every
 round. The other log calls and the drain show no clear change.

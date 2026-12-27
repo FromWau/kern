@@ -107,7 +107,7 @@ internal class SinkWorker(
         try {
             replaceWorker()
         } catch (e: Throwable) {
-            owner.isMendDue.store(true)
+            owner.isMendDue = true
             throw e
         }
     }
@@ -146,7 +146,7 @@ internal class SinkWorker(
             wake.load().put(Unit)
             owner.failAt?.invoke(Logger.Step.WOKEN)
         } catch (e: Throwable) {
-            owner.isMendDue.store(true)
+            owner.isMendDue = true
             throw e
         }
     }
@@ -208,7 +208,7 @@ internal class SinkWorker(
         if (wake.load() !== bed) return
         if (isAsleep) {
             // Not here, as what stopped it may be a start of a worker, which would fail again.
-            owner.isMendDue.store(true)
+            owner.isMendDue = true
             return
         }
         val _ = failure.compareAndSet(null, stoppedHalfway)
@@ -246,7 +246,7 @@ internal class SinkWorker(
     /** Has the worker go on after [thrown], such as a heap found full between calls into the sink. */
     private suspend fun goOnAfter(thrown: Throwable, bed: Mailbox<Unit>) {
         // So the next call puts another worker in its place, and none waits for the end of the pause.
-        owner.isMendDue.store(true)
+        owner.isMendDue = true
         try {
             val lost = work.recover(thrown)
             failure.store(null)

@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalAtomicApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
@@ -7,7 +5,6 @@ import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -232,7 +229,7 @@ class FailingTurnTest {
         eventually { installed.health.value.failingSince != null && installed.isAsleep }
         isRefusing.value = false
         logger.workerDispatcher = { error("no thread") }
-        logger.isMendDue.store(true)
+        logger.isMendDue = true
         logger.tag("app").i { "two" }
         assertNotEquals(refused, installed.health.value.lastError)
         logger.workerDispatcher = { sinkDispatcher() }

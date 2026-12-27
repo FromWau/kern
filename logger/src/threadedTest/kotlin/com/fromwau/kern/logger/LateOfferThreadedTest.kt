@@ -137,7 +137,7 @@ class LateOfferThreadedTest {
         logger.failAt = { step ->
             if (step == Logger.Step.WATCHED && isRefusing.value) {
                 val end = TimeSource.Monotonic.markNow() + 5.seconds
-                while (!logger.isMendDue.load() && end.hasNotPassedNow()) continue
+                while (!logger.isMendDue && end.hasNotPassedNow()) continue
                 isRefusing.value = false
             }
         }

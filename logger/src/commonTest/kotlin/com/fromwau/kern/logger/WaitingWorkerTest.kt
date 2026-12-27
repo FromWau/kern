@@ -1,11 +1,8 @@
-@file:OptIn(ExperimentalAtomicApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,7 +68,7 @@ class WaitingWorkerTest {
     private fun assertLeftAlone(installed: InstalledSink) {
         assertEquals(0, installed.health.value.dropped)
         assertEquals(emptyList(), reports.filter { "worker failed" in it })
-        assertFalse(logger.isMendDue.load())
+        assertFalse(logger.isMendDue)
     }
 
     @Test

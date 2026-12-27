@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.job
+import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
@@ -199,10 +200,11 @@ public class Logger {
 
     /**
      * Set when a call failed halfway, as it does when it finds the stack or heap full: it may have left a worker
-     * asleep or its list's count off, which the next call mends. Without a getter, a call more that could fail too.
+     * asleep or its list's count off, which the next call mends. A field rather than an atomic, as [FieldsRun.isOver].
      */
     @JvmField
-    internal val isMendDue = AtomicBoolean(false)
+    @Volatile
+    internal var isMendDue = false
 
     private val isHolding = AtomicBoolean(false)
     private val held = ArrayDeque<Held>()
@@ -363,7 +365,7 @@ public class Logger {
         }
         orMendLater { publishDraining() }
         orMendLater { forgetReports() }
-        if (isMendDue.load()) mend()
+        if (isMendDue) mend()
         Ok(Unit)
     }
 
@@ -410,11 +412,11 @@ public class Logger {
             if (end.hasNotPassedNow()) {
                 // No thread could be had to wait on.
                 list.watchedUntil.store(null)
-                isMendDue.store(true)
+                isMendDue = true
                 return
             }
         }
-        list.isCountOff.store(true)
+        list.isCountOff = true
         list.endIfRetired()
     }
 
@@ -428,7 +430,7 @@ public class Logger {
         removed: List<InstalledSink>,
     ) {
         // A sink taken back is still in retiring, where the mend removes it again.
-        isMendDue.store(true)
+        isMendDue = true
         val _ = retiring.removeAll { it in removed }
         orMendLater {
             following?.let {
@@ -445,7 +447,7 @@ public class Logger {
         try {
             step()
         } catch (_: Throwable) {
-            isMendDue.store(true)
+            isMendDue = true
         }
     }
 
@@ -1037,7 +1039,7 @@ public class Logger {
         sent: Sent,
         mayWait: Boolean = true,
     ): WaitsForRoom? {
-        if (isMendDue.load()) mend()
+        if (isMendDue) mend()
         while (true) {
             val current = delivery.load()
             current.enter()
@@ -1077,8 +1079,8 @@ public class Logger {
             failAt?.invoke(Step.LEAVING)
             list.exit()
         } catch (_: Throwable) {
-            list.isCountOff.store(true)
-            isMendDue.store(true)
+            list.isCountOff = true
+            isMendDue = true
         }
     }
 
@@ -1088,7 +1090,7 @@ public class Logger {
      */
     internal fun mend() {
         try {
-            isMendDue.store(false)
+            isMendDue = false
             lock.withLock {
                 endRetiredLists()
                 // Those taken back stay.
@@ -1098,7 +1100,7 @@ public class Logger {
                 orMendLater { publishDraining() }
             }
         } catch (_: Throwable) {
-            isMendDue.store(true)
+            isMendDue = true
         }
     }
 
@@ -1147,7 +1149,7 @@ public class Logger {
 
     /** The configured sinks, the removed ones still draining, and what the removed ones done draining lost. */
     private fun waitedOn(): Waited = lock.withLock {
-        if (isMendDue.load()) mend()
+        if (isMendDue) mend()
         endRetiredLists()
         pruneRetiring()
         Waited(
@@ -1356,9 +1358,10 @@ internal class Delivery(
     /** Until when something ends this list whatever [senders] says; null while nothing does. */
     val watchedUntil = AtomicReference<TimeMark?>(null)
 
-    /** Whether a log call ended without leaving, so [senders] never gets to zero. No getter, as [Logger.isMendDue]. */
+    /** Whether a log call ended without leaving, so [senders] never gets to zero. No atomic, as [Logger.isMendDue]. */
     @JvmField
-    val isCountOff = AtomicBoolean(false)
+    @Volatile
+    var isCountOff = false
 
     val hasEnded = AtomicBoolean(false)
 
@@ -1417,7 +1420,7 @@ internal class Delivery(
     fun endIfRetired() {
         if (!retired.load()) return
         // Re-read after retired: a sender may have entered since the exit that hit zero, and its exit ends the list.
-        if (senders.load() != 0 && !isCountOff.load()) return
+        if (senders.load() != 0 && !isCountOff) return
         if (hasEnded.load()) return
         sinks.forEach { it.listEnded(this) }
         hasEnded.store(true)

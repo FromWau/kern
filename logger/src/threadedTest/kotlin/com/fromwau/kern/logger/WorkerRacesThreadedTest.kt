@@ -153,7 +153,7 @@ class WorkerRacesThreadedTest {
         }
         logger.removeOrFail(sink)
         logger.workerDispatcher = { sinkDispatcher() }
-        logger.isMendDue.store(true)
+        logger.isMendDue = true
 
         log.i { "a call that mends" }
 
@@ -349,7 +349,7 @@ class WorkerRacesThreadedTest {
         }
         log.i { "unheard" }
         // As where a full heap ended the call before it could say so.
-        logger.isMendDue.store(false)
+        logger.isMendDue = false
 
         val took = withContext(Dispatchers.Default) { measureTime { log.i { "waits" } } }
 

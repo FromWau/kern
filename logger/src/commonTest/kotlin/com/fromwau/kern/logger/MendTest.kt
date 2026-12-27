@@ -1,10 +1,7 @@
-@file:OptIn(ExperimentalAtomicApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -102,6 +99,6 @@ class MendTest {
         logger.mend()
 
         assertEquals(3, replaced.value)
-        assertEquals(true, logger.isMendDue.load())
+        assertEquals(true, logger.isMendDue)
     }
 }

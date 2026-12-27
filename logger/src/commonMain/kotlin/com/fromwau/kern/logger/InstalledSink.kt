@@ -586,7 +586,7 @@ public class InstalledSink internal constructor(
                 }
             }
         } catch (_: Throwable) {
-            owner.isMendDue.store(true)
+            owner.isMendDue = true
             if (caller != null) leaveLine(caller)
         }
         return waits
@@ -612,7 +612,7 @@ public class InstalledSink internal constructor(
         try {
             offeredWith(outcome)
         } catch (_: Throwable) {
-            owner.isMendDue.store(true)
+            owner.isMendDue = true
         }
     }
 
@@ -718,7 +718,7 @@ public class InstalledSink internal constructor(
             }
             Offered.Outcome.DroppedFirst -> {
                 // Its worker may have been woken in vain, unless it waits for a retry.
-                if (worker.isAsleep && lock.withLock { retryWaiting == null }) owner.isMendDue.store(true)
+                if (worker.isAsleep && lock.withLock { retryWaiting == null }) owner.isMendDue = true
                 signalProgressLater()
                 val _ = owner.reportFirstDropLater(name) {
                     LossReport(
@@ -800,7 +800,7 @@ public class InstalledSink internal constructor(
                 }
                 if (isDone && heldByNode == 0) owner.pruneDone()
             } catch (_: Throwable) {
-                owner.isMendDue.store(true)
+                owner.isMendDue = true
             }
         }
         if (!isAsked) lines.answer()
@@ -933,7 +933,7 @@ public class InstalledSink internal constructor(
             }
         } catch (_: Throwable) {
             // The worker goes on by itself, or the next call puts another in its place.
-            owner.isMendDue.store(true)
+            owner.isMendDue = true
         }
     }
 
@@ -1925,7 +1925,7 @@ public class InstalledSink internal constructor(
         try {
             foldOverflow()
         } catch (_: Throwable) {
-            owner.isMendDue.store(true)
+            owner.isMendDue = true
         }
     }
 

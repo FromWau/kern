@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalAtomicApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
@@ -8,7 +6,6 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -497,7 +494,7 @@ class FailedLogCallTest {
         val sink = Recorder()
         failOnceAt(Logger.Step.REPLACING)
         val installed = stopWorkerOf(sink)
-        eventually { logger.isMendDue.load() }
+        eventually { logger.isMendDue }
 
         log.i { "after" }
 
@@ -644,9 +641,9 @@ class FailedLogCallTest {
         log.i { "first" }
         eventually { sending.value == 1 }
         realDelay(20.milliseconds)
-        assertFalse(logger.isMendDue.load())
+        assertFalse(logger.isMendDue)
 
-        logger.isMendDue.store(true)
+        logger.isMendDue = true
         log.i { "second" }
         assertEquals(1, (logger.awaitFlushed(20.milliseconds) as Ok).let { sending.value })
         isOpen.complete(Unit)
@@ -667,7 +664,7 @@ class FailedLogCallTest {
         log.i { "retried" }
 
         eventually { sink.messages == listOf("retried") }
-        assertFalse(logger.isMendDue.load())
+        assertFalse(logger.isMendDue)
         assertEquals(0, installed.health.value.dropped)
     }
 
