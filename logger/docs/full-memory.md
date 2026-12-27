@@ -37,9 +37,10 @@ and end the program with `Log.close()`.
 - A sink whose worker fails on a full memory goes on by itself within a moment of there being room again, or at the next
   log call, `flush` or `close`. The entries the worker had taken are lost and counted. `flush`, `close` and `health` do
   not throw what broke there. An entry in a send that was cut off this way counts as lost, though it may have arrived.
-- On the JVM and Android `flush` and `close` wait for nothing with less than about 25 KB of stack left, or 45 KB until
-  the JVM has compiled the check. They leave the queue to the sinks' own workers and report it as pending, and `close`
-  leaves the sink open. With almost none left they throw a `StackOverflowError`.
+- On the JVM and Android `flush` and `close` change nothing with less than about 35 KB of stack left, or 65 KB until the
+  JVM has compiled the check. They report what is queued or held as pending and leave it to the sinks' own workers,
+  which do not cut a backoff short for it. `close` leaves the sinks open, and a hold goes on. A loss is reported by the
+  next call that has room. With almost none left they throw a `StackOverflowError`, and have changed nothing either.
 - On Kotlin/Native a full memory or a full stack ends the process, in the logger as anywhere. Give a thread that logs
   128 KB of stack or more.
 
@@ -66,8 +67,8 @@ use works:
 - On JS and Wasm it throws with less than about 100 KB of stack left, a tenth of what Node.js gives. `flush` and `close`
   write on your stack there. With less left than that, they leave the queue to the sinks' own workers, which write it
   once your code returns, and report it as pending. A `close` drops what is not written once its time is up, or at
-  once without time. On JS, where the engine has no room to compile them, a first `flush` or `close` throws its
-  `RangeError` at you.
+  once without time. With less than about 60 KB left they change nothing at all, as on the JVM. On JS, a `flush` or
+  `close` throws the engine's `RangeError` at you where it has no room to compile what the call runs.
 - On Wasm no Kotlin code can catch the engine's own error for a full stack. With less than about 60 KB left, a first log
   call, `flush` or `close` can throw it at you, and then nothing is counted.
 

@@ -636,23 +636,19 @@ These are not atomics:
 - [ ] `EntryQueueJvmTest` "taking what was dropped allocates nothing but the gap" failed once in a whole run on JDK 17
   (2026-12-27): the bare `Gap` it compares with measured 256 bytes instead of 32, while the queue took the right 32. 0 of
   400 fresh JVMs that ran it alone failed, so the cause is not known.
-- [ ] **What the seventh review of 2026-12-27 left on `flush` and `close` with a nearly full stack.** Nothing important, each
-  reproduced there unless it says otherwise. "Levels" are those of `requireStackRoom`.
-  - [ ] Decide: one check for 300 levels as the first step of `flush` and `close`, which reports the queue as pending where
-    it fails. Probed on JDK 17, 21 and 27: it fixes the next two items and makes `Wait.isWorkerAwake`, the second
-    `hurry` and the check in `dropQueued` needless. It costs the calls with 210 to 300 levels (about 10 KB) that work
-    now, and the second `hurry` after a wake-up that failed on a full heap. On JS and Wasm not probed.
-  - [ ] `Logger.endHold` with 12 to 15 levels: held entries are counted as lost and written later all the same.
-  - [ ] `takeLost` with 16 to 19 levels: the call throws after it took the count, so the next flush does not report the loss.
-    `SinkHealth.dropped` stays right.
-  - [ ] The first `flush` that ends in `StillQueued` throws up to about 68 levels (7 KB), once up to 192: its classes load
-    there. Idea: make them once in `useEverythingOnce`.
-  - [ ] `awaitDrained` does not wake the worker again where the time is already up, so a retry sits out its pause.
-  - [ ] Docs of `flush`, `close` and `full-memory.md`: with the least room nothing wakes a worker in its pause, and on JS and
-    Wasm `close` then leaves the sink open and drops nothing; on JS each such call can throw a `RangeError`, not the
-    first alone.
-  - [ ] Tests: `FlushFullStackWebTest` for `close` can fail where a runner stalls for 500 ms (from the code);
-    `LongPauseProgram` should assert that its call returned.
+- [x] **One check for stack as the first step of `flush` and `close`** (decided by the owner on 2026-12-27, from the seventh
+  review): for 300 levels of `requireStackRoom`, and a call without them changes nothing and reports what is queued or
+  held as pending. Before, each step looked for room by itself, and four reviews in a row found a gap between two of
+  them. `Wait.isWorkerAwake`, the second `hurry` and the check in `dropQueued` are gone with it. The cost: calls with
+  about 25 to 35 KB left no longer wait.
+  - [x] Held entries were counted as lost at 12 to 18 levels, and a loss went unreported at 16 to 22, for `close` too:
+    seen failing in `FlushStackOverflowJvmTest` before.
+  - [x] The first `flush` that ended in `StillQueued` threw with 60 levels: `useEverythingOnce` now loads what it needs.
+  - [x] A retry sat out its pause where a flush had no time left and could not wake it: a call either wakes it or has
+    changed nothing.
+  - [x] JS and Wasm go from "changes nothing" to "written and closed" with no depth in between, probed from 300 to 520.
+  - [x] The web test for `close` no longer depends on a runner that never stalls for 500 ms, and `LongPauseProgram`
+    asserts that its call returned.
 - [x] **A `flush` or `close` on a nearly full stack stopped a sleeping worker** (fifth review of 2026-12-27, reproduced
   there on JDK 17, 21 and Node.js): the queue stayed unwritten until the next logger call, and was lost if none came, as
   `SinkWorker.replaceWorker` gave the old worker's place away before the launch looked for room. **Fixed**: it looks

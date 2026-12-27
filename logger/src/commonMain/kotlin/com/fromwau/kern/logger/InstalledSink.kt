@@ -297,7 +297,7 @@ public class InstalledSink internal constructor(
      * it. Only a write already under way goes on, and the warning that says how many were dropped may still be
      * written. On JS and Wasm it still starts one send of a [SuspendingSink].
      *
-     * When the stack is nearly full, it waits for nothing, as [Logger.close] does then.
+     * When the stack is nearly full, it changes nothing, as [Logger.close] does then.
      *
      * On Node.js on Linux and macOS, Node may still hold console lines of this sink for a pipe when this returns, and a
      * call to `process.exit()` then loses them. This cannot wait for that and counts them as written: end with
@@ -311,6 +311,10 @@ public class InstalledSink internal constructor(
      *   included.
      */
     public fun close(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
+        if (!hasRoomToWait()) {
+            val error = if (isDone) SinkError.ClosedAlready else SinkError.TimedOut(queued)
+            return closeResult(listOf(Named(name, listOf(error))))
+        }
         if (isDone) return owner.closeResultOf(listOf(CloseEnd(this, SinkError.ClosedAlready)))
         val closing = Closing(
             listOf(this),
@@ -326,16 +330,14 @@ public class InstalledSink internal constructor(
 
     /**
      * Has the worker, or a new one if it sleeps, try at once what waits for a retry. Never throws, as a caller has more
-     * to do than this: where it fails, which it returns as false, the worker is mended by the next call.
+     * to do than this: where it fails, the worker is mended by the next call.
      */
-    private fun hurry(): Boolean {
+    private fun hurry() {
         wakes += 1
-        return try {
+        try {
             worker.mend()
-            true
         } catch (_: Throwable) {
             // Left due.
-            false
         }
     }
 
@@ -464,7 +466,7 @@ public class InstalledSink internal constructor(
         try {
             goOnRetiring(timeout)
         } finally {
-            val _ = hurry()
+            hurry()
         }
     }
 
@@ -774,6 +776,9 @@ public class InstalledSink internal constructor(
     /** How many entries the sink lost since the last flush or close, but for those that close reported as pending. */
     internal fun takeLostSinceReport(): Long = lostSinceReport.exchange(0)
 
+    internal val hasLossToReport: Boolean
+        get() = lostSinceReport.load() > 0
+
     /** How many entries closes dropped since [wait] began. */
     internal fun droppedByCloseSince(wait: Wait): Long = lock.withLock { droppedByClose - wait.closeDrops }
 
@@ -889,16 +894,14 @@ public class InstalledSink internal constructor(
 
     /**
      * [beginWait] for a close that has no time: drops what is queued before anything can wake the worker, so that no
-     * write of it begins. Where the memory or the stack has no room for that, the worker still sleeps, and the queue is
-     * left to [startClosing].
+     * write of it begins. Where the memory has no room for that, the worker still sleeps, and the queue is left to
+     * [startClosing].
      */
     internal fun dropQueued(): Wait {
         foldForCaller()
         val wait = lock.withLock { newWait() }
         try {
             if (!wait.isOver) {
-                // It resumes every flush that waits, and one resumed without room would never go on.
-                requireStackRoom(DEPTH_BEFORE_LAUNCH)
                 val _ = dropQueue(wait)
             }
         } catch (_: Throwable) {
@@ -915,9 +918,7 @@ public class InstalledSink internal constructor(
         foldForCaller()
         val wait = lock.withLock { newWait().also { urgentUpTo.store(it.target) } }
         // A worker asleep behind entries may have been woken in vain, which no call can tell.
-        if (queued == 0) wakeUp() else if (!hurry()) return wait
-        // Set only on success, as on a full stack nothing could be set after a failure.
-        wait.isWorkerAwake = true
+        if (queued == 0) wakeUp() else hurry()
         return wait
     }
 
@@ -932,8 +933,6 @@ public class InstalledSink internal constructor(
         val failureEndsWait = retryFailureEndsWait && onFailure is SinkFailure.Retry
         val timeout = -deadline.elapsedNow()
         if (timeout.isPositive()) {
-            // Here the stack is the task's own, where the caller's may have been too full to wake the worker.
-            if (!wait.isWorkerAwake) wait.isWorkerAwake = hurry()
             val _ = whileWaiting {
                 withTimeoutOrNull(timeout) {
                     progress.first {
@@ -959,7 +958,8 @@ public class InstalledSink internal constructor(
      * Writes everything [wait] covers on the calling thread, which cannot wait for the worker, until [deadline]; null
      * once it is written or dropped, or why not. A write failing under [SinkFailure.Retry] is tried once more at once;
      * failing again it ends this, and its entries wait for the worker's next retry. For a suspending sink see
-     * [startSending]. When the caller's stack is nearly full, every sink is left to its worker, which [beginWait] woke.
+     * [startSending]. When the caller's stack has no room to write, every sink is left to its worker, which [beginWait]
+     * woke.
      */
     internal fun writeHere(wait: Wait, deadline: TimeMark): Pending? {
         if (!isSettled(wait.target) && !hasRoomToWrite()) return Pending.TimedOut(queued)
@@ -1075,12 +1075,10 @@ public class InstalledSink internal constructor(
         isOnCallersStack: Boolean = true,
     ): CloseEnd {
         if (suspending != null || isOnCallersStack && !hasRoomToWrite()) {
-            requireStackRoom()
             if (suspending != null && hasRoomToWrite()) whileWaiting { startSending(wait, deadline) }
             // A wait of its own, as cutting off this one says that nobody gives up on anything any more.
             val rest = Wait(this, wait.target, wait.writesBegun, wait.closeDrops).also {
                 it.giveUp = wait.giveUp
-                it.isWorkerAwake = wait.isWorkerAwake
             }
             val _ = startClosing(rest, deadline, once, callers)
             return if (suspending != null && queued == 0) CloseEnd(this, failure = null) else cutOff(wait)
@@ -2130,7 +2128,7 @@ public class InstalledSink internal constructor(
             if (pending.deadline.isBefore(deadline)) pending.deadline = deadline
             pending
         }
-        val _ = hurry()
+        hurry()
         return request
     }
 
@@ -2305,9 +2303,6 @@ public class InstalledSink internal constructor(
 
         /** Whether the caller returned its result while the close still ran. */
         var isCutOff: Boolean = false
-
-        /** Whether the worker was made to look at the queue. Set by the caller, then by the one task that waits. */
-        var isWorkerAwake: Boolean = false
 
         val isOver: Boolean
             get() = sink.isSettled(target)

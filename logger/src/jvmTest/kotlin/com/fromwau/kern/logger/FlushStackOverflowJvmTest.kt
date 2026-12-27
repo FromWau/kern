@@ -2,7 +2,10 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.result.getOrNull
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -61,6 +64,26 @@ class FlushStackOverflowJvmTest {
         val outputs = outputsOf(programs, heap = "256m", limit = 60.seconds, withStandardError = false)
 
         assertEquals(List(2) { "fine\n" }, outputs)
+    }
+
+    @Test
+    fun `an entry counts once however little stack a flush or close found`() {
+        val programs = listOf("flush", "close").flatMap { call ->
+            listOf(HeldEntriesProgram::class, UnreportedLossProgram::class).map { listOf(it.java.name, call) }
+        }
+
+        val outputs = outputsOf(programs, heap = "256m", limit = 60.seconds, withStandardError = false)
+
+        assertEquals(List(4) { "fine\n" }, outputs)
+    }
+
+    @Test
+    fun `a first flush that finds little stack reports the queue rather than throw`() {
+        val programs = listOf(60, 100, 150, 190).map { listOf(FirstPendingProgram::class.java.name, "$it") }
+
+        val outputs = outputsOf(programs, heap = "256m", limit = 60.seconds, withStandardError = false)
+
+        assertEquals(List(4) { "fine\n" }, outputs)
     }
 
     private companion object {
@@ -174,7 +197,7 @@ internal object LongPauseProgram {
     private fun isFine(room: Int, isFlush: Boolean): Boolean {
         val sink = failingOnce(pause = 10.minutes)
         val logger = pausedLogger(sink)
-        var took = Duration.ZERO
+        var took = Duration.INFINITE
         runDeep(300_000L) {
             val _ = withLess(room) {
                 val start = TimeSource.Monotonic.markNow()
@@ -189,6 +212,94 @@ internal object LongPauseProgram {
     fun main(args: Array<String>) {
         val waited = (200..290 step 5).firstOrNull { !isFine(it, isFlush = args.single() == "flush") }
         println(if (waited == null) "fine" else "waited for nothing with less room than $waited")
+        exitProcess(0)
+    }
+}
+
+// Each step of a flush or close runs out of stack within a few levels of its own, which move as code is compiled.
+private val everyRoom = List(3) { (1..60) + (70..320 step 10) }.flatten()
+
+/** [call]s with less than [room] left, whether that returns or throws. */
+private fun callWithLess(room: Int, call: () -> Unit) = runDeep(300_000L) {
+    try {
+        val _ = withLess(room, call)
+    } catch (_: StackOverflowError) {
+    }
+}
+
+private fun lostIn(flushed: Result<Flushed, FlushError>?): Long =
+    (flushed?.errorOrNull() as? FlushError.Lost)?.lost?.values?.sum() ?: 0
+
+/** Flushes or closes with little stack left while entries are held. */
+internal object HeldEntriesProgram {
+    private const val HELD = 3
+
+    private fun wrongAt(room: Int, isFlush: Boolean): String? {
+        val sink = Recorder()
+        val logger = Logger()
+        logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        logger.holdUntilConfigured()
+        repeat(HELD) { logger.tag("app").i { "held" } }
+        callWithLess(room) { val _ = if (isFlush) logger.flush(1.seconds) else logger.close(1.seconds) }
+        val _ = logger.flush()
+        val written = sink.messages.size
+        val dropped = logger.sinks.value.single().health.value.dropped
+        return if (written == HELD && dropped == 0L) null else "room $room: $written written, $dropped dropped"
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        println(everyRoom.firstNotNullOfOrNull { wrongAt(it, isFlush = args.single() == "flush") } ?: "fine")
+        exitProcess(0)
+    }
+}
+
+/** Flushes or closes with little stack left while a loss is yet to be reported. */
+internal object UnreportedLossProgram {
+    private fun wrongAt(room: Int, isFlush: Boolean): String? {
+        val sink = Recorder(failWith = { attempt, _ -> refused.takeIf { attempt == 1 } })
+        val logger = Logger()
+        logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        logger.tag("app").i { "lost" }
+        val installed = logger.sinks.value.single()
+        while (installed.health.value.dropped == 0L) Thread.sleep(1)
+        var reported = 0L
+        callWithLess(room) {
+            if (isFlush) {
+                reported += lostIn(logger.flush(1.seconds))
+            } else {
+                val errors = logger.close(1.seconds).errorOrNull()?.errors?.values?.flatten().orEmpty()
+                reported += errors.filterIsInstance<SinkError.Lost>().sumOf { it.count }
+            }
+        }
+        reported += lostIn(logger.flush())
+        return if (reported == 1L) null else "room $room: reported $reported times"
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        println(everyRoom.firstNotNullOfOrNull { wrongAt(it, isFlush = args.single() == "flush") } ?: "fine")
+        exitProcess(0)
+    }
+}
+
+/** The first flush of a program that has something to report as pending, with little stack left. */
+internal object FirstPendingProgram {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val logger = pausedLogger(failingOnce(pause = 10.minutes))
+        var outcome = "nothing returned"
+        runDeep(300_000L) {
+            val _ = withLess(args.single().toInt()) {
+                outcome = try {
+                    val pending = logger.flush(Duration.ZERO).getOrNull()
+                    if ((pending as? Flushed.StillQueued)?.pending?.values?.single()?.count == 3) "fine" else "$pending"
+                } catch (e: StackOverflowError) {
+                    "threw $e"
+                }
+            }
+        }
+        println(outcome)
         exitProcess(0)
     }
 }

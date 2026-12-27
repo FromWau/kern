@@ -45,6 +45,11 @@ internal fun useEverythingOnce() {
     sinks.forEach { it.isRefusing.store(true) }
     log.i { "unseen" }
     val _ = unseen.flush(1.seconds)
+    log.i { "unseen" }
+    // As a flush or close without room answers, whose classes would otherwise first load there.
+    val _ = unseen.flushedNothing()
+    val _ = unseen.closedNothing()
+    val _ = pendingByName(listOf(Named("unseen", Pending.GaveUp(1, SinkError.ClosedAlready))))
     sinks.forEach { it.isRefusing.store(false) }
     unseen.mend()
     val _ = unseen.configure { config -> config.copy(sinks = config.sinks.drop(1), onReport = {}) }

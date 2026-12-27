@@ -509,8 +509,11 @@ public class Logger {
      * the flush reports as lost, and flush goes on waiting for the rest.
      *
      * Called from inside a sink's write it cannot wait for that sink, which is reported as pending at once. On an
-     * interrupted thread it waits as usual, and the thread keeps its interrupt. When the stack is nearly full, it
-     * leaves every sink to its worker and reports what is queued at once.
+     * interrupted thread it waits as usual, and the thread keeps its interrupt.
+     *
+     * When the stack is nearly full, it changes nothing: a hold goes on, a sink in its backoff stays there, and it
+     * reports at once what is queued or held as [Flushed.StillQueued]. A loss is then left for the next flush to
+     * report, with a count of 0 for its name if nothing else is pending there.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once. It cannot wait for a
@@ -535,6 +538,7 @@ public class Logger {
      *   once, and the sinks still holding entries. A sink removed by [configure] adds into the entry of its name.
      */
     public fun flush(timeout: Duration = 5.seconds): Result<Flushed, FlushError> {
+        if (!hasRoomToWait()) return flushedNothing()
         endHold()
         val deadline = TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO)
         val drain = Drain(waitedOn().draining, InstalledSink.sinksCallingHere())
@@ -554,6 +558,7 @@ public class Logger {
      * @return what [flush] returns: [Flushed.FullyWritten], [Flushed.StillQueued], or [FlushError.Lost].
      */
     public suspend fun awaitFlushed(timeout: Duration = 5.seconds): Result<Flushed, FlushError> {
+        if (!hasRoomToWait()) return flushedNothing()
         endHold()
         val deadline = TimeSource.Monotonic.markNow() + timeout
         val drain = Drain(waitedOn().draining, InstalledSink.sinksCallingHere())
@@ -578,17 +583,16 @@ public class Logger {
      * it. Only a write already under way goes on, and the warning that says how many a sink dropped may still be
      * written. On JS and Wasm it starts one send of a [SuspendingSink] all the same, unless one is under way.
      *
-     * When the stack is nearly full, it waits for nothing: it reports what is queued as [SinkError.TimedOut] and leaves
-     * it to the sinks' workers. On the JVM and Android the sinks then stay open. On JS and Wasm they are closed later,
-     * and with no time what is queued may be dropped all the same.
+     * When the stack is nearly full, it changes nothing: a hold goes on, every sink stays open, nothing is dropped, and
+     * it reports at once what is queued or held as [SinkError.TimedOut]. What was lost the next close tells.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries
      * of that sink still queued are dropped. The sinks' own code runs on your thread there, so a sink's close that
      * never returns cannot be cut off. It cannot wait for a [SuspendingSink]: it starts that sink's send. What
      * is not sent as it returns is reported as [SinkError.TimedOut], still goes out while the program runs, and is
-     * dropped once [timeout] has passed. [awaitClosed] waits for it. The same goes for what any sink still has when the
-     * stack is nearly full.
+     * dropped once [timeout] has passed. [awaitClosed] waits for it. The same goes for what any sink still has where
+     * the stack has room to begin a close but not to write.
      *
      * On Node.js on Linux and macOS, Node may still hold console lines for a pipe when this returns, and a call to
      * `process.exit()` then loses them. This cannot wait for that and counts them as written: end with [awaitClosed],
@@ -603,6 +607,7 @@ public class Logger {
      *   after this reports only what is lost from then on.
      */
     public fun close(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
+        if (!hasRoomToWait()) return closedNothing()
         endHold()
         val waited = waitedOn()
         val closing = closingOf(waited, InstalledSink.sinksCallingHere(), timeout, isBlocking = true)
@@ -629,6 +634,7 @@ public class Logger {
      *   cleanly; otherwise [CloseError], as [close] returns it.
      */
     public suspend fun awaitClosed(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
+        if (!hasRoomToWait()) return closedNothing()
         endHold()
         val waited = waitedOn()
         val closing = closingOf(waited, InstalledSink.sinksCallingHere(), timeout, isBlocking = false)
@@ -1292,6 +1298,34 @@ public class Logger {
             else -> Ok(Flushed.StillQueued(stillQueued))
         }
     }
+
+    /**
+     * What a flush without room returns, which changes nothing. A loss not reported yet waits for the next flush: its
+     * name is listed here with a count of 0 if nothing else is left, as this must not say that all is well.
+     */
+    internal fun flushedNothing(): Result<Flushed, FlushError> {
+        val pending = lock.withLock {
+            unwritten().filter { it.count > 0 || it.sink.hasLossToReport }.map { Named(it.sink.name, it.count) } +
+                keptLosses.map { Named(it.name, 0) }
+        }
+        if (pending.isEmpty()) return Ok(Flushed.FullyWritten)
+        return Ok(Flushed.StillQueued(pendingByName(pending.map { Named(it.name, Pending.TimedOut(it.value)) })))
+    }
+
+    /** What a close without room returns, which changes nothing: no sink is closed, and the next close tells the loss. */
+    internal fun closedNothing(): EmptyResult<CloseError> {
+        val errors = lock.withLock {
+            unwritten().map { Named(it.sink.name, listOf(SinkError.TimedOut(it.count))) } +
+                removedErrors.map { (val key, val value) -> Named(key, value) }
+        }
+        return closeResult(errors)
+    }
+
+    /** What each sink is yet to write, everything held included for those it goes to. Guarded by [lock]. */
+    private fun unwritten(): List<Unwritten> =
+        publishedSinks.value.map { Unwritten(it, it.queued + held.size) } + retiring.map { Unwritten(it, it.queued) }
+
+    private class Unwritten(val sink: InstalledSink, val count: Int)
 
     internal class Waited(
         configured: List<InstalledSink>,

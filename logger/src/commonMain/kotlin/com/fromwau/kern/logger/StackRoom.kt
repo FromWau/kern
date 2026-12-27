@@ -12,6 +12,9 @@ private const val DEPTH = 200
 /** Room for a launch a few calls further down, for what must not be begun where that launch would find too little. */
 internal const val DEPTH_BEFORE_LAUNCH = DEPTH + 50
 
+/** Room for all that a flush or close does on its caller's stack, which looks for [DEPTH_BEFORE_LAUNCH] on its way. */
+private const val DEPTH_BEFORE_WAIT = DEPTH_BEFORE_LAUNCH + 50
+
 /**
  * Fails here when the stack is nearly full, as it can be in a log call, rather than inside a dispatcher. One that fails
  * halfway may never run anything again, and the one the sinks use shares its threads with the app's `Dispatchers.IO`.
@@ -20,6 +23,17 @@ internal fun requireStackRoom(depth: Int = DEPTH) {
     if (isRoomChecked(depth)) return
     // Not Unit, whose own initializer would then be the first to run out of stack.
     val _ = use(depth, "", "", "", "", "", "", "", "", "", "", "", "")
+}
+
+/**
+ * Whether a flush or close may begin. One that ran out of stack halfway would count entries wrongly or leave a worker
+ * asleep, so without room it changes nothing.
+ */
+internal fun hasRoomToWait(): Boolean = try {
+    requireStackRoom(DEPTH_BEFORE_WAIT)
+    true
+} catch (_: Throwable) {
+    false
 }
 
 /**

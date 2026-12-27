@@ -216,6 +216,9 @@ A `Pending` is one of two:
   sink at once. A write that was already running when you called is tried again first.
 - `TimedOut(count)` for a sink still writing when the time ran out.
 
+Where the stack is nearly full, a flush changes nothing and answers `StillQueued` with `TimedOut` for each sink that has
+something left. A count of 0 then means a loss that the next flush reports. See [full memory](full-memory.md).
+
 When a removed sink still draining shares the name, the counts add up. The entry is then a `GaveUp` if any of them gave
 up, with the configured sink's error before a removed one's.
 

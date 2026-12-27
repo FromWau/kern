@@ -55,11 +55,13 @@ class FlushFullStackWebTest {
         assertEquals(6, sink.messages.size)
     }
 
+    private class Closed(val logger: Logger, val sink: Recorder)
+
     /** Waits in real time, as the clock of runTest does not. */
     private suspend fun waitFor(time: Duration) = withContext(Dispatchers.Default) { delay(time) }
 
     /** A logger whose one sink has an entry queued and sleeps for minutes, once closed with less than [room]. */
-    private suspend fun closedWithLess(room: Int): Logger {
+    private suspend fun closedWithLess(room: Int, timeout: Duration): Closed {
         val paused = testLogger()
         val sink = Recorder(
             onFailure = SinkFailure.Retry(10.minutes),
@@ -73,22 +75,56 @@ class FlushFullStackWebTest {
         val _ = withLess(room) {
             // Caught here, as V8 may have no room to compile what the first such close calls.
             try {
-                val _ = paused.close(500.milliseconds)
+                val _ = paused.close(timeout)
             } catch (_: Throwable) {
             }
         }
-        return paused
+        return Closed(paused, sink)
     }
 
     @Test
-    fun `a close that found too little stack drops nothing its worker had time to write`() = runTest {
-        closedWithLess(300).removeAll()
+    fun `a close that found too little stack changes nothing`() = runTest {
+        closedWithLess(400, 1.milliseconds).logger.removeAll()
 
-        val loggers = listOf(210, 220, 230, 240, 250, 260).map { closedWithLess(it) }
+        val closed = listOf(150, 210, 230, 250, 270, 290).map { closedWithLess(it, 500.milliseconds) }
         waitFor(700.milliseconds)
 
-        val dropped = loggers.map { it.sinks.value.single().health.value.dropped }
-        loggers.forEach { it.removeAll() }
-        assertEquals(List(loggers.size) { 0L }, dropped)
+        val sinks = closed.map { it.logger.sinks.value.single() }
+        val left = sinks.map { it.queued to it.health.value.dropped }
+        val closes = closed.map { it.sink.closes }
+        closed.forEach { it.logger.removeAll() }
+        assertEquals(List(closed.size) { 1 to 0L }, left)
+        assertEquals(List(closed.size) { 0 }, closes)
+    }
+
+    @Test
+    fun `a close with hardly more stack than it needs has the queue written`() = runTest {
+        closedWithLess(400, 1.milliseconds).logger.removeAll()
+
+        listOf(330, 360, 400, 480).forEach { room ->
+            val closed = closedWithLess(room, 30.seconds)
+            eventually { closed.sink.messages == listOf("queued") && closed.sink.closes == 1 }
+            closed.logger.removeAll()
+        }
+    }
+
+    @Test
+    fun `an entry held counts once however little stack a flush found`() = runTest {
+        listOf(400, 100, 150, 200, 250, 290, 310, 350).forEach { room ->
+            val held = testLogger()
+            val sink = Recorder()
+            val installed = held.addOrFail(sink)
+            held.holdUntilConfigured()
+            held.tag("app").i { "held" }
+            val _ = withLess(room) {
+                try {
+                    val _ = held.flush(1.seconds)
+                } catch (_: Throwable) {
+                }
+            }
+            val _ = held.awaitFlushed()
+            assertEquals(listOf("held") to 0L, sink.messages to installed.health.value.dropped, "room $room")
+            held.removeAll()
+        }
     }
 }
