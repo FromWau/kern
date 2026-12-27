@@ -776,8 +776,9 @@ public class InstalledSink internal constructor(
     /** How many entries the sink lost since the last flush or close, but for those that close reported as pending. */
     internal fun takeLostSinceReport(): Long = lostSinceReport.exchange(0)
 
+    /** Whether the next flush has a loss to report, that of a log call that failed and is not counted yet included. */
     internal val hasLossToReport: Boolean
-        get() = lostSinceReport.load() > 0
+        get() = lock.withLock { lostSinceReport.load() > 0 || hasFailedCalls }
 
     /** How many entries closes dropped since [wait] began. */
     internal fun droppedByCloseSince(wait: Wait): Long = lock.withLock { droppedByClose - wait.closeDrops }
@@ -933,6 +934,8 @@ public class InstalledSink internal constructor(
         val failureEndsWait = retryFailureEndsWait && onFailure is SinkFailure.Retry
         val timeout = -deadline.elapsedNow()
         if (timeout.isPositive()) {
+            // The caller's wake-up may have failed on a full heap, and the worker may sleep for longer than this waits.
+            if (owner.isMendDue) hurry()
             val _ = whileWaiting {
                 withTimeoutOrNull(timeout) {
                     progress.first {

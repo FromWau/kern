@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.test.runTest
 
@@ -100,5 +101,22 @@ class MendTest {
 
         assertEquals(3, replaced.value)
         assertEquals(true, logger.isMendDue)
+    }
+
+    @Test
+    fun `a close whose wake-up failed once still has the queue written during a long backoff`() = runTest {
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(10.minutes),
+            failWith = { attempt, _ -> refused.takeIf { attempt == 1 } },
+        )
+        val installed = logger.addOrFail(sink)
+        logger.tag("app").i { "queued" }
+        eventually { sink.attempts == 1 && installed.isAsleep }
+        val mends = atomic(0)
+        logger.failAt = { if (it == Logger.Step.MENDING && mends.incrementAndGet() == 1) error("full") }
+
+        val _ = logger.awaitClosed(1.seconds)
+
+        assertEquals(listOf("queued") to 0L, sink.messages to installed.health.value.dropped)
     }
 }

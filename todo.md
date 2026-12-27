@@ -647,6 +647,10 @@ These are not atomics:
   - [x] A retry sat out its pause where a flush had no time left and could not wake it: a call either wakes it or has
     changed nothing.
   - [x] JS and Wasm go from "changes nothing" to "written and closed" with no depth in between, probed from 300 to 520.
+  - [x] Eighth review (2026-12-28), each seen failing in a test before: the answer without room said `FullyWritten` though
+    a log call had just failed on the same stack, and left out what Node.js still holds for `awaitFlushed` and
+    `awaitClosed`. A wake-up that failed once on a full heap cost a `close` its queue: the task that waits repeats it
+    when a mend is due. The web test for `close` could run into Mocha's 2 seconds on a slow machine.
   - [x] The web test for `close` no longer depends on a runner that never stalls for 500 ms, and `LongPauseProgram`
     asserts that its call returned.
 - [x] **A `flush` or `close` on a nearly full stack stopped a sleeping worker** (fifth review of 2026-12-27, reproduced

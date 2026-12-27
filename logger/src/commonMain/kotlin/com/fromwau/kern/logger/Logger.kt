@@ -558,7 +558,7 @@ public class Logger {
      * @return what [flush] returns: [Flushed.FullyWritten], [Flushed.StillQueued], or [FlushError.Lost].
      */
     public suspend fun awaitFlushed(timeout: Duration = 5.seconds): Result<Flushed, FlushError> {
-        if (!hasRoomToWait()) return flushedNothing()
+        if (!hasRoomToWait()) return flushedNothing(waitsForNode = true)
         endHold()
         val deadline = TimeSource.Monotonic.markNow() + timeout
         val drain = Drain(waitedOn().draining, InstalledSink.sinksCallingHere())
@@ -634,7 +634,7 @@ public class Logger {
      *   cleanly; otherwise [CloseError], as [close] returns it.
      */
     public suspend fun awaitClosed(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
-        if (!hasRoomToWait()) return closedNothing()
+        if (!hasRoomToWait()) return closedNothing(waitsForNode = true)
         endHold()
         val waited = waitedOn()
         val closing = closingOf(waited, InstalledSink.sinksCallingHere(), timeout, isBlocking = false)
@@ -1301,29 +1301,37 @@ public class Logger {
 
     /**
      * What a flush without room returns, which changes nothing. A loss not reported yet waits for the next flush: its
-     * name is listed here with a count of 0 if nothing else is left, as this must not say that all is well.
+     * name is listed here with a count of 0 if nothing else is left, as this must not say that all is well. With
+     * [waitsForNode] the lines Node.js still holds count as not written.
      */
-    internal fun flushedNothing(): Result<Flushed, FlushError> {
+    internal fun flushedNothing(waitsForNode: Boolean = false): Result<Flushed, FlushError> {
         val pending = lock.withLock {
-            unwritten().filter { it.count > 0 || it.sink.hasLossToReport }.map { Named(it.sink.name, it.count) } +
+            unwritten(waitsForNode).filter { it.count > 0 || it.sink.hasLossToReport }.map { Named(it.sink.name, it.count) } +
                 keptLosses.map { Named(it.name, 0) }
         }
         if (pending.isEmpty()) return Ok(Flushed.FullyWritten)
         return Ok(Flushed.StillQueued(pendingByName(pending.map { Named(it.name, Pending.TimedOut(it.value)) })))
     }
 
-    /** What a close without room returns, which changes nothing: no sink is closed, and the next close tells the loss. */
-    internal fun closedNothing(): EmptyResult<CloseError> {
+    /**
+     * What a close without room returns, which changes nothing: no sink is closed, and the next close tells the loss.
+     * For [waitsForNode] see [flushedNothing].
+     */
+    internal fun closedNothing(waitsForNode: Boolean = false): EmptyResult<CloseError> {
         val errors = lock.withLock {
-            unwritten().map { Named(it.sink.name, listOf(SinkError.TimedOut(it.count))) } +
+            unwritten(waitsForNode).map { Named(it.sink.name, listOf(SinkError.TimedOut(it.count))) } +
                 removedErrors.map { (val key, val value) -> Named(key, value) }
         }
         return closeResult(errors)
     }
 
     /** What each sink is yet to write, everything held included for those it goes to. Guarded by [lock]. */
-    private fun unwritten(): List<Unwritten> =
-        publishedSinks.value.map { Unwritten(it, it.queued + held.size) } + retiring.map { Unwritten(it, it.queued) }
+    private fun unwritten(waitsForNode: Boolean): List<Unwritten> {
+        val heldFor = publishedSinks.value.associateWith { held.size } + retiring.associateWith { 0 }
+        return heldFor.map { (val sink = key, val held = value) ->
+            Unwritten(sink, sink.queued + held + if (waitsForNode) sink.heldByNode else 0)
+        }
+    }
 
     private class Unwritten(val sink: InstalledSink, val count: Int)
 

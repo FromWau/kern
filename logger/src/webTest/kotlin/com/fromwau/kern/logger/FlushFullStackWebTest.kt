@@ -86,8 +86,8 @@ class FlushFullStackWebTest {
     fun `a close that found too little stack changes nothing`() = runTest {
         closedWithLess(400, 1.milliseconds).logger.removeAll()
 
-        val closed = listOf(150, 210, 230, 250, 270, 290).map { closedWithLess(it, 500.milliseconds) }
-        waitFor(700.milliseconds)
+        val closed = listOf(150, 210, 230, 250, 270, 290).map { closedWithLess(it, 100.milliseconds) }
+        waitFor(200.milliseconds)
 
         val sinks = closed.map { it.logger.sinks.value.single() }
         val left = sinks.map { it.queued to it.health.value.dropped }

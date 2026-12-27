@@ -3,6 +3,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.terminal.Stream
 import com.fromwau.kern.test.support.eventually
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -64,5 +65,27 @@ class WithoutRoomTest {
         assertEquals(stillQueued(0), logger.flushedNothing())
         assertEquals(setOf("recorder"), logger.closedNothing().let { (it as Err).error.errors.keys })
         assertEquals(Err(FlushError.Lost(mapOf("recorder" to 1L), emptyMap())), logger.awaitFlushed())
+    }
+
+    @Test
+    fun `an entry whose log call failed is hinted at though nothing counted it yet`() = runTest {
+        val _ = logger.addOrFail(Recorder())
+        logger.failAt = { if (it == Logger.Step.OFFERING) error("full") }
+        logger.tag("app").i { "lost" }
+        logger.failAt = null
+
+        assertEquals(stillQueued(0), logger.flushedNothing())
+        assertEquals(Err(FlushError.Lost(mapOf("recorder" to 1L), emptyMap())), logger.awaitFlushed())
+        assertEquals(Ok(Flushed.FullyWritten), logger.flushedNothing())
+    }
+
+    @Test
+    fun `lines Node still holds are reported where the call would wait for them`() = runTest {
+        val installed = logger.addOrFail(Recorder())
+        installed.givenToNode(internalEntry(LogLevel.INFO, "held"), Stream.Out) { true }
+
+        assertEquals(stillQueued(1), logger.flushedNothing(waitsForNode = true))
+        assertEquals(installed.closeFailed(SinkError.TimedOut(1)), logger.closedNothing(waitsForNode = true))
+        assertEquals(Ok(Flushed.FullyWritten), logger.flushedNothing())
     }
 }
