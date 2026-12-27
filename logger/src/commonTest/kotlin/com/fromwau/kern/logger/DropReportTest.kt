@@ -31,6 +31,9 @@ class DropReportTest {
     private val open = atomic(true)
     private val fullLine = "kern.logger: sink \"narrow\" drops entries: its queue of 2 is full"
 
+    private val failedLine =
+        "kern.logger: sink \"narrow\" lost 1 entry whose log call failed: ${IllegalStateException("full")}"
+
     @AfterTest
     fun cleanup() {
         open.value = true
@@ -91,6 +94,33 @@ class DropReportTest {
         eventually { dropLines().isNotEmpty() }
         assertEquals(listOf(fullLine), dropLines())
         assertEquals(1, installed.health.value.dropped)
+    }
+
+    /** Has one log call fail, and then [step] of the health read that looks at what it lost. */
+    private suspend fun reportsAfterFailing(step: Logger.Step): List<String> {
+        val installed = narrowSink()
+        logger.failAt = { if (it == Logger.Step.OFFERING) error("full") }
+        log.i { "fails" }
+        logger.failAt = { if (it == step) error("full") }
+        val _ = installed.health.value
+        logger.failAt = null
+        assertEquals(emptyList(), reports.value)
+
+        logger.mend()
+
+        eventually { reports.value.isNotEmpty() }
+        assertEquals(1, installed.health.value.dropped)
+        return reports.value
+    }
+
+    @Test
+    fun `the loss of a failed log call is reported though the first look at it failed at the report`() = runTest {
+        assertEquals(listOf(failedLine), reportsAfterFailing(Logger.Step.REPORTING))
+    }
+
+    @Test
+    fun `the loss of a failed log call is reported though the first look at it failed at the count`() = runTest {
+        assertEquals(listOf(failedLine), reportsAfterFailing(Logger.Step.FOLDING))
     }
 
     @Test

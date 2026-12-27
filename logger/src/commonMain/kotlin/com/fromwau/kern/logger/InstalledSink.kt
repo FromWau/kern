@@ -661,8 +661,14 @@ public class InstalledSink internal constructor(
     /** Reports the loss that a failed call left unsaid, if there is one. Where this throws, it stays so. */
     internal fun reportUnsaidLoss() {
         val loss = unsaidLoss ?: return
-        val _ = owner.reportFirstDropLater(name, loss)
+        // Before the report, as another call may leave a loss of its own meanwhile.
         unsaidLoss = null
+        try {
+            val _ = owner.reportFirstDropLater(name, loss)
+        } catch (e: Throwable) {
+            unsaidLoss = loss
+            throw e
+        }
     }
 
     // The log calls that failed before the queue had their entry: how many foldFailed has yet to count, since when and
@@ -714,11 +720,19 @@ public class InstalledSink internal constructor(
     private fun foldFailed() {
         if (!hasFailedCalls) return
         val thrown = failedWith.load()
-        val count = lock.withLock {
+        lock.withLock {
             val calls = failedCalls.load()
             val inAllWithoutRoom = addedWithoutRoom()
             val count = calls + (inAllWithoutRoom - foldedWithoutRoom)
             if (count == 0L) return
+            // Before the count is taken, as no later look would find it to report where this one fails.
+            unsaidLoss = {
+                LossReport(
+                    LoggerReport.Loss.LogCallFailed(count, thrown),
+                    "lost ${entries(count)} whose log call failed: $thrown",
+                )
+            }
+            owner.isMendDue = true
             val now = now()
             val failed = Gap(count, failedSince.load() ?: now, now).plus(gap)
             failedSince.store(null)
@@ -728,23 +742,10 @@ public class InstalledSink internal constructor(
             gap = failed
             notInHealth += count
             showDropped()
-            count
         }
         if (isDone) owner.keepLateLoss(this)
-        val loss = {
-            LossReport(
-                LoggerReport.Loss.LogCallFailed(count, thrown),
-                "lost ${entries(count)} whose log call failed: $thrown",
-            )
-        }
-        try {
-            owner.failAt?.invoke(Logger.Step.REPORTING)
-            val _ = owner.reportFirstDropLater(name, loss)
-        } catch (e: Throwable) {
-            unsaidLoss = loss
-            owner.isMendDue = true
-            throw e
-        }
+        owner.failAt?.invoke(Logger.Step.REPORTING)
+        reportUnsaidLoss()
     }
 
     private fun offeredWith(outcome: Offered.Outcome) {
@@ -760,6 +761,7 @@ public class InstalledSink internal constructor(
                 // Its worker may have been woken in vain, unless it waits for a retry.
                 if (worker.isAsleep && lock.withLock { retryWaiting == null }) owner.isMendDue = true
                 signalProgressLater()
+                owner.failAt?.invoke(Logger.Step.REPORTING)
                 val _ = owner.reportFirstDropLater(name, queueFull)
             }
         }

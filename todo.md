@@ -91,8 +91,12 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
   method above 325, and a filtered call then gets 2.5 times slower.
 - **`awaitFlushed` and `awaitClosed` with no byte of heap free** can still lose the coroutine that calls them, by
   exclusion inside the coroutine library; `full-memory.md` says so. `flush` and `close` are not affected.
-- **`Published`:** a throw inside a round, such as a full heap in `show`, leaves `asked` above 0, so collectors see no more
-  changes (by reading; 16 JVMs with a full heap did not meet it). Idea: catch it there and go round again.
+- **`Published` on a full heap:** collectors can still go silent for good, less often than before. A round that throws is
+  caught now, and a task that ended before it began counts as lost after a second (2026-12-27). With the heap filled for
+  0.1 s over and over for 25 s, a new collector heard nothing in 4 of 4 JVMs before, within 3 rounds, and in 2 of 4
+  after, in rounds 2 and 50. Guess: the JVM ends `show` without its `catch`, which leaves `asked` above 0. Idea: keep
+  the round's `Job` next to the count, and start anew where it has completed.
+- **A removed sink** that is done before the next mend loses the report a failed call left unsaid (by reading).
 - **`Logger.pruneAsked`** has the same shape: where taking the lock throws, `draining` and `abandoned` change only at the
   next `configure`, `flush` or `close`. Only a full heap can do that, as its callers are the logger's threads (by reading).
 - **Two rare ones from the third review, by reading:** on JS and Wasm `runningClose` stays set where making the answer of
@@ -635,7 +639,9 @@ These are not atomics:
 - [x] A sink's first drop that met a nearly full stack was never reported, on standard error or to `onReport` (found by the
   review of 2026-12-27, older than the atomics): the name was marked as reported before the launch that failed, and only
   the first drop asks for the line. **Fixed**: the name is marked once there is room, and the next mend says what a failed
-  call left unsaid, the loss of failed log calls included. 0 of 24 JVMs (JDK 21, 25, 27) stayed silent after.
+  call left unsaid, the loss of failed log calls included, which is noted before it is counted: the second review lost
+  that line in 17 to 19 of 200 rounds with one health read near the end of the stack. 0 of 24 JVMs (JDK 21, 25, 27)
+  stayed silent after a first drop.
 
 Measured, three rounds in turns at load 5 to 10, so rough: a call that no sink takes went from 0.58 to 0.77 ns, in every
 round. The other log calls and the drain show no clear change.
