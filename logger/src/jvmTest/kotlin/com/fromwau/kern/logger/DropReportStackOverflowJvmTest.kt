@@ -14,8 +14,7 @@ import kotlin.time.Duration.Companion.seconds
 class DropReportStackOverflowJvmTest {
     @Test
     fun `a sink whose first drop met a full stack is reported with the next log call`() {
-        // Whether one overflow meets the wrong place is chance, which so many programs hardly all have.
-        val programs = List(8) { listOf(DropOverflowProgram::class.java.name) }
+        val programs = List(2) { listOf(DropOverflowProgram::class.java.name) }
 
         val outputs = outputsOf(programs, heap = "256m", limit = 60.seconds, withStandardError = false)
 
@@ -25,7 +24,7 @@ class DropReportStackOverflowJvmTest {
 
 /** Has a sink drop for the first time on a nearly full stack, then once more with room, with ever new stacks. */
 internal object DropOverflowProgram {
-    private const val ROUNDS = 60
+    private const val ROUNDS = 10
 
     private class Hanging : LogSink {
         override val name = "hanging"

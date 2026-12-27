@@ -12,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 
 class SignalStackOverflowJvmTest {
@@ -41,6 +42,9 @@ class SignalStackOverflowJvmTest {
 /** Drops entries at every depth until the stack is full while a flush waits, with ever new stacks. */
 internal object SignalOverflowProgram {
     private const val OVERFLOWS = 60
+
+    // An overflow costs 50 ms on Linux, and on a busy Windows machine a second or more.
+    private val time = 20.seconds
 
     private class Hanging : LogSink {
         override val name = "hanging"
@@ -106,7 +110,8 @@ internal object SignalOverflowProgram {
         sink.hangs.await()
         thread(isDaemon = true) { val _ = logger.flush(5.minutes) }
         check(isSignalled(log, signals)) { "no flush waits" }
-        val stuck = (0 until OVERFLOWS).firstOrNull { round ->
+        val end = TimeSource.Monotonic.markNow() + time
+        val stuck = (0 until OVERFLOWS).asSequence().takeWhile { end.hasNotPassedNow() }.firstOrNull { round ->
             overflow(log, 200_000L + round * 97L)
             !isSignalled(log, signals)
         }

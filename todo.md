@@ -624,6 +624,8 @@ These are not atomics:
     the stack before it claims the flag, so it never has to give the claim back without room. It stays an atomic, as many
     threads claim it (owner). Too rare to meet by chance (0 of 32,000 overflows), so its test keeps the JVM from
     compiling `AtomicBoolean.set`: 7 of 8 programs got stuck before, 0 of 48 after.
+    On Windows in CI one of its programs ran into its 60 seconds (2026-12-27, JDK 17; 3 seconds here), so each stops
+    after 20. Starting nearer the end of the stack is ten times faster and never meets the bug (0 of 96).
   - [x] `ThrowReport.hasFailed`: **refuted** (2026-12-27), nothing changed. `reportDue` runs right before it from the same
     frame and goes deeper, so where that had room the flag has it too. 0 of 4,800 overflows on JDK 25, also interpreted
     and with `AtomicBoolean.set` kept from being compiled.
