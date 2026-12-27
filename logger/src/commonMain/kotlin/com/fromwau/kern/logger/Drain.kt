@@ -3,7 +3,6 @@ package com.fromwau.kern.logger
 import kotlin.time.TimeMark
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
 
 /** One flush of [sinks], covering what is queued as it is made on the thread that calls it. */
 internal class Drain(
@@ -19,34 +18,37 @@ internal class Drain(
      */
     suspend fun await(scope: CoroutineScope, waiter: Waiter, deadline: TimeMark): Map<InstalledSink, Pending> {
         val drains = start(scope, deadline)
-        waiter.awaitEnded(drains.values.toList(), outerLimit(deadline))
+        waiter.awaitEnded(drains.values.filterNotNull(), outerLimit(deadline))
         return undrained(drains)
     }
 
     /** [await] blocking this thread. */
     fun block(scope: CoroutineScope, deadline: TimeMark): Map<InstalledSink, Pending> {
         val drains = start(scope, deadline)
-        if (drains.isNotEmpty()) parkUntilEnded(drains.values.toList(), outerLimit(deadline))
+        if (drains.isNotEmpty()) parkUntilEnded(drains.values.filterNotNull(), outerLimit(deadline))
         return undrained(drains)
     }
 
-    private fun start(scope: CoroutineScope, deadline: TimeMark): Map<InstalledSink.Wait, Deferred<Drained>> =
+    /** What waits for each sink not drained yet; null where that cannot start, which leaves the queue to its worker. */
+    private fun start(scope: CoroutineScope, deadline: TimeMark): Map<InstalledSink.Wait, Deferred<Drained>?> =
         waits.filterNot { it.isOver }.associateWith { wait ->
-            scope.async(sinkDispatcher()) {
-                val pending = wait.sink.awaitDrained(wait, deadline, retryFailureEndsWait = true)
-                if (pending == null) Drained.Yes else Drained.No(pending)
+            try {
+                scope.asyncWithRoom {
+                    val pending = wait.sink.awaitDrained(wait, deadline, retryFailureEndsWait = true)
+                    if (pending == null) Drained.Yes else Drained.No(pending)
+                }
+            } catch (_: Throwable) {
+                null
             }
         }
 
-    private fun undrained(drains: Map<InstalledSink.Wait, Deferred<Drained>>): Map<InstalledSink, Pending> =
+    private fun undrained(drains: Map<InstalledSink.Wait, Deferred<Drained>?>): Map<InstalledSink, Pending> =
         undrained { wait ->
-            drains[wait]?.let { drain ->
-                when (val drained = drain.resultOrNull()) {
-                    Drained.Yes -> null
-                    is Drained.No -> drained.pending
-                    // Not over by the limit, but maybe written since.
-                    null -> if (wait.isOver) null else Pending.TimedOut(wait.sink.queued)
-                }
+            when (val drained = drains[wait]?.resultOrNull()) {
+                Drained.Yes -> null
+                is Drained.No -> drained.pending
+                // Over before it was waited for, or not by the limit, but maybe written since.
+                null -> if (wait.isOver) null else Pending.TimedOut(wait.sink.queued)
             }
         }
 

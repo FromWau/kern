@@ -43,7 +43,7 @@ internal class TaskFailures(
     }
 }
 
-/** Launches [block] as a task whose failure the [TaskFailures] of this scope report. */
+/** Launches [block] as a task whose failure the [TaskFailures] of this scope report. For [launchWithRoom] alone. */
 internal fun CoroutineScope.launchTask(
     dispatcher: CoroutineDispatcher,
     block: suspend CoroutineScope.() -> Unit,

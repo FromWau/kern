@@ -636,6 +636,12 @@ These are not atomics:
 - [ ] `EntryQueueJvmTest` "taking what was dropped allocates nothing but the gap" failed once in a whole run on JDK 17
   (2026-12-27): the bare `Gap` it compares with measured 256 bytes instead of 32, while the queue took the right 32. 0 of
   400 fresh JVMs that ran it alone failed, so the cause is not known.
+- [x] **`flush` or `close` near the end of a full stack could stop `Dispatchers.IO` for the whole process** (found by the third
+  review of 2026-12-27, older than its range): the call overflowed inside the coroutine scheduler as it queued its task,
+  and coroutines of the app no longer ran. With a `flush` in each call on the way back from an overflow, 17 to 28 of 42
+  fresh JVMs. **Fixed**: every task the logger starts looks for room first (`launchWithRoom`, `asyncWithRoom`), the watch
+  of a retired list and of a removed sink included, and a flush without room reports the queue as pending, as on JS.
+  0 of 384 JVMs on JDK 17, 21, 25 and 27 after.
 - [x] A sink's first drop that met a nearly full stack was never reported, on standard error or to `onReport` (found by the
   review of 2026-12-27, older than the atomics): the name was marked as reported before the launch that failed, and only
   the first drop asks for the line. **Fixed**: the name is marked once there is room, and the next mend says what a failed

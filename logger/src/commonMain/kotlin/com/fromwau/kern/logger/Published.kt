@@ -119,7 +119,7 @@ internal class Published<T>(
 
         /**
          * One task at a time, as a value may change with every log call. Where one cannot start, what changed until then
-         * is shown with the next change.
+         * is shown with the next change, and where one was lost, with the next after [longestStart].
          */
         fun ask() {
             try {

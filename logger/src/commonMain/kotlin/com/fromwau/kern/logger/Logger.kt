@@ -396,7 +396,7 @@ public class Logger {
         // Before the watch begins, which takes it back where it gives up.
         list.watchedUntil.store(TimeSource.Monotonic.markNow() + timeout * 2)
         try {
-            val _ = scope.launchTask(sinkDispatcher()) { watch(list, pause) }
+            val _ = scope.launchWithRoom { watch(list, pause) }
             failAt?.invoke(Step.WATCHED)
         } catch (e: Throwable) {
             list.watchedUntil.store(null)

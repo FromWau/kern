@@ -477,7 +477,7 @@ public class InstalledSink internal constructor(
             val callLimit = if (suspending == null) timeout else maxOf(timeout, suspending.timeout + CANCEL_GRACE)
             val starts = Mailbox<Unit>()
             callStarts.store(starts)
-            stallWatch = scope.launchTask(owner.workerDispatcher()) { watchCalls(callLimit, draining.removal, starts) }
+            stallWatch = scope.launchWithRoom(owner.workerDispatcher()) { watchCalls(callLimit, draining.removal, starts) }
         }
     }
 
@@ -1021,11 +1021,11 @@ public class InstalledSink internal constructor(
         callers: List<InstalledSink>,
     ): Deferred<CloseEnd> {
         owner.failAt?.invoke(Logger.Step.CLOSING)
-        return scope.async(sinkDispatcher()) {
+        return scope.asyncWithRoom {
             val drained = awaitDrained(wait, deadline, retryFailureEndsWait = false) == null && wait.giveUp == null
             // Without the limits below, which another sink's write could use up on the one thread there is.
             if (!hasThreads && suspending == null) {
-                return@async closeHere(wait, deadline, once, callers, isOnCallersStack = false)
+                return@asyncWithRoom closeHere(wait, deadline, once, callers, isOnCallersStack = false)
             }
             if (!drained) beforeGivingUp()
             val givenUp = if (drained) null else giveUpQueue(wait) { target -> awaitSettled(target, deadline) }

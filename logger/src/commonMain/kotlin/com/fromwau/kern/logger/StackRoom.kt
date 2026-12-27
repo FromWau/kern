@@ -2,7 +2,9 @@ package com.fromwau.kern.logger
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 
 /** At 48, worker launches from a stack that had just overflowed still overflowed inside the dispatcher. */
 private const val DEPTH = 200
@@ -93,6 +95,12 @@ internal fun CoroutineScope.launchWithRoom(
 ): Job {
     requireStackRoom()
     return launchTask(dispatcher, block)
+}
+
+/** [launchWithRoom] for a [block] whose result is waited for. */
+internal fun <T> CoroutineScope.asyncWithRoom(block: suspend CoroutineScope.() -> T): Deferred<T> {
+    requireStackRoom()
+    return async(sinkDispatcher(), block = block)
 }
 
 // Every parameter is read after the call, so compiled code keeps them all on the stack too. Measured on the JVM, a level
