@@ -636,6 +636,15 @@ These are not atomics:
 - [ ] `EntryQueueJvmTest` "taking what was dropped allocates nothing but the gap" failed once in a whole run on JDK 17
   (2026-12-27): the bare `Gap` it compares with measured 256 bytes instead of 32, while the queue took the right 32. 0 of
   400 fresh JVMs that ran it alone failed, so the cause is not known.
+- [ ] **A `flush` or `close` on a nearly full stack stops a sleeping worker** (fifth review of 2026-12-27, reproduced there on
+  JDK 17, 21 and Node.js): the queue stays unwritten until the next logger call, and is lost if none comes.
+  `SinkWorker.replaceWorker` gives the old worker's place away before the launch looks for room. Idea: look for room at
+  its start, for a little more than a launch needs, as the launch is a few calls further down. Tried by the review in
+  the JS output alone: 5 of 5 written at every depth. Tests are written but have neither been compiled nor run:
+  `SleepingWorkerProgram` in `FlushStackOverflowJvmTest` and `FlushFullStackWebTest`. Watch them fail first.
+  - [ ] With it, the docs: "drops nothing" in the KDoc of `Logger.close` is not always true for a close without time (on
+    JS and Wasm between 400 and 1000 levels of room, on the JVM in a band of 4 to 6 calls), and on Node.js a first
+    `flush` or `close` there can throw a `RangeError`.
 - [x] **`flush` or `close` near the end of a full stack could stop `Dispatchers.IO` for the whole process** (found by the third
   review of 2026-12-27, older than its range): the call overflowed inside the coroutine scheduler as it queued its task,
   and coroutines of the app no longer ran. With a `flush` in each call on the way back from an overflow, 17 to 28 of 42
