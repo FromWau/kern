@@ -440,6 +440,21 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
   before 1.0.
 - `time`'s Android device test (`./gradlew :time:atdApi30AndroidDeviceTest -PkmpDeviceTests=true`) runs by hand only;
   it proves the bundled table loads from an APK. Passed once on 2026-12-22.
+- [ ] **GraalVM Native Image:** a JVM app that uses kern should build and run as a native image (owner, 2026-12-27;
+  kotoml would probably want it). Nothing is tried yet.
+  - `env`, `exec`, `fs`, `fs-coroutines` and `socket` call C through `java.lang.foreign`. Native Image needs each call's
+    signature, and whether it captures `errno`, under `foreign` in a `reachability-metadata.json`; kern ships none. Its
+    docs: https://www.graalvm.org/dev/reference-manual/native-image/native-code-interoperability/ffm-api/
+  - They list Linux x64, Windows x64 and macOS arm64 only, so check Linux arm64. Shared arenas need an experimental
+    flag, but only a test of `exec` uses one.
+  - Start with what kotoml uses: `result`, `fuzzy`, `terminal`, `dirs`, `fs`. Its own program is built with
+    Kotlin/Native already, so this is for JVM apps that use its library.
+  - `env` and `terminal` first, as every klap app depends on them (klap's todo item 236). `env` calls `getcwd` only
+    where `/proc` does not answer, and by reflection (`ForeignGetcwd.kt`), so it needs `reflection` entries too.
+    `terminal` calls no C on the JVM yet (step 7 adds it) but looks up `Console.isTerminal` by reflection. By reading:
+    where an image lacks that entry, a redirected stream could count as a terminal (`Platform.jvm.kt`). `host` does
+    neither.
+  - Done when a small program over each module runs as a native image in CI.
 
 ### Carried over from the first machine's `todo.md` (2026-12-23)
 
@@ -498,9 +513,8 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
       first. Next: `fs-coroutines`' watch on the JVM on macOS by kqueue, as native (until then its macOS job runs only
       `LinuxOnlyJvmTest`), then Windows.
     - CI of `928df2c8`, still open:
-      - `logger`, newest JDK: `BoundFieldsJvmTest`, "a fields block runs again on every thread after the stack
-        overflowed around it", failed in round 50 with the fields skipped: a run still counts as under way after the
-        overflow. Not looked into beyond reading `FieldsBlock.addTo`, whose `finally` marks the run over.
+      - [x] `logger`, JDK 25 and newest: `BoundFieldsJvmTest` failed with the fields skipped, on arm64 in `7933c129` too.
+        **Fixed** (2026-12-27): see `FieldsRun.isOver` under "`@Volatile` fields become atomics".
       - Windows, Node.js: the Wasm tooling folder held no file under `node_modules`, though `kotlinWasmToolingSetup`
         passed. `kotlinNpmInstall` ran at the same time. Suspected, not proven: the yarn that waits on `--mutex network`
         ends without installing. To try: order `kotlinWasmToolingSetup` after `kotlinNpmInstall`.
@@ -570,11 +584,11 @@ Its numbers, as the ledger and older commits use them. Closed or replaced since:
 `kotlin.concurrent.atomics`, never `@Volatile`. The fields that load `logger` and `logger-file` on the JVM are guarded
 by a lock instead: on JDK 17 the first atomic made on a full stack broke `AtomicReference` for the whole program.
 
-One field stays volatile:
+These are not atomics:
 
 - [x] `Path.parsedPath` (`path`): an atomic makes each `Path` 48 bytes instead of 32, and making one 6 ns instead of 2
   (`parentOrNull` 12 instead of 7.5). Parsing one costs 62 ns either way. **Decided: A** (2026-12-24): it stays
-  `@Volatile`, the one exception, as threads that race only parse the same bytes again.
+  `@Volatile`, as threads that race only parse the same bytes again.
 - [x] `InstalledSink.failedWithoutRoom` (`logger`): counts a failed log call where a full stack has no room for a call.
   **Closed** (2026-12-24): an `Int` under `synchronized` on the JVM and Android, whose monitor instructions make no
   call. 720,000 counts at the end of the stack from 16 threads, on six JDKs in three modes: an atomic threw 12 to
@@ -585,6 +599,19 @@ One field stays volatile:
   on ten JDK installs, though two threads at the same moment could count as one. Checked by `CountWithoutRoom*Test` on JVM, JS and Android (API 30 emulator).
   `FullStack*Test` pins that a full stack ends the process on Linux and Windows, and on macOS once CI gets a Mac. On Wasm the
   overflow passes every `catch` (probe). iOS starts no process, so nothing there tests it.
+- [x] `FieldsRun.isOver` (`logger`): as an atomic since `9354cf7d`, a stack that overflowed in a fields block could
+  leave the block skipped on every thread until the program ended. Setting it is a call where C2 does not inline it
+  (JDK 21 and later), and that call overflowed as well. **Decided** (2026-12-27): `@Volatile` again. An entry whose
+  fields block fails is still logged, with `<fields threw ...>` in place of the fields. Of 300 fresh JVMs on JDK 21, 25
+  and 27, 174 failed with the atomic and none without. A JVM test fails each time on JDK 25 with the atomic. Left: JS
+  sets it by a call (stuck in 2 of 1,150 runs), and Wasm runs no `finally` on a full stack, so the block stays off.
+- [ ] The same change broke two more, reproduced on JDK 25 (2026-12-27), and may have broken three:
+  - [ ] `Published.Showing.isRoundLost`: collectors of a logger's config, sinks and health never hear of a change again.
+    9 of 30 JVMs, 0 of 30 before `8206abbf`, which also closed a race with its `compareAndSet`: no plain revert.
+  - [ ] `Logger.isMendDue`: queued entries wait for a later log call, `flush` or `close`. 19 of 40 JVMs, 0 of 40 as
+    `@Volatile`.
+  - [ ] `InstalledSink.isSignalling`: a flush hears late of drops. 1 of 20 JVMs, not compared with `@Volatile`.
+  - [ ] By reading, not reproduced: `ThrowReport.hasFailed` and `isCountOff`.
 
 Measured, three rounds in turns at load 5 to 10, so rough: a call that no sink takes went from 0.58 to 0.77 ns, in every
 round. The other log calls and the drain show no clear change.
