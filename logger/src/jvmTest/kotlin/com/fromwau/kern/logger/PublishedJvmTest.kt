@@ -10,6 +10,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -59,6 +60,38 @@ class PublishedJvmTest {
         } finally {
             threads.shutdownNow()
         }
+    }
+
+    @Test
+    fun `changes start no task while a collector blocks the round under way`() {
+        val started = AtomicInteger()
+        val scope = object : CoroutineScope {
+            override val coroutineContext: CoroutineContext
+                get() = EmptyCoroutineContext.also { val _ = started.incrementAndGet() }
+        }
+        val published = Published(0, scope)
+        val blocked = CountDownLatch(1)
+        val goOn = CountDownLatch(1)
+        val newest = CountDownLatch(1)
+        val collecting = CoroutineScope(Dispatchers.Unconfined).launch(start = CoroutineStart.UNDISPATCHED) {
+            published.collect { value ->
+                if (value == 1) {
+                    blocked.countDown()
+                    goOn.await()
+                }
+                if (value == 1_001) newest.countDown()
+            }
+        }
+        published.value = 1
+        assertTrue(blocked.await(10, TimeUnit.SECONDS), "the change was not collected")
+        val before = started.get()
+
+        repeat(1_000) { published.update { it + 1 } }
+
+        assertEquals(before, started.get())
+        goOn.countDown()
+        assertTrue(newest.await(10, TimeUnit.SECONDS), "the newest value was not collected")
+        collecting.cancel()
     }
 
     @Test

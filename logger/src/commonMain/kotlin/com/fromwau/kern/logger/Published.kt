@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.logger
 
+import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -104,14 +105,42 @@ internal class Published<T>(
         val values = mutableListOf<Published<*>>()
         private val asked = AtomicInt(0)
 
-        /**
-         * Counts nothing here, as the caller's stack may be full and a count left halfway would end every later round.
-         * A task that cannot start loses its own round alone.
-         */
+        /** Whether a task was launched that has not begun, and so will show what is the newest by then. */
+        private val isStarting = AtomicBoolean(false)
+
+        /** One task at a time, as a value may change with every log call. One that cannot start loses its round alone. */
         fun ask() {
             try {
-                val _ = scope.launchWithRoom { show() }
+                if (joinRound() || isStarting.load()) return
+                // First, as a full stack may have no room to take the claim back, and no change would be shown again.
+                requireStackRoom()
+                if (isStarting.compareAndSet(expectedValue = false, newValue = true)) start()
             } catch (_: Throwable) {
+            }
+        }
+
+        /**
+         * Has the round under way go round again; false where there is none. Only a task begins one: a count left at
+         * one by a caller whose stack is full would end every later round.
+         */
+        private fun joinRound(): Boolean {
+            while (true) {
+                val before = asked.load()
+                if (before == 0) return false
+                if (asked.compareAndSet(before, before + 1)) return true
+            }
+        }
+
+        private fun start() {
+            try {
+                val _ = scope.launchWithRoom {
+                    // Cleared first, so what changes from here on joins the round or starts the next task.
+                    isStarting.store(false)
+                    show()
+                }
+            } catch (e: Throwable) {
+                isStarting.store(false)
+                throw e
             }
         }
 

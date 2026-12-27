@@ -28,6 +28,8 @@ and end the program with `Log.close()`.
   stands still longer than that before its entry is queued loses it to the removed sink, and that is counted.
 - An entry such a call did queue may stay queued until the next log call, `flush` or `close`, so an app that ends
   without any of them loses it.
+- Collectors of `health` and the logger's other flows may miss a change made by such a call until the next change.
+  Reading `value` is right at once.
 - A `configure` that throws has changed nothing. One that returns `Ok` is in force, even where the memory was too full
   to start or close one of its sinks: the next log call that a sink takes, `flush` or `close` does that.
 - A sink whose worker fails on a full memory goes on by itself within a moment of there being room again, or at the next
