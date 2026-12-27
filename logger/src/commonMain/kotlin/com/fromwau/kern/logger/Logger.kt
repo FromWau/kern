@@ -918,10 +918,23 @@ public class Logger {
     /**
      * [reportFirstDrop] without waiting for standard error; returns the job that writes the line, if it writes one.
      * [loss] runs in that job, not on the stack of a log call: on the JVM, a string template that runs for the first
-     * time on a full stack fails ever after.
+     * time on a full stack fails ever after. Where this throws, the drop counts as not reported.
      */
-    internal fun reportFirstDropLater(name: String, loss: () -> LossReport): Job? =
-        if (isFirst(droppingNames, name)) scope.launchWithRoom { reportLoss(name, loss()) } else null
+    internal fun reportFirstDropLater(name: String, loss: () -> LossReport): Job? {
+        if (stillDropping(name)) return null
+        // First, as a full stack may have no room to take the name back, and no drop of it would be reported again.
+        requireStackRoom()
+        if (!isFirst(droppingNames, name)) return null
+        return try {
+            scope.launchWithRoom { reportLoss(name, loss()) }
+        } catch (e: Throwable) {
+            reportLock.withLock {
+                val _ = droppingNames.remove(name)
+                countOpenReports()
+            }
+            throw e
+        }
+    }
 
     /** Notes in [reported] that [name] did so just now. Whether it had not since it was last forgotten there. */
     private fun isFirst(reported: MutableMap<String, TimeMark>, name: String): Boolean = reportLock.withLock {
@@ -930,9 +943,11 @@ public class Logger {
         first
     }
 
-    /** Says a sink called [name] dropped more entries just now. */
-    internal fun stillDropping(name: String) {
-        reportLock.withLock { if (name in droppingNames) droppingNames[name] = TimeSource.Monotonic.markNow() }
+    /** Says a sink called [name] dropped more entries just now. Whether a drop of that name is reported already. */
+    internal fun stillDropping(name: String): Boolean = reportLock.withLock {
+        val isReported = name in droppingNames
+        if (isReported) droppingNames[name] = TimeSource.Monotonic.markNow()
+        isReported
     }
 
     /** Guarded by [reportLock]. */
@@ -1096,7 +1111,10 @@ public class Logger {
                 // Those taken back stay.
                 val _ = retiring.removeAll { it in publishedSinks.value }
                 retiring.forEach { sink -> orMendLater { sink.goOnRetiring(retireTimeout.load()) } }
-                (publishedSinks.value + retiring).forEach { sink -> orMendLater { sink.worker.mend() } }
+                (publishedSinks.value + retiring).forEach { sink ->
+                    orMendLater { sink.worker.mend() }
+                    orMendLater { sink.reportUnsaidLoss() }
+                }
                 orMendLater { publishDraining() }
             }
         } catch (_: Throwable) {

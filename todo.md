@@ -91,7 +91,10 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
   method above 325, and a filtered call then gets 2.5 times slower.
 - **`awaitFlushed` and `awaitClosed` with no byte of heap free** can still lose the coroutine that calls them, by
   exclusion inside the coroutine library; `full-memory.md` says so. `flush` and `close` are not affected.
-- **`Published.ask`** can set `isRoundLost` late, which only delays an update (by reading).
+- **`Published`:** a throw inside a round, such as a full heap in `show`, leaves `asked` above 0, so collectors see no more
+  changes (by reading; 16 JVMs with a full heap did not meet it). Idea: catch it there and go round again.
+- **`Logger.pruneAsked`** has the same shape: where taking the lock throws, `draining` and `abandoned` change only at the
+  next `configure`, `flush` or `close`. Only a full heap can do that, as its callers are the logger's threads (by reading).
 - **Two rare ones from the third review, by reading:** on JS and Wasm `runningClose` stays set where making the answer of
   a close fails twice, so later closes of that sink say `TimedOut` (clear it in `closeHere` when `recover` throws). A
   failed log call from inside a sink's own write also counts as lost for that sink.
@@ -607,10 +610,13 @@ These are not atomics:
   sets it by a call (stuck in 2 of 1,150 runs), and Wasm runs no `finally` on a full stack, so the block stays off.
 - [x] The same change broke three more, reproduced on JDK 25 (2026-12-27); two others were suspected:
   - [x] `Published.Showing.isRoundLost`: collectors of a logger's config, sinks and health never heard of a change again.
-    **Fixed** (2026-12-27): the flag is gone. Each change starts a task, and the task counts the rounds on its own stack,
-    so a full stack loses that one notice. 44 of 72 fresh JVMs on JDK 25 and 27 missed a change before, 0 of 140
-    after. The price: a task for each change while someone collects. A plain `MutableStateFlow` inside does not do, as
-    one collector whose dispatcher throws would silence the others (`cf662a4f`).
+    **Fixed** (2026-12-27): the flag is gone, and only a task begins a round, on its own stack. 44 of 72 fresh JVMs on
+    JDK 25 and 27 missed a change before, 0 of 140 after. A plain `MutableStateFlow` inside does not do, as one collector
+    whose dispatcher throws would silence the others (`cf662a4f`). The first version started a task for each change,
+    which the review measured at up to 720 threads: now a change joins the round under way or the task about to start.
+    With 8 threads changing a collected value: 225 to 477 ns and 23 threads before, 4,900 to 10,700 ns and 429 threads
+    with the first version, 208 to 337 ns and 21 threads now, and 0 of 24 JVMs (JDK 21, 25, 27) missed a change.
+    Left: where the last change of all meets a full stack, collectors have the one before until the next change.
   - [x] `Logger.isMendDue`: queued entries waited for a later log call, `flush` or `close`. **Decided** (2026-12-27):
     `@Volatile`, as is `Delivery.isCountOff`, set next to it. Both are only set and read. On JDK 25 the last entry stayed
     queued in 34 of 40 fresh JVMs before, on JDK 25 and 27 in 0 of 100 after.
@@ -621,6 +627,13 @@ These are not atomics:
   - [x] `ThrowReport.hasFailed`: **refuted** (2026-12-27), nothing changed. `reportDue` runs right before it from the same
     frame and goes deeper, so where that had room the flag has it too. 0 of 4,800 overflows on JDK 25, also interpreted
     and with `AtomicBoolean.set` kept from being compiled.
+- [ ] `EntryQueueJvmTest` "taking what was dropped allocates nothing but the gap" failed once in a whole run on JDK 17
+  (2026-12-27): the bare `Gap` it compares with measured 256 bytes instead of 32, while the queue took the right 32. 0 of
+  400 fresh JVMs that ran it alone failed, so the cause is not known.
+- [x] A sink's first drop that met a nearly full stack was never reported, on standard error or to `onReport` (found by the
+  review of 2026-12-27, older than the atomics): the name was marked as reported before the launch that failed, and only
+  the first drop asks for the line. **Fixed**: the name is marked once there is room, and the next mend says what a failed
+  call left unsaid, the loss of failed log calls included. 0 of 24 JVMs (JDK 21, 25, 27) stayed silent after.
 
 Measured, three rounds in turns at load 5 to 10, so rough: a call that no sink takes went from 0.58 to 0.77 ns, in every
 round. The other log calls and the drain show no clear change.

@@ -586,6 +586,7 @@ public class InstalledSink internal constructor(
                 }
             }
         } catch (_: Throwable) {
+            leaveUnsaid(offered)
             owner.isMendDue = true
             if (caller != null) leaveLine(caller)
         }
@@ -612,6 +613,7 @@ public class InstalledSink internal constructor(
         try {
             offeredWith(outcome)
         } catch (_: Throwable) {
+            leaveUnsaid(outcome)
             owner.isMendDue = true
         }
     }
@@ -629,7 +631,38 @@ public class InstalledSink internal constructor(
             if (caller.isLost) countFailed(caller.time, e) else leaveLine(caller)
             return
         }
-        offeredWith(outcome)
+        try {
+            offeredWith(outcome)
+        } catch (_: Throwable) {
+            leaveUnsaid(outcome)
+            owner.isMendDue = true
+        }
+    }
+
+    /**
+     * The loss whose report failed, for the next mend to say. A field rather than an atomic, as [Logger.isMendDue]. Of
+     * two at once one is enough, as a name is reported once.
+     */
+    @JvmField
+    @Volatile
+    internal var unsaidLoss: (() -> LossReport)? = null
+
+    private val queueFull = {
+        LossReport(LoggerReport.Loss.QueueFull(capacity), "drops entries: its queue of $capacity is full")
+    }
+
+    /** Leaves the report that [offered] asks for to the next mend. Inline, as the stack may have no room for a call. */
+    @Suppress("NOTHING_TO_INLINE")
+    private inline fun leaveUnsaid(offered: Offered) {
+        // The queue says so of the first drop alone, so no later one would ask for the report.
+        if (offered === Offered.Outcome.DroppedFirst) unsaidLoss = queueFull
+    }
+
+    /** Reports the loss that a failed call left unsaid, if there is one. Where this throws, it stays so. */
+    internal fun reportUnsaidLoss() {
+        val loss = unsaidLoss ?: return
+        val _ = owner.reportFirstDropLater(name, loss)
+        unsaidLoss = null
     }
 
     // The log calls that failed before the queue had their entry: how many foldFailed has yet to count, since when and
@@ -698,12 +731,19 @@ public class InstalledSink internal constructor(
             count
         }
         if (isDone) owner.keepLateLoss(this)
-        owner.failAt?.invoke(Logger.Step.REPORTING)
-        val _ = owner.reportFirstDropLater(name) {
+        val loss = {
             LossReport(
                 LoggerReport.Loss.LogCallFailed(count, thrown),
                 "lost ${entries(count)} whose log call failed: $thrown",
             )
+        }
+        try {
+            owner.failAt?.invoke(Logger.Step.REPORTING)
+            val _ = owner.reportFirstDropLater(name, loss)
+        } catch (e: Throwable) {
+            unsaidLoss = loss
+            owner.isMendDue = true
+            throw e
         }
     }
 
@@ -720,12 +760,7 @@ public class InstalledSink internal constructor(
                 // Its worker may have been woken in vain, unless it waits for a retry.
                 if (worker.isAsleep && lock.withLock { retryWaiting == null }) owner.isMendDue = true
                 signalProgressLater()
-                val _ = owner.reportFirstDropLater(name) {
-                    LossReport(
-                        LoggerReport.Loss.QueueFull(capacity),
-                        "drops entries: its queue of $capacity is full",
-                    )
-                }
+                val _ = owner.reportFirstDropLater(name, queueFull)
             }
         }
     }
@@ -1909,7 +1944,7 @@ public class InstalledSink internal constructor(
             afterOverflowTaken()
             showDropped()
         }
-        owner.stillDropping(name)
+        val _ = owner.stillDropping(name)
     }
 
     /** Guarded by [lock]: adds [notInHealth] to [SinkHealth.dropped]. Where that fails, the next fold does. */

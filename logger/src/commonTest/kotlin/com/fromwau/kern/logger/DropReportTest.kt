@@ -68,6 +68,32 @@ class DropReportTest {
     }
 
     @Test
+    fun `a first drop whose log call failed before the report is reported by the next mend`() = runTest {
+        val sink = Recorder(
+            name = "narrow",
+            onFailure = SinkFailure.Retry(backoff = 1.minutes),
+            capacity = 2,
+            failWith = { _, _ -> refused },
+        )
+        val installed = logger.addOrFail(sink)
+        log.i { "fails" }
+        eventually { installed.health.value.failures == 1L && installed.isAsleep }
+        repeat(2) { log.i { "fills" } }
+        logger.failAt = { if (it == Logger.Step.QUEUED) error("full") }
+        log.i { "drops the first" }
+        logger.failAt = null
+        // The one that waits for its retry has left the queue's two places.
+        assertEquals(3, installed.queued)
+        assertEquals(emptyList(), dropLines())
+
+        logger.mend()
+
+        eventually { dropLines().isNotEmpty() }
+        assertEquals(listOf(fullLine), dropLines())
+        assertEquals(1, installed.health.value.dropped)
+    }
+
+    @Test
     fun `a sink that drops in bursts and writes everything between them is reported once`() = runTest {
         val installed = narrowSink()
 
