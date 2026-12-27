@@ -37,9 +37,9 @@ and end the program with `Log.close()`.
 - A sink whose worker fails on a full memory goes on by itself within a moment of there being room again, or at the next
   log call, `flush` or `close`. The entries the worker had taken are lost and counted. `flush`, `close` and `health` do
   not throw what broke there. An entry in a send that was cut off this way counts as lost, though it may have arrived.
-- On the JVM and Android `flush` and `close` wait for nothing with less than about 25 KB of stack left. They leave the
-  queue to the sinks' own workers and report it as pending, and `close` leaves the sink open. With almost none left they
-  throw a `StackOverflowError`.
+- On the JVM and Android `flush` and `close` wait for nothing with less than about 25 KB of stack left, or 45 KB until
+  the JVM has compiled the check. They leave the queue to the sinks' own workers and report it as pending, and `close`
+  leaves the sink open. With almost none left they throw a `StackOverflowError`.
 - On Kotlin/Native a full memory or a full stack ends the process, in the logger as anywhere. Give a thread that logs
   128 KB of stack or more.
 

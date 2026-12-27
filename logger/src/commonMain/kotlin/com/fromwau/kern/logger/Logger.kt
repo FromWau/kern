@@ -509,12 +509,12 @@ public class Logger {
      * the flush reports as lost, and flush goes on waiting for the rest.
      *
      * Called from inside a sink's write it cannot wait for that sink, which is reported as pending at once. On an
-     * interrupted thread it waits as usual, and the thread keeps its interrupt.
+     * interrupted thread it waits as usual, and the thread keeps its interrupt. When the stack is nearly full, it
+     * leaves every sink to its worker and reports what is queued at once.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once. It cannot wait for a
-     * [SuspendingSink]: it starts that sink's send, and reports what is not sent as it returns as still queued. When
-     * the stack is nearly full, it leaves every sink to its worker and reports what is queued.
+     * [SuspendingSink]: it starts that sink's send, and reports what is not sent as it returns as still queued.
      *
      * On Node.js on Linux and macOS, Node may still hold console lines for a pipe when this returns, and a call to
      * `process.exit()` then loses them. This cannot wait for that and counts them as written: call [awaitFlushed]
@@ -577,6 +577,9 @@ public class Logger {
      * With no time, such as `close(Duration.ZERO)`, it drops what is queued before it returns and starts no write of
      * it. Only a write already under way goes on, and the warning that says how many a sink dropped may still be
      * written. On JS and Wasm it starts one send of a [SuspendingSink] all the same, unless one is under way.
+     *
+     * When the stack is nearly full, it waits for nothing and drops nothing: it reports what is queued as
+     * [SinkError.TimedOut] and leaves it to the sinks' workers. On the JVM and Android the sinks then stay open.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries

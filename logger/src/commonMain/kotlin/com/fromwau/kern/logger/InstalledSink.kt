@@ -297,6 +297,8 @@ public class InstalledSink internal constructor(
      * it. Only a write already under way goes on, and the warning that says how many were dropped may still be
      * written. On JS and Wasm it still starts one send of a [SuspendingSink].
      *
+     * When the stack is nearly full, it waits for nothing, as [Logger.close] does then.
+     *
      * On Node.js on Linux and macOS, Node may still hold console lines of this sink for a pipe when this returns, and a
      * call to `process.exit()` then loses them. This cannot wait for that and counts them as written: end with
      * [Logger.awaitClosed], or let `main` return instead.
@@ -885,13 +887,16 @@ public class InstalledSink internal constructor(
 
     /**
      * [beginWait] for a close that has no time: drops what is queued before anything can wake the worker, so that no
-     * write of it begins. Where the memory has no room for that, the worker still sleeps and [startClosing] does it.
+     * write of it begins. Where the memory or the stack has no room for that, the worker still sleeps, and the queue is
+     * left to [startClosing].
      */
     internal fun dropQueued(): Wait {
         foldForCaller()
         val wait = lock.withLock { newWait() }
         try {
             if (!wait.isOver) {
+                // It resumes every flush that waits, and one resumed without room would never go on.
+                requireStackRoom()
                 val _ = dropQueue(wait)
             }
         } catch (_: Throwable) {

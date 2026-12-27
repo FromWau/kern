@@ -641,7 +641,9 @@ These are not atomics:
   and coroutines of the app no longer ran. With a `flush` in each call on the way back from an overflow, 17 to 28 of 42
   fresh JVMs. **Fixed**: every task the logger starts looks for room first (`launchWithRoom`, `asyncWithRoom`), the watch
   of a retired list and of a removed sink included, and a flush without room reports the queue as pending, as on JS.
-  0 of 384 JVMs on JDK 17, 21, 25 and 27 after.
+  0 of 384 JVMs on JDK 17, 21, 25 and 27 after. A `close` without time dropped the queue on a path of its own, where a
+  flush waiting on another thread was resumed without room and hung until its timeout (fourth review): 24 of 24 JVMs
+  before, 0 of 24 after.
 - [x] A sink's first drop that met a nearly full stack was never reported, on standard error or to `onReport` (found by the
   review of 2026-12-27, older than the atomics): the name was marked as reported before the launch that failed, and only
   the first drop asks for the line. **Fixed**: the name is marked once there is room, and the next mend says what a failed
