@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.logger
 
+import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -126,7 +127,7 @@ internal class FieldsBlock(private val read: FieldsScope.() -> Unit) : FieldsPar
             scope.read()
             all.putAll(scope.added)
         } finally {
-            run.isOver.store(true)
+            run.isOver = true
             fieldsRun = outer
             run.wakeWaiting()
         }
@@ -150,7 +151,7 @@ internal class FieldsBlock(private val read: FieldsScope.() -> Unit) : FieldsPar
 
 /** The report of one class of throw from a [FieldsBlock]. */
 internal class ThrowReport {
-    /** Whether the next throw of the class has to be reported instead. No getter, as for [FieldsRun.isOver]. */
+    /** Whether the next throw of the class has to be reported instead. No getter, a call more on a full stack. */
     @JvmField
     val hasFailed = AtomicBoolean(false)
 }
@@ -163,11 +164,12 @@ internal class FieldsRun(
     val depth: Int = (outer?.depth ?: 0) + 1
 
     /**
-     * All that tells whether this run is under way. Without a getter, a call more that a full stack could fail: the run
-     * would count as under way for good.
+     * All that tells whether this run is under way. A field rather than an atomic, as setting it takes no call, for
+     * which a full stack may have no room: the run would count as under way for good.
      */
     @JvmField
-    val isOver = AtomicBoolean(false)
+    @Volatile
+    var isOver: Boolean = false
 
     /** When a call first waited for this run in vain. */
     val givenUpAt = AtomicReference<TimeMark?>(null)
@@ -177,7 +179,7 @@ internal class FieldsRun(
     fun includes(block: FieldsBlock): Boolean = this.block === block || outer?.includes(block) == true
 
     /** This run, or the innermost around it that is not over: a full stack can leave one that is on its thread. */
-    fun orOuterUnderWay(): FieldsRun? = if (isOver.load()) outer?.orOuterUnderWay() else this
+    fun orOuterUnderWay(): FieldsRun? = if (isOver) outer?.orOuterUnderWay() else this
 
     /** Whether this run hangs, or has so many waiting for it already that one more would only cost time. */
     fun isNoUseToAwait(): Boolean =
@@ -192,8 +194,8 @@ internal class FieldsRun(
     fun awaitOver(limit: TimeMark): Boolean {
         val thread = currentParkableThread()
         waiting.update { it + thread }
-        parkUntil(thread, limit) { isOver.load() }
-        if (isOver.load()) return true
+        parkUntil(thread, limit) { isOver }
+        if (isOver) return true
         // A run that never ends would gather every thread that logs.
         waiting.update { it - thread }
         return false
@@ -215,7 +217,7 @@ internal class FieldsWait(
      * earlier blocks took all the time, or when waiting is of no use.
      */
     inline fun untilOver(run: FieldsRun, onTimeUp: () -> Unit): Boolean {
-        if (run.isOver.load()) return true
+        if (run.isOver) return true
         if (!left.isPositive() || run.isNoUseToAwait()) return false
         onWait?.invoke()
         val start = TimeSource.Monotonic.markNow()

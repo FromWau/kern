@@ -304,7 +304,7 @@ class BoundFieldsThreadedTest {
         val _ = background.launch {
             runs.forEach {
                 delay(100.milliseconds)
-                it.isOver.store(true)
+                it.isOver = true
                 it.wakeWaiting()
             }
         }

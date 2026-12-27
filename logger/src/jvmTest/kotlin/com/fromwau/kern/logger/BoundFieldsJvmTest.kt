@@ -1,10 +1,13 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.logger.test.TestSink
+import com.fromwau.kern.test.support.javaCommand
+import com.fromwau.kern.test.support.runToEnd
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.ZERO
@@ -88,6 +91,54 @@ class BoundFieldsJvmTest {
             thread { otherThread.set(read()) }.join(5_000)
             assertEquals(expected, otherThread.get(), "on another thread in round $round")
         }
+    }
+
+    @Test
+    fun `a fields block runs again after the stack overflowed in code the JIT had just compiled`() {
+        // Compiled while the program waits, so the overflow meets the same code each time. From JDK 22 on, that code
+        // has no room left for any call the logger makes to mark the block as no longer running.
+        val run = runToEnd(javaCommand(FieldsOverflowProgram::class, jvmArgs = listOf("-XX:-BackgroundCompilation")))
+
+        assertContains(run.output, "same thread {user=ada}, another {user=ada}")
+    }
+}
+
+/** Reads a fields block at every depth until a large stack is full, then once more on that thread and on another. */
+internal object FieldsOverflowProgram {
+    private const val STACK = 4_000_000L
+
+    private val expected = mapOf<String, Any?>("user" to "ada")
+
+    private val fields = BoundFields(listOf(FieldsBlock { putAll(expected) }))
+
+    private fun read(): Map<String, Any?> =
+        fields.with(emptyMap(), FieldsWait(ZERO, onWait = null), onThrow = {}, onSkip = {})
+
+    private fun recurse(): Int {
+        val _ = read()
+        return recurse() + 1
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val sameThread = AtomicReference<Map<String, Any?>>()
+        val deep = Thread(
+            null,
+            {
+                try {
+                    val _ = recurse()
+                } catch (_: StackOverflowError) {
+                }
+                sameThread.set(read())
+            },
+            "deep",
+            STACK,
+        )
+        deep.start()
+        deep.join(20_000)
+        val otherThread = AtomicReference<Map<String, Any?>>()
+        thread { otherThread.set(read()) }.join(20_000)
+        println("same thread ${sameThread.get()}, another ${otherThread.get()}")
     }
 }
 

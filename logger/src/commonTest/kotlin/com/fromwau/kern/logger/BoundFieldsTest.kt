@@ -431,7 +431,7 @@ class BoundFieldsTest {
     @Test
     fun `a run that is over but was left on its thread does not keep the block from running`() {
         val block = FieldsBlock { "host" to "a" }
-        fieldsRun = FieldsRun(block, outer = null).also { it.isOver.store(true) }
+        fieldsRun = FieldsRun(block, outer = null).also { it.isOver = true }
 
         val fields = try {
             BoundFields(listOf(block)).with(emptyMap(), FieldsWait(ZERO, onWait = null), onThrow = {}, onSkip = {})
