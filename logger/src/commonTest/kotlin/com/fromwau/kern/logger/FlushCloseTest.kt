@@ -452,7 +452,7 @@ class FlushCloseTest {
     fun `a TimedOut with nothing pending says what did not end`() {
         assertEquals("TimedOut(pending=2)", SinkError.TimedOut(2).toString())
         assertEquals(
-            "TimedOut(pending=0: nothing is left in the queue, but the sink's close did not return in time)",
+            "TimedOut(pending=0: nothing is left in the queue, but the sink is not closed yet)",
             SinkError.TimedOut(0).toString(),
         )
     }

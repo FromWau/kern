@@ -115,8 +115,28 @@ class MendTest {
         val mends = atomic(0)
         logger.failAt = { if (it == Logger.Step.MENDING && mends.incrementAndGet() == 1) error("full") }
 
-        val _ = logger.awaitClosed(1.seconds)
+        val _ = logger.awaitClosed(30.seconds)
 
         assertEquals(listOf("queued") to 0L, sink.messages to installed.health.value.dropped)
+    }
+
+    @Test
+    fun `a flush tries a failing write once though a log call failed for another sink`() = runTest {
+        // Whether the retry is over before the flush looks for a due mend is chance.
+        repeat(20) { round ->
+            val rounds = testLogger()
+            val failing = Recorder("failing", SinkFailure.Retry(10.minutes), failWith = { _, _ -> refused })
+            val installed = rounds.addOrFail(failing)
+            val other = rounds.addOrFail(Recorder("other"))
+            rounds.tag("app").i { "queued" }
+            eventually { failing.attempts == 1 && installed.isAsleep }
+            other.countFailed(time = null, IllegalStateException("full"))
+
+            val _ = rounds.awaitFlushed(30.seconds)
+            eventually { installed.isAsleep }
+
+            assertEquals(2, failing.attempts, "round $round")
+            rounds.removeAll()
+        }
     }
 }

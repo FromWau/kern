@@ -334,6 +334,11 @@ public class InstalledSink internal constructor(
      */
     private fun hurry() {
         wakes += 1
+        mendWorker()
+    }
+
+    /** [hurry] without cutting short a backoff that began after the call that asked for it. */
+    private fun mendWorker() {
         try {
             worker.mend()
         } catch (_: Throwable) {
@@ -935,7 +940,7 @@ public class InstalledSink internal constructor(
         val timeout = -deadline.elapsedNow()
         if (timeout.isPositive()) {
             // The caller's wake-up may have failed on a full heap, and the worker may sleep for longer than this waits.
-            if (owner.isMendDue) hurry()
+            if (owner.isMendDue) mendWorker()
             val _ = whileWaiting {
                 withTimeoutOrNull(timeout) {
                     progress.first {

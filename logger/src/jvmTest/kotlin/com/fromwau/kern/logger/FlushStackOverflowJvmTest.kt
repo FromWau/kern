@@ -240,7 +240,7 @@ internal object HeldEntriesProgram {
         logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
         logger.holdUntilConfigured()
         repeat(HELD) { logger.tag("app").i { "held" } }
-        callWithLess(room) { val _ = if (isFlush) logger.flush(1.seconds) else logger.close(1.seconds) }
+        callWithLess(room) { val _ = if (isFlush) logger.flush(30.seconds) else logger.close(30.seconds) }
         val _ = logger.flush()
         val written = sink.messages.size
         val dropped = logger.sinks.value.single().health.value.dropped

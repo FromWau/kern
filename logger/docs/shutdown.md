@@ -135,7 +135,8 @@ order:
   included. All but the running write are dropped. That write may yet land, and the sink is closed once it returns.
   When the process gave the logger no thread in time to drop them, they stay queued and may yet be written too.
   `TimedOut(0)` means that nothing is left in the queue, but the sink's own `close()` did not return in time, and it
-  prints that. Entries lost before are in `Lost`.
+  prints that. Entries lost before are in `Lost`. Where the stack is nearly full, `close` changes nothing and answers
+  `TimedOut` for every sink: nothing is dropped, and each sink stays open. See [full memory](full-memory.md).
 - The sink's own error when its close failed. One case is a `FileSink` that could not write lines again after its
   file was deleted. Another is an error when the warning for entries the sink dropped could not be written. A sink that
   [rejects](your-own-sink.md#what-a-server-refuses) that warning has closed cleanly all the same.

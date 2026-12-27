@@ -584,7 +584,8 @@ public class Logger {
      * written. On JS and Wasm it starts one send of a [SuspendingSink] all the same, unless one is under way.
      *
      * When the stack is nearly full, it changes nothing: a hold goes on, every sink stays open, nothing is dropped, and
-     * it reports at once what is queued or held as [SinkError.TimedOut]. What was lost the next close tells.
+     * it reports at once what is queued or held as [SinkError.TimedOut]. What was lost the next close tells. Entries
+     * held while no sink is configured are not reported, by [flush] neither.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries

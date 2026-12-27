@@ -653,6 +653,11 @@ These are not atomics:
     when a mend is due. The web test for `close` could run into Mocha's 2 seconds on a slow machine.
   - [x] The web test for `close` no longer depends on a runner that never stalls for 500 ms, and `LongPauseProgram`
     asserts that its call returned.
+  - [x] Ninth review (2026-12-28), nothing important: the repeated wake-up also cut a backoff short that nobody asked to
+    cut, seen as a third try in a test before. The rest was docs and time margins of tests.
+  - [ ] That wake-up is still missing where another call's mend clears `isMendDue` and then fails for this sink too:
+    `close` waits out its time and drops the queue. Needs two failed mends and exact timing, seen with injected
+    failures only. Idea: a flag of the sink's own instead of the logger's.
 - [x] **A `flush` or `close` on a nearly full stack stopped a sleeping worker** (fifth review of 2026-12-27, reproduced
   there on JDK 17, 21 and Node.js): the queue stayed unwritten until the next logger call, and was lost if none came, as
   `SinkWorker.replaceWorker` gave the old worker's place away before the launch looked for room. **Fixed**: it looks

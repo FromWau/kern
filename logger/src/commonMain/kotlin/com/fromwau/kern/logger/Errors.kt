@@ -54,14 +54,14 @@ public sealed interface SinkError : ResultError {
      * still running they are not dropped, and may yet land.
      *
      * Called from inside the sink's own write, a close cannot wait for that sink. It reports what is queued, drops
-     * nothing and leaves the sink open.
+     * nothing and leaves the sink open. So does a close on a nearly full stack, for every sink, an idle one included.
      */
     public data class TimedOut(val pending: Int) : SinkError {
         override fun toString(): String =
             if (pending > 0) {
                 "TimedOut(pending=$pending)"
             } else {
-                "TimedOut(pending=0: nothing is left in the queue, but the sink's close did not return in time)"
+                "TimedOut(pending=0: nothing is left in the queue, but the sink is not closed yet)"
             }
     }
 
