@@ -578,8 +578,9 @@ public class Logger {
      * it. Only a write already under way goes on, and the warning that says how many a sink dropped may still be
      * written. On JS and Wasm it starts one send of a [SuspendingSink] all the same, unless one is under way.
      *
-     * When the stack is nearly full, it waits for nothing and drops nothing: it reports what is queued as
-     * [SinkError.TimedOut] and leaves it to the sinks' workers. On the JVM and Android the sinks then stay open.
+     * When the stack is nearly full, it waits for nothing: it reports what is queued as [SinkError.TimedOut] and leaves
+     * it to the sinks' workers. On the JVM and Android the sinks then stay open. On JS and Wasm they are closed later,
+     * and with no time what is queued may be dropped all the same.
      *
      * On JS and Wasm, where a thread cannot wait, it writes the queued entries itself before it returns, until
      * [timeout] has passed. A write that fails under Retry is tried once more at once; when that fails too, the entries

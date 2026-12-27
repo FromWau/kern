@@ -9,6 +9,9 @@ import kotlinx.coroutines.async
 /** At 48, worker launches from a stack that had just overflowed still overflowed inside the dispatcher. */
 private const val DEPTH = 200
 
+/** Room for a launch a few calls further down, for what must not be begun where that launch would find too little. */
+internal const val DEPTH_BEFORE_LAUNCH = DEPTH + 50
+
 /**
  * Fails here when the stack is nearly full, as it can be in a log call, rather than inside a dispatcher. One that fails
  * halfway may never run anything again, and the one the sinks use shares its threads with the app's `Dispatchers.IO`.

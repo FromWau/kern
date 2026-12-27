@@ -114,6 +114,8 @@ internal class SinkWorker(
 
     private fun replaceWorker() {
         owner.failAt?.invoke(Logger.Step.MENDING)
+        // Before the old worker loses its place, or it would end with none to write what is queued.
+        requireStackRoom(DEPTH_BEFORE_LAUNCH)
         val next = Mailbox<Unit>()
         // Both fields in one step, or two calls at once could leave wake with a worker that asleepOn no longer has.
         val old = placeLock.withLock {

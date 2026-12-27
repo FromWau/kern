@@ -65,7 +65,8 @@ use works:
   first to use `Log`. Once another thread has used `Log`, it can log.
 - On JS and Wasm it throws with less than about 100 KB of stack left, a tenth of what Node.js gives. `flush` and `close`
   write on your stack there. With less left than that, they leave the queue to the sinks' own workers, which write it
-  once your code returns, and report it as pending.
+  once your code returns, and report it as pending. A `close` without time may drop it all the same. On JS, where the
+  engine has no room to compile them, a first `flush` or `close` throws its `RangeError` at you.
 - On Wasm no Kotlin code can catch the engine's own error for a full stack. With less than about 60 KB left, a first log
   call, `flush` or `close` can throw it at you, and then nothing is counted.
 

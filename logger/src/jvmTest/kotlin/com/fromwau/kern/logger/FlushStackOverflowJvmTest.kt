@@ -44,6 +44,15 @@ class FlushStackOverflowJvmTest {
         assertEquals(List(2) { "fine\n" }, outputs)
     }
 
+    @Test
+    fun `a sleeping worker writes the queue after a flush or close found too little stack`() {
+        val programs = listOf("flush", "close").map { listOf(SleepingWorkerProgram::class.java.name, it) }
+
+        val outputs = outputsOf(programs, heap = "256m", limit = 60.seconds, withStandardError = false)
+
+        assertEquals(List(2) { "fine\n" }, outputs)
+    }
+
     private companion object {
         const val PROGRAMS = 8
     }
@@ -117,6 +126,50 @@ internal object WaitingFlushProgram {
     fun main(args: Array<String>) {
         val stuck = (0 until ROUNDS).firstOrNull { !isEnded(it) }
         println(if (stuck == null) "fine" else "the flush still waits after overflow $stuck")
+        exitProcess(0)
+    }
+}
+
+/** Flushes or closes with little stack left while the worker waits for a retry, and calls the logger no more. */
+internal object SleepingWorkerProgram {
+    // Around what the logger looks for before a launch, and some of it further down than the call that asks.
+    private val rooms = listOf(120, 160, 200, 205, 210, 220, 240, 260)
+
+    /** Runs [call] where there is no longer room for [levels] of the logger's own check. */
+    private fun withLess(levels: Int, call: () -> Unit): Int {
+        val hasMore = try {
+            requireStackRoom(levels)
+            true
+        } catch (_: StackOverflowError) {
+            false
+        }
+        if (hasMore) return withLess(levels, call) + 1
+        call()
+        return 0
+    }
+
+    private fun isWritten(room: Int, isFlush: Boolean): Boolean {
+        val sink = Recorder(
+            onFailure = SinkFailure.Retry(200.milliseconds),
+            failWith = { attempt, _ -> refused.takeIf { attempt == 1 } },
+        )
+        val logger = Logger()
+        logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        val installed = logger.sinks.value.single()
+        repeat(3) { logger.tag("app").i { "queued" } }
+        while (sink.attempts == 0 || !installed.isAsleep) Thread.sleep(1)
+        runDeep(300_000L) {
+            val _ = withLess(room) { val _ = if (isFlush) logger.flush(1.seconds) else logger.close(1.seconds) }
+        }
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (sink.messages.size < 3 && System.nanoTime() < end) Thread.sleep(5)
+        return sink.messages.size == 3
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val stranded = rooms.filterNot { isWritten(it, isFlush = args.single() == "flush") }
+        println(if (stranded.isEmpty()) "fine" else "nothing is written after a call with less room than $stranded")
         exitProcess(0)
     }
 }

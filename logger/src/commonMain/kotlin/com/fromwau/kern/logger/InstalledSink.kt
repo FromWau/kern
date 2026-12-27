@@ -896,7 +896,7 @@ public class InstalledSink internal constructor(
         try {
             if (!wait.isOver) {
                 // It resumes every flush that waits, and one resumed without room would never go on.
-                requireStackRoom()
+                requireStackRoom(DEPTH_BEFORE_LAUNCH)
                 val _ = dropQueue(wait)
             }
         } catch (_: Throwable) {
