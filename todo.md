@@ -605,7 +605,7 @@ These are not atomics:
   fields block fails is still logged, with `<fields threw ...>` in place of the fields. Of 300 fresh JVMs on JDK 21, 25
   and 27, 174 failed with the atomic and none without. A JVM test fails each time on JDK 25 with the atomic. Left: JS
   sets it by a call (stuck in 2 of 1,150 runs), and Wasm runs no `finally` on a full stack, so the block stays off.
-- [ ] The same change broke two more, reproduced on JDK 25 (2026-12-27), and may have broken three:
+- [x] The same change broke three more, reproduced on JDK 25 (2026-12-27); two others were suspected:
   - [x] `Published.Showing.isRoundLost`: collectors of a logger's config, sinks and health never heard of a change again.
     **Fixed** (2026-12-27): the flag is gone. Each change starts a task, and the task counts the rounds on its own stack,
     so a full stack loses that one notice. 44 of 72 fresh JVMs on JDK 25 and 27 missed a change before, 0 of 140
@@ -618,7 +618,9 @@ These are not atomics:
     the stack before it claims the flag, so it never has to give the claim back without room. It stays an atomic, as many
     threads claim it (owner). Too rare to meet by chance (0 of 32,000 overflows), so its test keeps the JVM from
     compiling `AtomicBoolean.set`: 7 of 8 programs got stuck before, 0 of 48 after.
-  - [ ] By reading, not reproduced: `ThrowReport.hasFailed`.
+  - [x] `ThrowReport.hasFailed`: **refuted** (2026-12-27), nothing changed. `reportDue` runs right before it from the same
+    frame and goes deeper, so where that had room the flag has it too. 0 of 4,800 overflows on JDK 25, also interpreted
+    and with `AtomicBoolean.set` kept from being compiled.
 
 Measured, three rounds in turns at load 5 to 10, so rough: a call that no sink takes went from 0.58 to 0.77 ns, in every
 round. The other log calls and the drain show no clear change.
