@@ -2,7 +2,6 @@
 
 package com.fromwau.kern.logger
 
-import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -105,20 +104,20 @@ internal class Published<T>(
         val values = mutableListOf<Published<*>>()
         private val asked = AtomicInt(0)
 
-        // Whether a round was asked for and may never run, as starting it threw. The next one asked for starts it.
-        private val isRoundLost = AtomicBoolean(false)
-
+        /**
+         * Counts nothing here, as the caller's stack may be full and a count left halfway would end every later round.
+         * A task that cannot start loses its own round alone.
+         */
         fun ask() {
-            // One step, or two that ask at once would both start it, and collectors miss the newest value.
-            if (asked.fetchAndAdd(1) > 0 && !isRoundLost.compareAndSet(expectedValue = true, newValue = false)) return
             try {
                 val _ = scope.launchWithRoom { show() }
             } catch (_: Throwable) {
-                isRoundLost.store(true)
             }
         }
 
         private fun show() {
+            // The round under way goes round again for this one.
+            if (asked.fetchAndAdd(1) > 0) return
             do {
                 val answered = asked.load()
                 // Read last to first, so what a later one builds on is in what is read of the earlier ones.

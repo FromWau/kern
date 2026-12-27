@@ -606,8 +606,11 @@ These are not atomics:
   and 27, 174 failed with the atomic and none without. A JVM test fails each time on JDK 25 with the atomic. Left: JS
   sets it by a call (stuck in 2 of 1,150 runs), and Wasm runs no `finally` on a full stack, so the block stays off.
 - [ ] The same change broke two more, reproduced on JDK 25 (2026-12-27), and may have broken three:
-  - [ ] `Published.Showing.isRoundLost`: collectors of a logger's config, sinks and health never hear of a change again.
-    9 of 30 JVMs, 0 of 30 before `8206abbf`, which also closed a race with its `compareAndSet`: no plain revert.
+  - [x] `Published.Showing.isRoundLost`: collectors of a logger's config, sinks and health never heard of a change again.
+    **Fixed** (2026-12-27): the flag is gone. Each change starts a task, and the task counts the rounds on its own stack,
+    so a full stack loses that one notice. 44 of 72 fresh JVMs on JDK 25 and 27 missed a change before, 0 of 140
+    after. The price: a task for each change while someone collects. A plain `MutableStateFlow` inside does not do, as
+    one collector whose dispatcher throws would silence the others (`cf662a4f`).
   - [ ] `Logger.isMendDue`: queued entries wait for a later log call, `flush` or `close`. 19 of 40 JVMs, 0 of 40 as
     `@Volatile`.
   - [ ] `InstalledSink.isSignalling`: a flush hears late of drops. 1 of 20 JVMs, not compared with `@Volatile`.
