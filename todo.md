@@ -244,6 +244,11 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     waits for another, and a block that is not thread safe is the caller's bug. The 100 ms, the list of waiters and
     the rule for a block that hangs go.
     **All eleven are decided. Nothing of it is built yet.**
+    **A1c: A** (owner, 2026-12-28), found while building: on JS the `catch` that counts a drop is itself a call and
+    finds no room in the last frames of a full stack (measured on Node.js: 13 to 16 of each full stack neither
+    written, counted nor thrown). There the catch bumps a counter that needs no call, and health, flush and close add
+    it in later. Never thrown, never silent. On Wasm the engine's error cannot be caught at all.
+    **Being built** on branch `logger-core` (worktree `../kern-logger-core`).
     A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
     starts sends on JS: 300. A8 gap entries made simple: 600. A9 `fields` without waits across threads: 180.
     A10 `Rejected(entries)`: 150. A11 `holdUntilConfigured`: 200.
