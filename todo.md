@@ -204,6 +204,10 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     nothing else of the machinery is promised: no worker replaced halfway (the next call with room restarts it), no
     loading ahead of the first use (the docs say to use `Log` once at startup). The count is one plain field bumped
     where the log call catches, which needs no call and no memory. Not built yet; A2 and A3 are decided first.
+    Owner, same day: never silently. Once there is room again the logger writes its own line into the sinks that
+    says how many lines were dropped for lack of stack or memory, as it does for a full queue, and the count shows in
+    the sink's health and in what flush and close return. The count is the fallback where that line cannot be
+    written either.
   - [ ] A2 the life of a removed sink (drain in the background, add back with its queue, abandon, stall watch): 900
     to 1,200 lines.
   - [ ] A3 exact loss books (drops by cause, pending against lost per close, tables by name): 600 to 800 lines.
