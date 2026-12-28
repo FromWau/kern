@@ -639,12 +639,7 @@ public class InstalledSink internal constructor(
             if (caller.isLost) countFailed(caller.time, e)
             return
         }
-        try {
-            offeredWith(outcome)
-        } catch (_: Throwable) {
-            leaveUnsaid(outcome)
-            owner.isMendDue = true
-        }
+        endWait(outcome)
     }
 
     /** Runs as a log call is about to wait for room, so a test can fail it there as a full heap does. */
@@ -660,6 +655,12 @@ public class InstalledSink internal constructor(
             if (caller.isLost) countFailed(caller.time, e) else leaveLine(caller)
             return
         }
+        endWait(outcome)
+    }
+
+    /** Does what [outcome] asks for after a wait for room. Never throws, and inline for [leaveUnsaid]'s reason. */
+    @Suppress("NOTHING_TO_INLINE")
+    private inline fun endWait(outcome: Offered.Outcome) {
         try {
             offeredWith(outcome)
         } catch (_: Throwable) {
