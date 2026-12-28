@@ -35,7 +35,7 @@ internal actual fun platformWriter(): EntryWriter {
             LogLevel.ERROR, LogLevel.WTF, LogLevel.OFF -> JsConsole.error(line)
         }
         if (isNode) {
-            val stream = if (entry.level < LogLevel.WARN) Stream.Out else Stream.Err
+            val stream = if (entry.level.reaches(LogLevel.WARN)) Stream.Err else Stream.Out
             currentWriter?.givenToNode(entry, stream) { answer ->
                 askNode(stdout = stream == Stream.Out) { code, errno ->
                     answer(code?.let { writeError(stream, it, errno) })
