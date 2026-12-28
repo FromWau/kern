@@ -232,7 +232,15 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     sink is a destination, and closing is the program's call. So no ring of sinks can form, and the sets of callers
     carried through closes go. Logging from a sink stays as it is. **A5c: A** (owner, same day): a sink that is closed
     stays closed until something is written to it; a close that finds it closing waits for that close, one that
-    finds it closed returns the remembered result. Its `close()` runs once after the last write, not at every call. A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
+    finds it closed returns the remembered result. Its `close()` runs once after the last write, not at every call.
+    **A6** (owner, 2026-12-28): "we remove the internal need for mutablestateflow. but provide a flow for outsiders
+    to listen to it". So the logger's own logic reads only its own state (no `publishedHealth.value` inside, no flow
+    to wait for a close), and the flows are outputs, set after the lock is released. `Published` goes. Taken as: the
+    public type stays `StateFlow`, on the library's `MutableStateFlow` used for output alone.
+    **Not asked, as earlier decisions cover them:** A7 the waiting for Node's pipes stays (W2, 2026-12-23); its
+    other half went with A4b. A8 follows from A3: the warning reads the counters. A10 `Rejected(entries)` stays (W3b,
+    2026-12-24). A11 `holdUntilConfigured` stays, cheap on a simple core.
+    A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
     starts sends on JS: 300. A8 gap entries made simple: 600. A9 `fields` without waits across threads: 180.
     A10 `Rejected(entries)`: 150. A11 `holdUntilConfigured`: 200.
   - On P1 to P6: the close, the batch in hand and the life are one state, not three, since keeping them apart keeps
