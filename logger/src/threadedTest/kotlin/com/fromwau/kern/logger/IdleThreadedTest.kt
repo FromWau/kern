@@ -90,6 +90,22 @@ class IdleThreadedTest {
     }
 
     @Test
+    fun `the idle time of a sink stuck in a write starts at the last step it took`() = runTest {
+        // Longer than elsewhere here, so that a stall of the machine does not look like a second idle time.
+        val idle = 2.seconds
+        val installed = logger.addOrFail(stuckSink()) { entry ->
+            Gate().await(300.milliseconds)
+            entry
+        }
+        log.i { "line" }
+
+        val closed = timed { logger.close(timeout, idle) }
+
+        assertEquals(installed.closeFailed(SinkError.TimedOut(1)), closed.value)
+        assertTrue(closed.duration < idle * 1.8, "waited ${closed.duration}")
+    }
+
+    @Test
     fun `the close of one sink gives up once it was idle`() = runTest {
         val installed = logger.addOrFail(stuckSink())
         log.i { "line" }

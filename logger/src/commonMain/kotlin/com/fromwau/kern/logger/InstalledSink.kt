@@ -43,6 +43,7 @@ import kotlin.jvm.JvmField
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeMark
@@ -156,9 +157,10 @@ public class InstalledSink internal constructor(
 
     private val newestFailedWrite = AtomicLong(0)
 
-    // How many writes the sink has answered, by taking or by rejecting entries, and how many entries its transform is
-    // done with: tells a slow sink from a stuck one.
-    private val stepsTaken = AtomicLong(0)
+    // When the sink last answered a write, by taking or by rejecting entries, or its transform was done with an entry:
+    // tells a slow sink from a stuck one. In nanoseconds since [born], which takes no memory to note.
+    private val lastStep = AtomicLong(0)
+    private val born = TimeSource.Monotonic.markNow()
 
     // Signalled as a removed sink starts a call, so its stall watch need not poll. A new one for each watch, as the one
     // before may still be leaving its own.
@@ -971,25 +973,15 @@ public class InstalledSink internal constructor(
 
     /** Waits until [isOver], for as long as [limit] gives a sink that takes a step now and then. */
     private suspend fun whileTaking(limit: WaitLimit, isOver: () -> Boolean) {
-        var steps = stepsTaken.load()
-        var lastStep = TimeSource.Monotonic.markNow()
-        fun lookForStep() {
-            val stepsNow = stepsTaken.load()
-            if (stepsNow == steps) return
-            steps = stepsNow
-            lastStep = TimeSource.Monotonic.markNow()
-        }
+        val began = TimeSource.Monotonic.markNow()
+        // Asked again once the time is up, as a transform signals no progress.
+        fun left(): Duration = limit.leftSince(maxOf(began, born + lastStep.load().nanoseconds))
         do {
-            val seen = withTimeoutOrNull(limit.leftSince(lastStep)) {
-                progress.first {
-                    lookForStep()
-                    isOver()
-                }
-            }
-            // A transform signals no progress, and a step just before the time was up may not have been seen.
-            lookForStep()
-        } while (seen == null && limit.leftSince(lastStep).isPositive())
+            val seen = withTimeoutOrNull(left()) { progress.first { isOver() } }
+        } while (seen == null && left().isPositive())
     }
+
+    private fun noteStep() = lastStep.store(born.elapsedNow().inWholeNanoseconds)
 
     /** Whether a write that began after [wait] failed. */
     private fun hasFailedSince(wait: Wait): Boolean = newestFailedWrite.load() > wait.writesBegun
@@ -1445,7 +1437,7 @@ public class InstalledSink internal constructor(
 
     private fun written(batch: Batch) {
         if (failedInARow.load() != 0) failedInARow.store(0)
-        stepsTaken += 1
+        noteStep()
         recovered()
         settle(batch)
     }
@@ -1466,7 +1458,7 @@ public class InstalledSink internal constructor(
     private fun dropOrRetry(batch: Batch, error: SinkError): Boolean {
         if (error is SinkError.Rejected) {
             failedInARow.store(0)
-            stepsTaken += 1
+            noteStep()
             val lost = batch.notTaken()
             loseFailed(batch, lost, DropCause.REJECTED)
             if (lost.size < batch.size) recovered()
@@ -1515,7 +1507,7 @@ public class InstalledSink internal constructor(
                     lost += entry
                     reportThrowOnce(ThrowSource.TRANSFORM, "sink \"$name\" drops entries its transform throws on", e)
                     null
-                }.also { stepsTaken += 1 }
+                }.also { noteStep() }
             }
         }
         if (!goOnWith(call, writeStep)) return false

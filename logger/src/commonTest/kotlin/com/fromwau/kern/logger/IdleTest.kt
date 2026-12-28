@@ -62,8 +62,8 @@ class IdleTest {
 
     @Test
     fun `a sink whose function skips one entry after the other is waited for`() = runTest {
-        val sink = Recorder("audit")
-        // Slow enough that the skipped entries, all in one batch, take longer than the idle time.
+        // Batches, so that all but the first entries are skipped within one, which takes longer than the idle time.
+        val sink = BatchRecorder("audit")
         val _ = logger.addOrFail(sink) { entry ->
             val until = TimeSource.Monotonic.markNow() + 40.milliseconds
             while (until.hasNotPassedNow()) {}
@@ -75,7 +75,7 @@ class IdleTest {
         val closed = logger.awaitClosed(20.seconds, 500.milliseconds)
 
         assertEquals(Ok(Unit), closed)
-        assertEquals(listOf("audit"), sink.messages)
+        assertEquals(listOf("audit"), sink.batches.flatten().map { it.message })
     }
 
     @Test
