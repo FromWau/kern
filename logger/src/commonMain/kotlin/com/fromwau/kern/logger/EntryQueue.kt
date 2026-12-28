@@ -15,8 +15,11 @@ internal class Batch(
     entries: List<LogEntry>,
     var firstPosition: Long,
 ) {
+    private val current = AtomicReference(entries)
+
     /** What the sink is to write of it, and what is lost with it: fewer once the sink's transform left some out. */
-    val entries: AtomicReference<List<LogEntry>> = AtomicReference(entries)
+    val entries: List<LogEntry>
+        get() = current.load()
 
     /** Whether they are what every write hands the sink from now on, which may know them by identity. */
     var isTransformed: Boolean = false
@@ -38,7 +41,7 @@ internal class Batch(
     var isLostToClose: Boolean = false
 
     val size: Int
-        get() = entries.load().size
+        get() = entries.size
 
     /** To call before the sink gets them, so that a worker that fails from here on loses them all. */
     fun beginTry() = refused.store(null)
@@ -57,12 +60,12 @@ internal class Batch(
 
     /** What is lost of them when nothing tries to write them again. */
     fun notTaken(): List<LogEntry> {
-        val refused = refused.load() ?: return entries.load()
-        return if (refused.isEmpty()) refused else entries.load().filter { it.isIn(refused) }
+        val refused = refused.load() ?: return entries
+        return if (refused.isEmpty()) refused else entries.filter { it.isIn(refused) }
     }
 
     fun transformedTo(entries: List<LogEntry>) {
-        this.entries.store(entries)
+        current.store(entries)
         isTransformed = true
     }
 }

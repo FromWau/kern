@@ -1218,7 +1218,7 @@ public class InstalledSink internal constructor(
             wait.giveUp = giveUp
             retryWaiting?.let { batch ->
                 // Counted first, so where that fails it still waits for its retry.
-                countDropped(batch.entries.load(), DropCause.CLOSED, byClose = true)
+                countDropped(batch.entries, DropCause.CLOSED, byClose = true)
                 retryWaiting = null
                 queue.settle(batch)
                 takenFromRetry += batch
@@ -1468,7 +1468,7 @@ public class InstalledSink internal constructor(
                     }
                 is SinkFailure.Drop -> {
                     droppingUntil = TimeSource.Monotonic.markNow() + onFailure.backoff
-                    loseFailed(batch, batch.entries.load(), DropCause.FAILED)
+                    loseFailed(batch, batch.entries, DropCause.FAILED)
                 }
             }
         }
@@ -1487,13 +1487,13 @@ public class InstalledSink internal constructor(
     private fun transform(batch: Batch, call: SinkCall): Boolean {
         val change = transform.load()
         if (change == null) {
-            batch.transformedTo(batch.entries.load())
+            batch.transformedTo(batch.entries)
             return true
         }
         val lost = mutableListOf<LogEntry>()
         // As inside a write, so an entry it logs does not come back to this sink.
         val changed = callingSink {
-            batch.entries.load().mapNotNull { entry ->
+            batch.entries.mapNotNull { entry ->
                 if (!goOnWith(call, SinkCall.Step.TRANSFORM)) return false
                 try {
                     change(entry)?.takeIf { it.level != LogLevel.OFF }?.let { withTextKeys(it) }
@@ -1553,7 +1553,7 @@ public class InstalledSink internal constructor(
      * Tells a [BatchSink] that a batch it failed on will not be handed to it again. Always after the batch is
      * settled, which a close or the stall watch may do on its own thread without waiting for the worker.
      */
-    private fun giveUpInSink(batch: Batch) = giveUpInSink(batch.entries.load())
+    private fun giveUpInSink(batch: Batch) = giveUpInSink(batch.entries)
 
     private fun giveUpInSink(entries: List<LogEntry>) {
         val sink = batches ?: return
@@ -1758,10 +1758,10 @@ public class InstalledSink internal constructor(
     private fun writeEntries(batch: Batch, gapEntry: GapEntry? = null): SinkError? {
         if (loseToClose(batch)) return null
         val error = if (batches == null) {
-            val entries = batch.entries.load()
+            val entries = batch.entries
             writing(entries) { sink.write(entries.single(), publishedConfig.value) }
         } else {
-            writeBatch(batches, batch.entries.load(), gapEntry)
+            writeBatch(batches, batch.entries, gapEntry)
         }
         batch.answered(error)
         owner.failAt?.invoke(Logger.Step.WROTE)
@@ -1806,17 +1806,17 @@ public class InstalledSink internal constructor(
     ): SinkError? {
         writesBegun += 1
         warnUntil = null
-        val gapEntry = takeGapEntryIfDue() ?: return send(sink, batch.entries.load(), batch)
+        val gapEntry = takeGapEntryIfDue() ?: return send(sink, batch.entries, batch)
         val isAlone = hasRejected || batch.size >= sink.batch
         val error = if (isAlone) {
             send(sink, listOf(gapEntry.entry), gapEntry = gapEntry)
         } else {
-            send(sink, listOf(gapEntry.entry) + batch.entries.load(), batch, gapEntry)
+            send(sink, listOf(gapEntry.entry) + batch.entries, batch, gapEntry)
         }
         if (batch.isLostToClose) return null.also { keepUnsent(gapEntry) }
         gapWritten(gapEntry, error.about(gapEntry))
         if (!goesOnAfterGap(error, isAlone, call, SinkCall.Step.SEND)) return error
-        return send(sink, batch.entries.load(), batch)
+        return send(sink, batch.entries, batch)
     }
 
     /** This error of a call with [gapEntry] in it, or null when it is a rejection that names only other entries. */
@@ -2065,7 +2065,7 @@ public class InstalledSink internal constructor(
     }
 
     private fun loseAll(batch: Batch, cause: DropCause, byClose: Boolean = false) =
-        lose(batch, batch.entries.load(), cause, byClose)
+        lose(batch, batch.entries, cause, byClose)
 
     /**
      * Counts [lost], entries of [batch], as dropped, as [countDropped] does, and settles the batch. A close that gave up
