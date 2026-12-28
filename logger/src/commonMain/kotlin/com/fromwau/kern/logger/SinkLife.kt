@@ -99,13 +99,25 @@ internal sealed interface CloseOutcome {
  * @param callers the sinks from inside whose calls it was asked, which a close from inside this one must not ask again:
  *   sinks that each close the logger would otherwise close each other forever.
  * @param deadline when the time of the last of them is over.
+ * @param outcome how the close ended, null until it has.
  */
 internal class CloseRequest(
-    var once: Boolean,
-    var callers: Set<InstalledSink>,
-    var deadline: TimeMark,
+    val once: Boolean,
+    val callers: Set<InstalledSink>,
+    val deadline: TimeMark,
+    val outcome: MutableStateFlow<CloseOutcome?> = MutableStateFlow(null),
 ) {
-    val outcome = MutableStateFlow<CloseOutcome?>(null)
+    /** This request with one more who asks, answered along with it. */
+    fun joinedBy(
+        once: Boolean,
+        callers: List<InstalledSink>,
+        deadline: TimeMark,
+    ) = CloseRequest(
+        this.once && once,
+        this.callers + callers,
+        if (this.deadline.isBefore(deadline)) deadline else this.deadline,
+        outcome,
+    )
 }
 
 /** The entry written to stand for [gap]. */

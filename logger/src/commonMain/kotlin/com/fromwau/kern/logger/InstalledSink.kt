@@ -2167,17 +2167,15 @@ public class InstalledSink internal constructor(
     ): CloseRequest {
         val request = lock.withLock {
             val final = finalOutcome
-            if (final != null) return CloseRequest(once, emptySet(), deadline).also { it.outcome.value = final }
+            if (final != null) return CloseRequest(once, emptySet(), deadline, MutableStateFlow(final))
             // Nothing was written since that close began, and a sink whose own close leads to this one, on whatever
             // thread, would otherwise be closed forever.
             runningClose?.let { return it }
             // Shared, so closes that come while the sink hangs do not pile up.
-            val pending = closeRequest.load()
-                ?: CloseRequest(once, emptySet(), deadline).also { closeRequest.store(it) }
-            pending.once = pending.once && once
-            pending.callers += callers
-            if (pending.deadline.isBefore(deadline)) pending.deadline = deadline
-            pending
+            val asked = closeRequest.load()?.joinedBy(once, callers, deadline)
+                ?: CloseRequest(once, callers.toSet(), deadline)
+            closeRequest.store(asked)
+            asked
         }
         hurry()
         return request
