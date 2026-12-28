@@ -337,6 +337,65 @@ internal object RemovalNoRoomProgram {
     }
 }
 
+/**
+ * Removes the sink of loggers by a configure on a full stack, and prints whether each call changed nothing or all,
+ * threw nothing from its inside, and had the sink end once there is room.
+ */
+internal object ConfigureNoRoomProgram {
+    private const val LOGGERS = 200
+
+    private val noSinks = LoggerConfig(emptyList())
+
+    @JvmField
+    val removeAll: (LoggerConfig) -> LoggerConfig = { noSinks }
+
+    @JvmField
+    val all = Array(LOGGERS + 1) {
+        Logger().also { it.configure { LoggerConfig(listOf(ConfiguredSink(Recorder()))) }.assertSuccess() }
+    }
+
+    @JvmField
+    val answers = arrayOfNulls<Any>(all.size)
+
+    @JvmField
+    var next = 0
+
+    @JvmField
+    val overflows = Overflows()
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val handles = all.map { it.sinks.value.single() }
+        // Loads what the full stack would break for good.
+        all.last().configure(removeAll).assertSuccess()
+        onFullStack(innermost = LOGGERS) {
+            if (next == LOGGERS) return@onFullStack
+            val index = next++
+            try {
+                answers[index] = all[index].configure(removeAll)
+            } catch (e: StackOverflowError) {
+                overflows.all[overflows.count++] = e
+            }
+        }
+        val applied = (0..<next).filter { all[it].inForce.sinks.isEmpty() }
+        val told = (0..<next).filter { answers[it] == Ok(Unit) }
+        val refused = answers.count { it == Err(ConfigError.NoRoom) }
+        applied.forEach { val _ = all[it].flush(5.seconds) }
+        val end = System.nanoTime() + 10.seconds.inWholeNanoseconds
+        fun stuck() = applied.count { handles[it].state.value !is SinkState.Done || all[it].sinks.value.isNotEmpty() }
+        while (System.nanoTime() < end && stuck() > 0) Thread.sleep(10)
+        val wrong = when {
+            applied != told -> "${applied.size} applied, ${told.size} said so"
+            stuck() > 0 -> "${stuck()} of ${applied.size} never end"
+            refused == 0 -> "never refused"
+            refused + told.size + overflows.count != next -> "$refused refused, ${told.size} done of $next"
+            else -> overflows.leak()
+        }
+        println(wrong ?: "fine")
+        exitProcess(0)
+    }
+}
+
 /** What a full stack costs: the entry of a log call, counted, or the answer of a flush or close. */
 class NoRoomJvmTest {
     private fun assertFine(vararg program: String) {
@@ -353,6 +412,10 @@ class NoRoomJvmTest {
     @Test
     fun `a removal on a full stack is made up for once there is room`() =
         assertFine(RemovalNoRoomProgram::class.java.name)
+
+    @Test
+    fun `a configure on a full stack changes nothing or all and its removed sinks end`() =
+        assertFine(ConfigureNoRoomProgram::class.java.name)
 
     @Test
     fun `an entry of a hold counts once however little stack its log call found`() =
