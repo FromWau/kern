@@ -82,15 +82,21 @@ class FlushFullStackWebTest {
         return Closed(paused, sink)
     }
 
-    // Two tests, so that each fits Mocha's two seconds on a slow machine too.
+    // Filling the stack takes a slow machine up to half a second each time, so every test here does it three times
+    // at most and fits Mocha's two seconds.
     @Test
     fun `a close that found far too little stack changes nothing`() = runTest {
-        assertNothingChangesWithLess(150, 210, 230)
+        assertNothingChangesWithLess(150, 210)
+    }
+
+    @Test
+    fun `a close that found too little stack changes nothing`() = runTest {
+        assertNothingChangesWithLess(230, 250)
     }
 
     @Test
     fun `a close that found a little too little stack changes nothing`() = runTest {
-        assertNothingChangesWithLess(250, 270, 290)
+        assertNothingChangesWithLess(270, 290)
     }
 
     private suspend fun assertNothingChangesWithLess(vararg rooms: Int) {
@@ -109,9 +115,18 @@ class FlushFullStackWebTest {
 
     @Test
     fun `a close with hardly more stack than it needs has the queue written`() = runTest {
+        assertQueueWrittenWithLess(330, 360)
+    }
+
+    @Test
+    fun `a close with some more stack than it needs has the queue written`() = runTest {
+        assertQueueWrittenWithLess(400, 480)
+    }
+
+    private suspend fun assertQueueWrittenWithLess(vararg rooms: Int) {
         closedWithLess(400, 1.milliseconds).logger.removeAll()
 
-        listOf(330, 360, 400, 480).forEach { room ->
+        rooms.forEach { room ->
             val closed = closedWithLess(room, 30.seconds)
             eventually { closed.sink.messages == listOf("queued") && closed.sink.closes == 1 }
             closed.logger.removeAll()
@@ -119,8 +134,22 @@ class FlushFullStackWebTest {
     }
 
     @Test
-    fun `an entry held counts once however little stack a flush found`() = runTest {
-        listOf(400, 100, 150, 200, 250, 290, 310, 350).forEach { room ->
+    fun `an entry held counts once when a flush found hardly any stack`() = runTest {
+        assertHeldCountsOnceWithLess(400, 100, 150)
+    }
+
+    @Test
+    fun `an entry held counts once when a flush found too little stack`() = runTest {
+        assertHeldCountsOnceWithLess(200, 250, 290)
+    }
+
+    @Test
+    fun `an entry held counts once when a flush found nearly enough stack`() = runTest {
+        assertHeldCountsOnceWithLess(310, 350)
+    }
+
+    private suspend fun assertHeldCountsOnceWithLess(vararg rooms: Int) {
+        rooms.forEach { room ->
             val held = testLogger()
             val sink = Recorder()
             val installed = held.addOrFail(sink)

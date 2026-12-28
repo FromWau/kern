@@ -437,6 +437,9 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
   2026-12-25; green between them): every `wasmJsTestBundleAsEsm` fails, though `kotlinWasmToolingSetup` passed. Refuted:
   that it overlaps `kotlinNpmInstall`; yarn's `--mutex network` holds (tried on Linux, 1.22.22 on Node.js 26.15), and an
   install from a filled cache takes half a second. The job now keeps `build/npm-installs.txt`: read it at the next failure.
+  Read (runs 52263212892 and 52268443160, 2026-12-28, both of the day's runs): the tooling folder
+  `.kotlin/kotlin-npm-tooling/yarn/8bda5c24…` held no file at all under `node_modules`, while `build/js` was whole
+  (5,071 files, finished). So the install is not cut short: it leaves nothing, and the task still passes.
 - **jsNodeTest** ran on Windows in run 50708261451 (192 fs failures, as wasmJs); the earlier missing mocha did not
   come back.
 - **Closed** (that error no longer exists in the code): **Locks answered `Unsupported(NodeOnWindows)`** (documented, `FileLocks.web.kt:57`, `fs/docs/known-limits.md:137`);
