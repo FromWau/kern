@@ -196,9 +196,9 @@ class LoggerTest {
         val fields = mutableMapOf<String, Any?>("step" to 1)
 
         logger.holdUntilConfigured()
-        logger.log("app", LogLevel.INFO, fields = fields) { "held" }
+        logger.logWith("app", LogLevel.INFO, fields = fields) { "held" }
         fields["step"] = 2
-        logger.log("app", LogLevel.INFO, fields = fields) { "second" }
+        logger.logWith("app", LogLevel.INFO, fields = fields) { "second" }
         fields.clear()
         val _ = logger.awaitFlushed()
 
@@ -213,7 +213,7 @@ class LoggerTest {
         val _ = logger.addOrFail(sink)
         val broken = unreadableFields { throw IllegalStateException("changed meanwhile") }
 
-        logger.log("app", LogLevel.INFO, fields = broken) { "kept" }
+        logger.logWith("app", LogLevel.INFO, fields = broken) { "kept" }
         val _ = logger.awaitFlushed()
 
         val entry = sink.entries.single { it.message == "kept" }
@@ -227,7 +227,7 @@ class LoggerTest {
         val _ = logger.addOrFail(Recorder(), SinkConfig(level = LogLevel.ERROR))
         val unread = unreadableFields { throw AssertionError("the fields were read") }
 
-        logger.log("app", LogLevel.INFO, fields = unread) { "filtered" }
+        logger.logWith("app", LogLevel.INFO, fields = unread) { "filtered" }
     }
 
     @Test
@@ -236,7 +236,7 @@ class LoggerTest {
         val _ = logger.addOrFail(sink)
         val then = Instant.parse("2020-01-02T03:04:05Z")
 
-        logger.log("forwarded", LogLevel.INFO, at = then) { "from another process" }
+        logger.logWith("forwarded", LogLevel.INFO, at = then) { "from another process" }
         val _ = logger.awaitFlushed()
 
         assertEquals(then, sink.received.single().timestamp)

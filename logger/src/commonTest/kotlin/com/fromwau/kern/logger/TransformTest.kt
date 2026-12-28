@@ -182,7 +182,7 @@ class TransformTest {
         val sink = Recorder()
         val _ = logger.addOrFail(sink)
 
-        logger.log("app", LogLevel.INFO, fields = mapOf<Any?, Any?>(7 to "seven") as Map<String, Any?>) { "entry" }
+        logger.logWith("app", LogLevel.INFO, fields = mapOf<Any?, Any?>(7 to "seven") as Map<String, Any?>) { "entry" }
         val _ = logger.awaitFlushed()
 
         assertEquals("7", sink.entries.single().fields.keys.single())

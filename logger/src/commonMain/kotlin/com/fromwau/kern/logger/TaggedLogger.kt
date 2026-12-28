@@ -38,7 +38,7 @@ public class TaggedLogger internal constructor(
     @JvmField
     internal val noRoom: Array<NoRoomCounts> = logger.noRoomInForce
 
-    private val levels = logger.levels
+    internal val levels: Array<LogLevel> = logger.levels
 
     /**
      * Logs at [LogLevel.VERBOSE].
@@ -299,24 +299,6 @@ public class TaggedLogger internal constructor(
         )
     }
 
-    /** [log] for a function outside of this class, at any level. */
-    @Suppress("NOTHING_TO_INLINE")
-    internal inline fun logAt(
-        level: LogLevel,
-        error: ResultError,
-        fields: Array<out Pair<String, Any?>>,
-        noinline message: () -> String,
-    ) {
-        var takers: Array<IntArray?>? = null
-        try {
-            takers = noRoom[0][level.severity]
-            send(level, throwable = null, error, fields, message)
-        } catch (e: Throwable) {
-            // Null only on JS, where there was no room for its first step, as if it had not been called.
-            countNoRoom(takers ?: throw e)
-        }
-    }
-
     @Suppress("NOTHING_TO_INLINE")
     internal inline fun send(
         level: LogLevel,
@@ -336,9 +318,10 @@ public class TaggedLogger internal constructor(
         message,
     )
 
-    /** [level], or [LogLevel.ERROR] with a report when it throws. */
-    internal inline fun levelOrError(level: () -> LogLevel): LogLevel = try {
-        level()
+    /** What [level] picks for [error], or [LogLevel.ERROR] with a report when it throws. */
+    // Not inline, as a caller with a smaller frame finds room for it, and so to count, on a fuller stack.
+    internal fun <E : ResultError> levelOrError(error: E, level: (E) -> LogLevel): LogLevel = try {
+        level(error)
     } catch (e: Throwable) {
         keepInterrupt(e)
         try {
@@ -351,10 +334,34 @@ public class TaggedLogger internal constructor(
 }
 
 /**
- * Logs this result's error, when it is one, and returns this result unchanged:
+ * Logs this result's error at [LogLevel.ERROR], when it is one, and returns this result unchanged:
  *
  * ```kotlin
  * val user = repository.find(id).logError(log, "id" to id) { "lookup failed" }
+ * ```
+ *
+ * @param message built only for an error, and only when a configured sink takes [LogLevel.ERROR]. A throw from this
+ *   block is caught and logged with its stack trace; the logger never throws.
+ */
+@IgnorableReturnValue
+public fun <S, E : ResultError> Result<S, E>.logError(
+    log: TaggedLogger,
+    vararg fields: Pair<String, Any?>,
+    message: () -> String,
+): Result<S, E> {
+    // In this file and with nothing around it, as a full stack has no room for a call to what would share it: see
+    // TaggedLogger.log.
+    orWithoutRoom(
+        call = { if (this is Result.Error) log.send(log.levels[Severity.ERROR], null, error, fields, message) },
+        failed = { if (isErrorWithoutCall) countNoRoom(log.noRoom[0][Severity.ERROR]) },
+    )
+    return this
+}
+
+/**
+ * Logs this result's error at [level], when it is one, and returns this result unchanged:
+ *
+ * ```kotlin
  * val cached = cache.find(id).logError(log, level = LogLevel.DEBUG) { "not cached" }
  * ```
  *
@@ -366,10 +373,13 @@ public class TaggedLogger internal constructor(
 public fun <S, E : ResultError> Result<S, E>.logError(
     log: TaggedLogger,
     vararg fields: Pair<String, Any?>,
-    level: LogLevel = LogLevel.ERROR,
+    level: LogLevel,
     message: () -> String,
 ): Result<S, E> {
-    if (this is Result.Error) log.logAt(level, error, fields, message)
+    orWithoutRoom(
+        call = { if (this is Result.Error) log.send(level, null, error, fields, message) },
+        failed = { if (isErrorWithoutCall) countNoRoom(log.noRoom[0][severityIn(log.levels, level)]) },
+    )
     return this
 }
 
@@ -396,7 +406,21 @@ public fun <S, E : ResultError> Result<S, E>.logError(
     level: (E) -> LogLevel,
     message: () -> String,
 ): Result<S, E> {
-    if (this is Result.Error) logError(log, *fields, level = log.levelOrError { level(error) }, message = message)
+    var picked: LogLevel? = null
+    orWithoutRoom(
+        call = {
+            if (this is Result.Error) {
+                val pickedNow = log.levelOrError(error, level)
+                picked = pickedNow
+                log.send(pickedNow, null, error, fields, message)
+            }
+        },
+        failed = {
+            // At the level of an error whose level could not be picked.
+            val severity = picked?.let { severityIn(log.levels, it) } ?: Severity.ERROR
+            if (isErrorWithoutCall) countNoRoom(log.noRoom[0][severity])
+        },
+    )
     return this
 }
 

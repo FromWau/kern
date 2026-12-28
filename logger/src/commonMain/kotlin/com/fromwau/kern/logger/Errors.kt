@@ -98,6 +98,9 @@ public sealed interface ConfigError : ResultError {
         val name: String,
         val reason: String,
     ) : ConfigError
+
+    /** The stack or the memory was full before the change. */
+    public data object NoRoom : ConfigError
 }
 
 /** Why [Logger.flush] or [Logger.awaitFlushed] returned an error. */

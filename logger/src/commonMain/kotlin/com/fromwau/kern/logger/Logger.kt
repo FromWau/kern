@@ -99,9 +99,15 @@ public class Logger {
     // Removed sinks that may still call their sink, or hold lines at Node.js, oldest removal first.
     private var retiring = emptyList<InstalledSink>()
 
-    // Whether one of those may lack a task that could not be started. A field, as every entry sent looks at it.
+    // Whether one of those may lack a task that could not be started, or unsettled found no room. A field, as every
+    // entry sent looks at it.
     @Volatile
     private var isAnyBehind = false
+
+    // The last change of the config, until all that follows from it is done. Set and cleared under lock. A log call, a
+    // flush or a close looks at it only where isAnyBehind.
+    @Volatile
+    private var unsettled: Change? = null
     private val held = ArrayDeque<Held>()
     private var droppedFromThisHold = 0L
     private var droppedFromHolds = 0L
@@ -114,6 +120,8 @@ public class Logger {
     // Made ahead, as there is no memory for them when they are needed.
     private val noRoomToFlush: Result<Flushed, FlushError> = Err(FlushError.NoRoom)
     private val noRoomToClose: EmptyResult<CloseError> = Err(CloseError.NoRoom)
+    private val noRoomToConfigure: Result<Unit, ConfigError> = Err(ConfigError.NoRoom)
+    private val configured: Result<Unit, ConfigError> = Ok(Unit)
 
     private val publishedConfig = MutableStateFlow(inForce.config)
     private val publishedSinks = MutableStateFlow(inForce.sinks)
@@ -129,7 +137,11 @@ public class Logger {
     public val heldDropped: StateFlow<Long> = publishedHeldDropped
 
     init {
-        val _ = configure { LoggerConfig() }
+        // The JVM loads the class this looks for as it first looks, and a load that failed on a full stack fails for
+        // ever.
+        val _ = Throwable().isNoRoom
+        // Not configure, whose NoRoom would leave a logger without a sink: one that cannot be made throws instead.
+        val _ = configuring.withLock { change(LoggerConfig(), SinkTerms(), Progress()) }
     }
 
     /**
@@ -157,8 +169,11 @@ public class Logger {
      *
      * Unlike logging, configuring catches nothing: a throw from [transform], or from a new sink's [LogSink.name],
      * [LogSink.onFailure], [LogSink.capacity] or [LogSink.drop], read here on your thread, reaches you with nothing
-     * changed, and so does a memory or stack found full before the change. The list and each [SinkConfig.tags] are
-     * copied first, so changing them later changes nothing here.
+     * changed. The list and each [SinkConfig.tags] are copied first, so changing them later changes nothing here.
+     *
+     * Where the stack or the memory is full, this returns [ConfigError.NoRoom] with nothing changed, also where that
+     * happens in [transform], or it makes the change. What it then had no room to do for a removed sink is done by the
+     * next flush or close, or the next log call that some sink takes.
      *
      * @param transform makes the new config from the current one. It runs once, and one call at a time, so two calls
      *   from different threads never undo each other's change. Only another configure waits for it: until it returns,
@@ -168,20 +183,48 @@ public class Logger {
      *   included, [ConfigError.StillInUse] when a new sink was removed from this logger and is not done yet, or
      *   [ConfigError.Invalid] when a new sink's capacity is below one, its backoff is negative, its [DropPolicy.Wait]
      *   is negative or infinite, it wraps a [SuspendingSink] with `by`, or reading its batch, gather or timeout throws,
-     *   or when any sink's [SinkConfig.tags] hold a tag with an empty part, such as `net.`. Nothing changes then. A
-     *   name may be reused by a new sink when the change removes the old one.
+     *   or when any sink's [SinkConfig.tags] hold a tag with an empty part, such as `net.`. Or [ConfigError.NoRoom].
+     *   Nothing changes then. A name may be reused by a new sink when the change removes the old one.
      */
     public fun configure(transform: (LoggerConfig) -> LoggerConfig): Result<Unit, ConfigError> =
-        configureOn(SinkTerms(), transform)
+        changing({ SinkTerms() }, transform)
 
     /** [configure] that gives the sinks it adds [terms]. */
     internal fun configureOn(
         terms: SinkTerms,
         transform: (LoggerConfig) -> LoggerConfig,
-    ): Result<Unit, ConfigError> = configuring.withLock { change(transform(inForce.config), terms) }
+    ): Result<Unit, ConfigError> = changing({ terms }, transform)
+
+    // Inline, so that the call of the app's itself catches that there is no room to begin.
+    private inline fun changing(
+        terms: () -> SinkTerms,
+        noinline transform: (LoggerConfig) -> LoggerConfig,
+    ): Result<Unit, ConfigError> {
+        var progress: Progress? = null
+        return orWithoutRoom(
+            call = {
+                val begun = Progress()
+                progress = begun
+                configuring.withLock { change(transform(inForce.config), terms(), begun) }
+            },
+            failed = { thrown ->
+                when {
+                    progress?.isInForce == true -> configured
+                    thrown.isNoRoom -> noRoomToConfigure
+                    else -> throw thrown
+                }
+            },
+        )
+    }
+
+    /** How far a call of [configure] got, for it to know once it has no room left for a call. */
+    private class Progress {
+        @JvmField
+        var isInForce: Boolean = false
+    }
 
     /** Makes [next] the config, reading the properties of its new sinks before any lock that others wait for. */
-    private fun change(next: LoggerConfig, terms: SinkTerms): Result<Unit, ConfigError> {
+    private fun change(next: LoggerConfig, terms: SinkTerms, progress: Progress): Result<Unit, ConfigError> {
         // The app may still change its list and the tags in it, also while this reads them.
         val sinks = next.sinks.toList().map { it.copy(config = it.config.withOwnTags()) }
         for ((val sink, val config) in sinks) {
@@ -198,17 +241,23 @@ public class Logger {
                     ?: settingsOf(sink).getOrElse { return Err(it) }.also { read += it }
             }
             // Not so only when a property read just now configured this logger itself, which each sink's do once.
-            if (inForce === current) return apply(next.copy(sinks = sinks), current, planned, terms)
+            if (inForce === current) return apply(next.copy(sinks = sinks), current, planned, terms, progress)
         }
     }
 
-    /** Puts [next] in force in place of [current]. All that may fail comes before anything changes. */
+    /**
+     * Puts [next] in force in place of [current]. All that may fail comes before anything changes, or is made up for by
+     * [catchUp].
+     */
     private fun apply(
         next: LoggerConfig,
         current: Delivery,
         planned: List<Plan>,
         terms: SinkTerms,
+        progress: Progress,
     ): Result<Unit, ConfigError> {
+        // The next change has no place to note what is left of this one.
+        unsettled?.let { if (!retire(it)) return noRoomToConfigure }
         val names = mutableSetOf<String>()
         planned.forEach { if (!names.add(it.name)) return Err(ConfigError.NameTaken(it.name)) }
         planned.forEach { plan ->
@@ -222,32 +271,89 @@ public class Logger {
         }
         val following = Delivery(next, installed)
         val removed = current.sinks.filter { it !in installed }
-        val removedAt = TimeSource.Monotonic.markNow()
-        val remove = {
-            removed.forEach { it.remove(removedAt) }
-            if (removed.any { it.runner.isBehind }) isAnyBehind = true
-        }
-        val endBy = removedAt + (removed.minOfOrNull { it.terms.retireTimeout } ?: terms.retireTimeout)
+        val change = Change(current, removed, terms.retireTimeout)
+        // Of no effect while current is in force.
+        following.follow(current)
+        val noRoom = following.allLevels.noRoom
         lock.withLock {
-            retiring = retiring.filterNot { it.isOver } + removed
-            removed.forEach { it.markRemoved() }
+            val nowRetiring = retiring.filterNot { it.isOver } + removed
+            // Plain fields from here on, as nothing may fail once one of them has changed.
+            retiring = nowRetiring
+            unsettled = change
             inForce = following
             // After that, whose write has the counters seen whole by a log call that reads this without a lock.
-            noRoomInForce[0] = following.allLevels.noRoom
+            noRoomInForce[0] = noRoom
+            progress.isInForce = true
         }
-        // The new config is in force, so nothing from here on may reach the app, which would take it for one that was
-        // refused.
-        orGoOn { following.follow(current) }
-        orGoOn { current.retire(endBy, remove) }
-        if (current.isFirstOfWaiting || current.isUnfinished) endLater(current)
-        installed.forEachIndexed { index, sink -> orGoOn { sink.runner.configure(next.sinks[index]) } }
-        // Each looks again, as a collector resumed in place may have configured the logger meanwhile.
-        installed.forEach { orGoOn(it::showConfig) }
-        orGoOn { publishedConfig.update { inForce.config } }
-        orGoOn { publishedSinks.update { inForce.sinks } }
-        if (isAnyBehind) orGoOn { catchUp() }
-        orGoOn { forgetOver() }
-        return Ok(Unit)
+        orWithoutRoom(call = { settle(change) }, failed = { isAnyBehind = true })
+        if (isAnyBehind) catchUp()
+        return configured
+    }
+
+    /**
+     * Has the sinks and the flows follow the config in force, of which [change] is the last. Every step looks at what
+     * is in force now, so this may be done again, and by any thread.
+     */
+    private fun settle(change: Change) {
+        var isDone = retire(change)
+        orWithoutRoom(
+            call = {
+                configureRunners()
+                // Each looks again, as a collector resumed in place may have configured the logger meanwhile.
+                inForce.sinks.forEach(InstalledSink::showConfig)
+                publishedConfig.update { inForce.config }
+                publishedSinks.update { inForce.sinks }
+                forgetOver()
+            },
+            failed = { isDone = false },
+        )
+        if (!isDone) {
+            isAnyBehind = true
+            return
+        }
+        lock.withLock { if (unsettled === change) unsettled = null }
+    }
+
+    /** Gives each sink the settings in force, those of a change that comes in between included. */
+    private fun configureRunners() {
+        do {
+            val current = inForce
+            current.sinks.forEachIndexed { index, sink -> sink.runner.configure(current.config.sinks[index]) }
+        } while (inForce !== current)
+    }
+
+    /** Has the config that [change] replaced end, and its removed sinks with it. False where there is no room. */
+    private fun retire(change: Change): Boolean {
+        if (change.isRetired) return true
+        orWithoutRoom(
+            call = {
+                val replaced = change.replaced
+                change.removed.forEach { it.markRemoved() }
+                replaced.retire(change.endBy) {
+                    change.removed.forEach { it.remove(change.removedAt) }
+                    if (change.removed.any { it.runner.isBehind }) isAnyBehind = true
+                }
+                replaced.finish()
+                if (replaced.isFirstOfWaiting || replaced.isUnfinished) endLater(replaced)
+                change.isRetired = !replaced.isUnfinished
+            },
+            failed = {},
+        )
+        return change.isRetired
+    }
+
+    /** That a config took the place of [replaced], and [removed] are the sinks it does not have. */
+    private class Change(
+        val replaced: Delivery,
+        val removed: List<InstalledSink>,
+        retireTimeout: Duration,
+    ) {
+        val removedAt = TimeSource.Monotonic.markNow()
+        val endBy = removedAt + (removed.minOfOrNull { it.terms.retireTimeout } ?: retireTimeout)
+
+        /** Whether the end of [replaced] is certain. */
+        @Volatile
+        var isRetired = false
     }
 
     /** Whether a handle removed before may still call [sink], which allows only one call at a time. */
@@ -275,20 +381,23 @@ public class Logger {
         }
     }
 
-    /** Starts what the removal of a sink could not. */
+    /** Does what a change of the config and the removal of a sink had no room for. */
     private fun catchUp() {
         isAnyBehind = false
-        val behind = lock.withLock { retiring }.filter { it.runner.isBehind }
-        behind.forEach { it.runner.catchUp() }
-        if (behind.any { it.runner.isBehind }) isAnyBehind = true
+        orWithoutRoom(
+            call = {
+                unsettled?.let(::settle)
+                val behind = lock.withLock { retiring }.filter { it.runner.isBehind }
+                behind.forEach { it.runner.catchUp() }
+                if (behind.any { it.runner.isBehind }) isAnyBehind = true
+            },
+            failed = { isAnyBehind = true },
+        )
     }
 
-    private inline fun orGoOn(step: () -> Unit) {
-        try {
-            step()
-        } catch (_: Throwable) {
-            // No room for this step, which must not keep the rest from its turn.
-        }
+    /** [catchUp] if there may be anything to do. Not under [lock], as it resumes the collectors of the app. */
+    internal fun catchUpIfBehind() {
+        if (isAnyBehind) catchUp()
     }
 
     /** Lets go of the removed sinks that are over, and of what was reported under names no sink has any more. */
@@ -493,12 +602,14 @@ public class Logger {
 
     /** Asks every sink at once to write what it holds, for the answers to be waited for one after the other. */
     private fun beginFlush(by: TimeSource.Monotonic.ValueTimeMark): List<Asking<FlushEnd>> {
+        catchUpIfBehind()
         endHold()
         return sinksToWaitFor().map { Asking(it, it.runner.flush(by)) }
     }
 
     /** As [beginFlush], to write what it holds and close. */
     private fun beginClose(by: TimeSource.Monotonic.ValueTimeMark): List<Asking<EmptyResult<SinkError>>> {
+        catchUpIfBehind()
         endHold()
         return sinksToWaitFor().map { Asking(it, it.runner.close(by)) }
     }
@@ -549,30 +660,45 @@ public class Logger {
     /**
      * Logs one entry. Prefer [tag], which reads better at a call site.
      *
+     * @param message built only when at least one configured sink takes [level], or at once during a hold. A throw
+     *   from this block is caught and logged with its stack trace, to standard error and to the sinks; the logger
+     *   never throws. The entry is logged with `<message threw ...>` in its place.
+     */
+    public fun log(tag: String, level: LogLevel, message: () -> String) {
+        orWithoutRoom(
+            call = {
+                val fields = emptyMap<String, Any?>()
+                logEntry(tag, level, null, null, fields, copyFields = false, bound = null, at = null, message)
+            },
+            failed = { countNoRoom(noRoomInForce[0][severityIn(levels, level)]) },
+        )
+    }
+
+    /**
+     * Logs one entry with all it can have, for one forwarded from elsewhere.
+     *
+     * @param throwable written with its stack trace under the message; null for none.
+     * @param error written after the fields; null for none.
      * @param fields structured values; see [TaggedLogger] for how each type is written. The entry keeps a copy of the
      *   map, so you may change it once this returns; the values are kept as they are.
-     * @param at the time the entry happened, for one forwarded from elsewhere; null for now.
+     * @param at the time the entry happened; null for now.
      * @param message built only when at least one configured sink takes [level], or at once during a hold. A throw
      *   from this block is caught and logged with its stack trace, to standard error and to the sinks; the logger
      *   never throws. The entry is logged with `<message threw ...>` in its place and [throwable] as it was given.
      */
+    // Without default arguments: on JS what fills those in is a function of its own, outside of the catch.
     public fun log(
         tag: String,
         level: LogLevel,
-        throwable: Throwable? = null,
-        error: ResultError? = null,
-        fields: Map<String, Any?> = emptyMap(),
-        at: Instant? = null,
+        throwable: Throwable?,
+        error: ResultError?,
+        fields: Map<String, Any?>,
+        at: Instant?,
         message: () -> String,
     ) {
         orWithoutRoom(
             call = { logEntry(tag, level, throwable, error, fields, copyFields = true, bound = null, at, message) },
-            failed = {
-                // The level is looked for, as reading its severity is a call on JS.
-                var severity = 0
-                while (levels[severity] !== level) severity++
-                countNoRoom(noRoomInForce[0][severity])
-            },
+            failed = { countNoRoom(noRoomInForce[0][severityIn(levels, level)]) },
         )
     }
 
@@ -746,8 +872,11 @@ public class Logger {
     }
 
     /** Holds [entry] during a hold, or else [offer]s it. */
-    private fun holdOrOffer(entry: LogEntry, waits: WaitsForRoom?, sent: Sent): WaitsForRoom? =
-        if (isHolding && hold(entry, sent)) waits else offer(entry, waits, sent)
+    private fun holdOrOffer(entry: LogEntry, waits: WaitsForRoom?, sent: Sent): WaitsForRoom? {
+        if (isHolding && hold(entry, sent)) return waits
+        if (isAnyBehind) catchUp()
+        return offer(entry, waits, sent)
+    }
 
     /**
      * Offers [entry] to every sink that takes it except the one whose write logged it. Returns the full queues it now
@@ -762,8 +891,8 @@ public class Logger {
         sent: Sent,
         mayWait: Boolean = true,
     ): WaitsForRoom? {
-        if (isAnyBehind) catchUp()
         val next = sent.next
+        val firstTaker = sent.firstTaker
         while (true) {
             val current = inForce
             current.enter()
@@ -777,6 +906,7 @@ public class Logger {
                 current.forEachTaking(severity, levels) { index, sink ->
                     if (sink !== sent.writer) {
                         next[0] = index
+                        if (firstTaker[0] > index) firstTaker[0] = index
                         val isBehindOwn = all?.isWaitingFor(sink.runner) == true
                         val waiting = sink.runner.offer(entry, isBehindOwn, mayWait, next)
                         next[0] = index + 1
@@ -826,22 +956,10 @@ public class Logger {
         }
     }
 
-    /**
-     * [offer]s a held entry under [lock], where no call waits for room. Throws where no sink got it. Where some did, it
-     * counts for the rest.
-     */
+    /** [offer]s a held entry under [lock], where no call waits for room. Throws where no sink got it. */
     private fun replay(held: Held) {
         val sent = Sent(held.writer)
-        val writer = held.writer?.runner?.noRoom
-        val begun = sent.takers
-        val next = sent.next
-        try {
-            val _ = offer(held.entry, waits = null, sent, mayWait = false)
-        } catch (e: Throwable) {
-            val takers = begun[0]
-            if (takers == null || next[0] == 0) throw e
-            countNoRoom(takers, next[0], writer)
-        }
+        sent.offerHeld { val _ = offer(held.entry, waits = null, sent, mayWait = false) }
     }
 
     private class Held(val entry: LogEntry, val writer: InstalledSink?)
@@ -912,6 +1030,7 @@ public class Logger {
     private inline fun <T : Any> reading(name: String, what: String, read: () -> T): Result<T, ConfigError> = try {
         Ok(read())
     } catch (e: Throwable) {
+        if (e.isNoRoom) throw e
         Err(ConfigError.Invalid(name, "its $what threw ${e.className}"))
     }
 }

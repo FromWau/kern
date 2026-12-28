@@ -16,13 +16,21 @@ internal fun noRoomCounts(severities: IntArray, counters: List<IntArray>): NoRoo
         }
     }
 
-/** Counts an entry in each of [counters] from the place [first] on, but for that of its [writer]. */
+/** The severity of [level], one of all [levels], found without a call: on JS reading it is one. */
+// Without a loop, for which see countNoRoom.
 @Suppress("NOTHING_TO_INLINE")
-internal inline fun countNoRoom(counters: Array<IntArray?>, first: Int = 0, writer: IntArray? = null) {
-    var index = first
-    while (index < counters.size) {
-        val counter = counters[index]
-        if (counter != null && counter !== writer) counter[0]++
-        index++
-    }
+internal inline fun severityIn(levels: Array<LogLevel>, level: LogLevel): Int = when {
+    level === levels[Severity.VERBOSE] -> Severity.VERBOSE
+    level === levels[Severity.DEBUG] -> Severity.DEBUG
+    level === levels[Severity.INFO] -> Severity.INFO
+    level === levels[Severity.WARN] -> Severity.WARN
+    level === levels[Severity.ERROR] -> Severity.ERROR
+    level === levels[Severity.WTF] -> Severity.WTF
+    else -> Severity.OFF
 }
+
+/**
+ * Counts an entry in each of [counters] from the place [first] on, but for that of its [writer], with no call. On JS a
+ * loop makes one now and then too: V8 may look at the stack as it goes round, and throws where that is full.
+ */
+internal expect inline fun countNoRoom(counters: Array<IntArray?>, first: Int = 0, writer: IntArray? = null)

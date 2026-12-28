@@ -12,6 +12,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
@@ -250,3 +251,12 @@ internal fun InstalledSink.lose(count: Long) {
     val now = now()
     lostBySink(count, now, now)
 }
+
+/** [Logger.log] with what a test gives of an entry. */
+internal fun Logger.logWith(
+    tag: String,
+    level: LogLevel,
+    fields: Map<String, Any?> = emptyMap(),
+    at: Instant? = null,
+    message: () -> String,
+) = log(tag, level, throwable = null, error = null, fields, at, message)

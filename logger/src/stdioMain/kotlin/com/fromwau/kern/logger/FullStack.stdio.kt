@@ -1,7 +1,22 @@
 package com.fromwau.kern.logger
 
-internal actual inline fun <T> orWithoutRoom(call: () -> T, failed: () -> T): T = try {
+import com.fromwau.kern.result.Result
+
+internal actual inline fun <T> orWithoutRoom(call: () -> T, failed: (Throwable) -> T): T = try {
     call()
-} catch (_: Throwable) {
-    failed()
+} catch (e: Throwable) {
+    failed(e)
+}
+
+internal actual inline val Result<*, *>.isErrorWithoutCall: Boolean
+    get() = this is Result.Error
+
+@Suppress("NOTHING_TO_INLINE")
+internal actual inline fun countNoRoom(counters: Array<IntArray?>, first: Int, writer: IntArray?) {
+    var index = first
+    while (index < counters.size) {
+        val counter = counters[index]
+        if (counter != null && counter !== writer) counter[0]++
+        index++
+    }
 }

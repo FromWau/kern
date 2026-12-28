@@ -50,12 +50,14 @@ internal class Delivery(
 
     private val after = AtomicReference<Delivery?>(null)
 
-    /** What this was to do as it ended and found no room for, until [finish] has done it. */
-    private val unfinished = AtomicReference<(() -> Unit)?>(null)
+    // What this was to do as it ended and found no room for, until finish has done it. A field, as there may be no room
+    // for a call to note it either.
+    @Volatile
+    private var unfinished: (() -> Unit)? = null
 
     /** Whether it ended without room for what it was to do then, for [finish] to be called later. */
     val isUnfinished: Boolean
-        get() = unfinished.load() != null
+        get() = unfinished != null
 
     /** The one that replaced this; null while it is in force. */
     val next: Delivery?
@@ -101,9 +103,10 @@ internal class Delivery(
 
     /**
      * Has [then] run once no log call sends through this or one before it, for [end] to be called at [by] where one
-     * still does. A newer one is in force already.
+     * still does. A newer one is in force already. May be told again where it broke off before.
      */
     fun retire(by: TimeMark, then: () -> Unit) {
+        if (ended.isCompleted) return
         endBy = by
         atEnd.store(then)
         endIfDue()
@@ -131,24 +134,17 @@ internal class Delivery(
 
     /** Does again what found no room as this ended. */
     fun finish() {
-        val then = unfinished.exchange(null) ?: return
-        try {
-            then()
-        } catch (_: Throwable) {
-            unfinished.store(then)
-        }
+        val then = unfinished ?: return
+        unfinished = null
+        orWithoutRoom(call = then, failed = { unfinished = then })
     }
 
     /** False where it is in force, or has ended already. */
     private fun endAlone(): Boolean {
         if (atEnd.load() == null) return false
         val then = atEnd.exchange(null) ?: return false
-        try {
-            then()
-        } catch (_: Throwable) {
-            // No room. Those after it must not wait for ever, and an exit must not throw into a log call.
-            unfinished.store(then)
-        }
+        // Those after it must not wait for ever, and an exit must not throw into a log call.
+        orWithoutRoom(call = then, failed = { unfinished = then })
         val _ = ended.complete()
         // It would keep the sinks of that in memory.
         before.store(null)
@@ -170,11 +166,35 @@ internal class Sent(val writer: InstalledSink?) {
      */
     val next = IntArray(1)
 
+    /** One number: the place of the first sink that takes the entry, set before it is offered to that. */
+    val firstTaker = IntArray(1) { Int.MAX_VALUE }
+
     /** One element: the counters of the sinks that are to get the entry. Null until the call begins to offer it. */
     val takers = arrayOfNulls<Array<IntArray?>>(1)
 
+    /**
+     * Runs [offer], which offers a held entry with this. Where that breaks off, counts the entry for the sinks still
+     * without it, or throws where no sink has it yet, for the entry to stay held.
+     */
+    inline fun offerHeld(offer: () -> Unit) {
+        // Looked up first, as there may be no room for a call once it broke off.
+        val counter = writer?.runner?.noRoom
+        val begun = takers
+        val next = next
+        val firstTaker = firstTaker
+        orWithoutRoom(
+            call = offer,
+            failed = { thrown ->
+                val known = begun[0]
+                if (known == null || next[0] <= firstTaker[0]) throw thrown
+                countNoRoom(known, next[0], counter)
+            },
+        )
+    }
+
     fun startWith(takers: Array<IntArray?>) {
         next[0] = 0
+        firstTaker[0] = Int.MAX_VALUE
         this.takers[0] = takers
     }
 }

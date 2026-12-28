@@ -48,8 +48,8 @@ class EntryRenderingTest {
     @Test
     fun `a null key is written as null in the fields of a call and of a fields block`() = runTest {
         val calls: List<() -> Unit> = listOf(
-            { logger.log("app", LogLevel.INFO, fields = withNullKey()) { "entry" } },
-            { logger.log("app", LogLevel.INFO, fields = withNullKey("a" to 1)) { "entry" } },
+            { logger.logWith("app", LogLevel.INFO, fields = withNullKey()) { "entry" } },
+            { logger.logWith("app", LogLevel.INFO, fields = withNullKey("a" to 1)) { "entry" } },
             { log.fields { putAll(withNullKey(Pair("a", 1))) }.i { "entry" } },
         )
         calls.forEach { call ->
@@ -71,7 +71,7 @@ class EntryRenderingTest {
         )
         listOf(LogFormat.TEXT, LogFormat.JSON).forEach { format ->
             val lines = linesOf(format) {
-                times.forEach { logger.log("app", LogLevel.INFO, fields = mapOf("a" to 1), at = it) { "far" } }
+                times.forEach { logger.logWith("app", LogLevel.INFO, fields = mapOf("a" to 1), at = it) { "far" } }
             }
             assertEquals(times.size, lines.size, "$lines")
             lines.forEach { assertTrue("far" in it && ("a=1" in it || "\"a\":1" in it), it) }
