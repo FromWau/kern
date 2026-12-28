@@ -99,8 +99,9 @@ internal fun ByteArray.escapedBytes(surrogatesAsCodePoints: Boolean): String {
 }
 
 /**
- * How Rust's `Debug` writes a character that does not show, such as `\n` or `\u{1b}`, or null for one that does. Past
- * the Basic Multilingual Plane, whose categories common Kotlin cannot read, every character counts as one that shows.
+ * How Rust's `Debug` writes a character that does not show, such as `\n` or `\u{1b}`, or null for one that does.
+ * Combining marks count as ones that show, unlike in Rust: macOS spells an accented name with them. Past the Basic
+ * Multilingual Plane common Kotlin cannot read a category, so there only [isHiddenPastBmp] counts.
  */
 private fun hiddenEscapeOrNull(codePoint: Int): String? = when {
     codePoint == 0 -> "\\0"
@@ -109,9 +110,16 @@ private fun hiddenEscapeOrNull(codePoint: Int): String? = when {
     codePoint == '\r'.code -> "\\r"
     // Nearly all text is ASCII and needs no lookup.
     codePoint in ' '.code..'~'.code -> null
-    codePoint < 0x10000 && codePoint.toChar().category in HIDDEN -> "\\u{${codePoint.toString(16)}}"
+    codePoint.isHidden() -> "\\u{${codePoint.toString(16)}}"
     else -> null
 }
+
+private fun Int.isHidden(): Boolean = if (this < 0x10000) toChar().category in HIDDEN else isHiddenPastBmp(this)
+
+/** What no Unicode version changes: musical controls, invisible tags and selectors, private use, noncharacters. */
+private fun isHiddenPastBmp(codePoint: Int): Boolean =
+    codePoint in 0x1D173..0x1D17A || codePoint in 0xE0000..0xE0FFF || codePoint >= 0xF0000 ||
+        (codePoint and 0xFFFE) == 0xFFFE
 
 private val HIDDEN = setOf(
     CharCategory.CONTROL,

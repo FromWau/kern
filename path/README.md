@@ -142,8 +142,11 @@ check(path.toString() == "caf\uFFFD")
   `MirrorReport` line or in the path of a `NameTooLong`, is cut past 64 characters, never inside an escape such as
   `\xE9`, so two long names that differ only after the cut can print alike.
 - `toEscapedString()` on an `OsString` or a `Path` gives that escaped form, for a library's own errors and logs.
-  It escapes as Rust's `Debug` does: controls, format characters such as U+202E, unassigned and private characters, and
-  every space but the plain one. So a file's name cannot colour your terminal or start a line of its own.
+  It escapes as Rust's `Debug` does: controls, format characters such as U+202E, unassigned and private characters,
+  and every space but the plain one. So a file's name cannot colour your terminal or start a line of its own. Two
+  things differ from Rust: combining marks stay as they are, since macOS spells `é` with one, and an unassigned
+  character past U+FFFF may too. Each platform has its own Unicode version, so a character added lately can print
+  escaped on one and not on another: compare paths, not their printed form.
 
 ## Bridges to kotlinx-io
 

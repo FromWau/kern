@@ -162,6 +162,10 @@ class OsStringTest {
             "line${Char(0x2028)}" to "line\\u{2028}",
             "own${Char(0xE000)}" to "own\\u{e000}",
             "none${Char(0xFFFF)}" to "none\\u{ffff}",
+            // An invisible tag, a private character, the last code point there is, and a control of musical notation.
+            "tag${text(0xDB40, 0xDC41)}" to "tag\\u{e0041}",
+            "far${text(0xDB80, 0xDC00)}${text(0xDBFF, 0xDFFF)}" to "far\\u{f0000}\\u{10ffff}",
+            "beam${text(0xD834, 0xDD73)}" to "beam\\u{1d173}",
             "a b ${Char(0xE9)} ${Char(0x65E5)} ${text(0xD83D, 0xDE00)}" to
                 "a b ${Char(0xE9)} ${Char(0x65E5)} ${text(0xD83D, 0xDE00)}",
         )
