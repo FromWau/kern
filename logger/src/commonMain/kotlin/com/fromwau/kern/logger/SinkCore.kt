@@ -39,11 +39,15 @@ internal sealed interface Phase {
         val call: Call
         val since: ComparableTimeMark
 
-        /** @param isHurried whether a flush, a close or a removal came since it began, so a retry does not wait. */
+        /**
+         * @param isHurried whether a flush, a close or a removal came since it began, so a retry does not wait.
+         * @param before what the sink goes back to where nothing was written after all.
+         */
         data class Writing(
             override val call: Call.Write,
             override val since: ComparableTimeMark,
             val isHurried: Boolean = false,
+            val before: Between = Between.Idle,
         ) : Calling
 
         data class Closing(
@@ -110,6 +114,9 @@ internal sealed interface Action {
         val spread: Double,
     ) : Action
 
+    /** [call] ended without a call into the sink, as its transform left nothing to write. */
+    data class Skipped(val call: Call.Write) : Action
+
     /** A flush waits for the sink, so a retry is due at once. */
     data object Hurry : Action
 
@@ -134,13 +141,16 @@ internal sealed interface Todo {
     /** Have the worker [Action.Ask]. */
     data object WakeWorker : Todo
 
+    /** Say [Action.Ask], after a look at whatever else is to be done between two calls into the sink. */
+    data object Ask : Todo
+
     /**
      * Take the oldest batch from the queue and say [Action.Took], or [Action.Ask] again if none is left. All in the
      * hold of the sink's lock that gave this, so that no other action comes between.
      */
     data object Take : Todo
 
-    /** Make [call] and say [Action.Returned]. */
+    /** Make [call] and say [Action.Returned], or [Action.Skipped] where nothing was left to write. */
     data class Write(val call: Call.Write) : Todo
 
     /** Make [call] and say [Action.Returned]. */
@@ -185,7 +195,7 @@ internal data class Next(val core: SinkCore, val todo: Todo)
 
 /**
  * The state that follows [core] on [action], for a sink that does with a failed write what [onFailure] says. Pure, so
- * every order of actions is a plain test. Only [Action.Ask], [Action.Took] and [Action.Returned] begin a call.
+ * every order of actions is a plain test. Only [Action.Ask] and [Action.Took] begin a call.
  */
 internal fun next(
     core: SinkCore,
@@ -196,7 +206,8 @@ internal fun next(
 ): Next = when (action) {
     Action.Ask -> core.goOn(queue, now)
     is Action.Took -> core.begin(Call.Write(action.batch, failures = 0), now)
-    is Action.Returned -> core.returned(action, onFailure, queue, now)
+    is Action.Returned -> core.returned(action, onFailure, now)
+    is Action.Skipped -> core.skipped(action.call)
     Action.Hurry -> core.hurried(now).let { Next(it, it.wakeUp(queue)) }
     is Action.Close -> core.close(action.by, queue, now)
     is Action.Remove -> core.remove(action.by, queue, now)
@@ -230,7 +241,10 @@ private fun SinkCore.goOn(queue: QueueView, now: ComparableTimeMark): Next = whe
 }
 
 private fun SinkCore.begin(call: Call.Write, now: ComparableTimeMark): Next =
-    Next(copy(phase = Phase.Calling.Writing(call, now)), Todo.Write(call))
+    Next(
+        copy(phase = Phase.Calling.Writing(call, now, before = phase as? Phase.Between ?: Phase.Between.Idle)),
+        Todo.Write(call),
+    )
 
 private fun SinkCore.beginClose(now: ComparableTimeMark): Next {
     val call = Call.Close()
@@ -242,34 +256,43 @@ private fun SinkCore.beginClose(now: ComparableTimeMark): Next {
 private fun SinkCore.returned(
     action: Action.Returned,
     onFailure: SinkFailure,
-    queue: QueueView,
     now: ComparableTimeMark,
 ): Next = when {
-    phase is Phase.Calling.Writing && phase.call === action.call -> wrote(phase, action, onFailure, queue, now)
+    phase is Phase.Calling.Writing && phase.call === action.call -> wrote(phase, action, onFailure, now)
     phase is Phase.Calling.Closing && phase.call === action.call ->
-        copy(phase = Phase.Between.Closed(action.result)).goOn(queue, now)
-    phase is Phase.Dead.LetGo && phase.call === action.call && action.call is Call.Write ->
-        Next(this, Todo.CloseAndEnd)
-    else -> Next(this, Todo.End)
+        Next(copy(phase = Phase.Between.Closed(action.result)), Todo.Ask)
+    else -> returnedLate(action.call)
+}
+
+private fun SinkCore.skipped(call: Call.Write): Next =
+    if (phase is Phase.Calling.Writing && phase.call === call) {
+        Next(copy(phase = phase.before), Todo.Ask)
+    } else {
+        returnedLate(call)
+    }
+
+/** What whoever made [call] does once the state has left it. */
+private fun SinkCore.returnedLate(call: Call): Next {
+    val wasLetGoOf = phase is Phase.Dead.LetGo && phase.call === call
+    return Next(this, if (wasLetGoOf && call is Call.Write) Todo.CloseAndEnd else Todo.End)
 }
 
 private fun SinkCore.wrote(
     writing: Phase.Calling.Writing,
     action: Action.Returned,
     onFailure: SinkFailure,
-    queue: QueueView,
     now: ComparableTimeMark,
 ): Next {
     val idle = copy(phase = Phase.Between.Idle)
     val entries = writing.call.batch.entries
-    val error = action.result.errorOrNull() ?: return idle.goOn(queue, now)
+    val error = action.result.errorOrNull() ?: return Next(idle, Todo.Ask)
     if (error is SinkError.Rejected) {
         val refused = error.entries?.let { named -> entries.filter { it.isIn(named) } } ?: entries
-        return idle.goOn(queue, now).losing(refused, DropCause.REJECTED)
+        return Next(idle, Todo.Ask).losing(refused, DropCause.REJECTED)
     }
     return when (onFailure) {
         is SinkFailure.Drop ->
-            idle.copy(dropsUntil = now + onFailure.backoff).goOn(queue, now).losing(entries, DropCause.FAILED)
+            Next(idle.copy(dropsUntil = now + onFailure.backoff), Todo.Ask).losing(entries, DropCause.FAILED)
         is SinkFailure.Retry -> {
             // A close or a removal has only so much time, so the pause does not grow during one.
             val failures = if (order == Order.None) writing.call.failures else 0
@@ -278,7 +301,7 @@ private fun SinkCore.wrote(
                 until = now + onFailure.pauseAfter(failures, action.spread),
                 failures + 1,
             )
-            copy(phase = if (writing.isHurried) retrying.hurried(now) else retrying).goOn(queue, now)
+            Next(copy(phase = if (writing.isHurried) retrying.hurried(now) else retrying), Todo.Ask)
         }
     }
 }
@@ -337,7 +360,7 @@ private fun SinkCore.giveUp(queue: QueueView): Next {
 }
 
 /** When [giveUp] is due; null without an [order]. */
-private val SinkCore.deadline: ComparableTimeMark?
+internal val SinkCore.deadline: ComparableTimeMark?
     get() = when (order) {
         Order.None -> null
         is Order.Close -> order.by

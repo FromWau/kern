@@ -44,8 +44,15 @@ class SinkCoreTest {
 
         fun ask(): Todo = tell(Action.Ask)
 
+        /** Reports [call] and asks for what is next where that is what the report leads to, as the worker does. */
         fun returned(call: Call, result: EmptyResult<SinkError>, spread: Double = 0.0): Todo =
-            tell(Action.Returned(call, result, spread))
+            tell(Action.Returned(call, result, spread)).thenAsked()
+
+        private fun Todo.thenAsked(): Todo = when (this) {
+            Todo.Ask -> ask()
+            is Todo.Lose -> copy(then = then.thenAsked())
+            else -> this
+        }
 
         fun closeWithin(timeout: Duration): Todo = tell(Action.Close(clock.markNow() + timeout))
 
@@ -148,6 +155,59 @@ class SinkCoreTest {
 
         assertEquals(Todo.End, sink.returned(first, offline))
         assertEquals(before, sink.core)
+    }
+
+    @Test
+    fun `a report begins no call and has the worker ask`() {
+        val sink = Sink(retry)
+        val call = sink.writing()
+        sink.log()
+
+        assertEquals(Todo.Ask, sink.tell(Action.Returned(call, written, spread = 0.0)))
+        assertEquals(SinkCore(), sink.core)
+
+        val failing = sink.writing()
+        assertEquals(Todo.Ask, sink.tell(Action.Returned(failing, offline, spread = 0.0)))
+        assertEquals(Phase.Retrying(failing.batch, clock.markNow() + 1.seconds, failures = 1), sink.core.phase)
+    }
+
+    @Test
+    fun `a batch nothing of was written leaves an open sink open and a closed one closed`() {
+        val sink = Sink()
+        assertEquals(Todo.Ask, sink.tell(Action.Skipped(sink.writing())))
+        assertEquals(SinkCore(), sink.core)
+
+        sink.closed(offline)
+        assertEquals(Todo.Ask, sink.tell(Action.Skipped(sink.writing())))
+        assertEquals(closed(offline), sink.core)
+        assertEquals(Todo.Done, sink.closeWithin(5.seconds))
+    }
+
+    @Test
+    fun `a close that comes while a closed sink skips a batch makes no call`() {
+        val sink = Sink()
+        sink.closed(offline)
+        val call = sink.writing()
+        val _ = sink.closeWithin(5.seconds)
+
+        val _ = sink.tell(Action.Skipped(call))
+
+        assertEquals(Todo.Sleep, sink.ask())
+        assertEquals(closed(offline), sink.core)
+    }
+
+    @Test
+    fun `a skipped batch of a call the state has left changes nothing`() {
+        val sink = Sink()
+        val first = sink.writing()
+        val _ = sink.returned(first, written)
+        val second = sink.writing()
+        val before = sink.core
+        assertEquals(Todo.End, sink.tell(Action.Skipped(first)))
+        assertEquals(before, sink.core)
+
+        val _ = sink.removeWithin(Duration.ZERO)
+        assertEquals(Todo.CloseAndEnd, sink.tell(Action.Skipped(second)))
     }
 
     // Failures under Drop
