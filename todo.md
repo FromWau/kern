@@ -210,6 +210,9 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     written either.
   - [ ] A2 the life of a removed sink (drain in the background, add back with its queue, abandon, stall watch): 900
     to 1,200 lines.
+    **A2: A** (owner, 2026-12-28). A removed sink takes no new entries, writes what it holds within a timeout and
+    then closes itself; its handle is dead, and the same sink added back starts fresh. No adding back with the old
+    queue, no `draining` and `abandoned` lists. Open as A2b: whether `configure` waits for that or returns at once.
   - [ ] A3 exact loss books (drops by cause, pending against lost per close, tables by name): 600 to 800 lines.
   - [ ] A4 `SuspendingSink` out of the core: 500 to 600. A5 close extras (`idle`, closes from inside a sink, joined
     requests, `once`): 400 to 500. A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
