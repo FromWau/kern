@@ -81,6 +81,12 @@ internal class SinkRunner(
     // The worker started last; null before the first. Replaced by whichever call finds it ended first.
     private val worker = AtomicReference<Job?>(null)
 
+    /**
+     * Whether a step is on the stack, from before it asks until what came of it is published, which may run code of the
+     * app's. A plain field is enough, as only [stepHere] reads it, where there is one thread.
+     */
+    private var isStepping = false
+
     /** Whether the sink is in the config, removed and still writing, closed for good or let go of. For outsiders. */
     val state: StateFlow<SinkState>
         get() = books.state
@@ -288,24 +294,38 @@ internal class SinkRunner(
 
     private suspend fun work() {
         // By this worker and before it asks: any other thread could end a call this one has begun meanwhile.
-        var todo = endBrokenCall()
-        books.started()
+        var todo = stepping { endBrokenCall().also { books.started() } }
         while (true) {
-            calls.tellGivenUp()
+            stepping { calls.tellGivenUp() }
             todo = when (val now = todo) {
                 is Todo.Write -> {
-                    val report = calls.writeOrSend(now.call)
+                    var hasFailed = false
+                    val next = stepping {
+                        val report = calls.writeOrSend(now.call)
+                        hasFailed = report is Action.Returned && report.result.isError()
+                        tell(report)
+                    }
                     // A retry without a pause would otherwise leave JS no turn for anything else.
-                    tell(report).also { if (report is Action.Returned && report.result.isError()) yield() }
+                    if (hasFailed) yield()
+                    next
                 }
-                is Todo.Close -> tell(calls.closeOrSend(now.call))
+                is Todo.Close -> stepping { tell(calls.closeOrSend(now.call)) }
                 Todo.Sleep -> Todo.Ask.also { wakes.receive() }
                 is Todo.SleepUntil -> Todo.Ask.also { sleepUntil(now.mark) }
-                Todo.CloseAndEnd -> return calls.closeLetGo()
+                Todo.CloseAndEnd -> return stepping { calls.closeLetGo() }
                 Todo.End -> return
                 Todo.Ask, Todo.Done, Todo.WakeWorker, Todo.Take, is Todo.Watch, is Todo.Lose, is Todo.LoseQueued ->
-                    tell(Action.Ask)
+                    stepping { tell(Action.Ask) }
             }
+        }
+    }
+
+    private inline fun <T> stepping(step: () -> T): T {
+        isStepping = true
+        try {
+            return step()
+        } finally {
+            isStepping = false
         }
     }
 
@@ -326,9 +346,14 @@ internal class SinkRunner(
 
     // A flush or close on the calling thread, where no thread can wait.
 
-    /** Makes the next call into the sink here and returns its report; null where there is none to make now. */
-    private fun stepHere(): Action? {
-        // A new worker gets no turn before this returns.
+    /**
+     * Makes the next call into the sink here and returns its report; null where there is none to make now, or where
+     * this is asked for from inside another step, whose call is still running.
+     */
+    private fun stepHere(): Action? = if (isStepping) null else stepping { stepAlone() }
+
+    private fun stepAlone(): Action? {
+        // One that a worker died in: the next worker gets no turn before this returns.
         val _ = endBrokenCall()
         calls.tellGivenUp()
         val call = when (val todo = tell(Action.Ask)) {

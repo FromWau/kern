@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
@@ -10,6 +11,13 @@ import kotlin.test.assertNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 
 /** A flush and a close that do the worker's steps on their caller, as no thread can wait. */
@@ -132,6 +140,88 @@ class SinkRunnerWebTest {
         assertEquals(FlushEnd.Settled, test.runner.flush(within(1.seconds)).block())
 
         assertEquals(listOf("warning of 1", "2"), sink.entries.shown)
+    }
+
+    private class Left(val sink: Recorder, val health: SinkHealth)
+
+    /**
+     * Fails the first of three writes and has [ask] called once the second went well, from inside that call: by a
+     * collector of health, which runs there where it is unconfined. Gives what the sink is left with, for [isBlocking]
+     * in a flush that makes the calls itself and otherwise in the worker.
+     */
+    private suspend fun askedInsideACall(
+        onFailure: SinkFailure,
+        isBlocking: Boolean,
+        ask: (SinkRunner) -> Unit,
+    ): Left {
+        val sink = Recorder(onFailure = onFailure, failWith = { attempt, _ -> if (attempt == 1) refused else null })
+        val test = RunnerUnderTest(sink)
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        var asked = 0
+        scope.launch {
+            test.runner.health.dropWhile { it.failingSince == null }.first { it.failingSince == null }
+            asked++
+            ask(test.runner)
+        }
+        test.log("1", "2", "3")
+
+        if (isBlocking) {
+            val _ = test.runner.flush(within(1.seconds)).block()
+        }
+        eventually { test.runner.queued == 0 }
+
+        assertEquals(1, asked)
+        assertEquals(1, test.host.events.size)
+        scope.cancel()
+        return Left(sink, test.health)
+    }
+
+    @Test
+    fun `a flush that blocks from inside a call leaves that call alone under Drop`() = runTest {
+        for (isBlocking in listOf(false, true)) {
+            val ends = mutableListOf<FlushEnd>()
+
+            (val sink, val health) = askedInsideACall(SinkFailure.Drop(Duration.ZERO), isBlocking) {
+                ends += it.flush(within(1.seconds)).block()
+            }
+
+            assertEquals(listOf("warning of 1", "2", "3"), sink.entries.shown)
+            assertEquals(listOf<FlushEnd>(FlushEnd.StillQueued(Pending.TimedOut(2))), ends)
+            assertEquals(mapOf(DropCause.FAILED to 1L), health.droppedBy)
+            assertEquals(1, health.failures)
+        }
+    }
+
+    @Test
+    fun `a flush that blocks from inside a call leaves that call alone under Retry`() = runTest {
+        for (isBlocking in listOf(false, true)) {
+            val ends = mutableListOf<FlushEnd>()
+
+            (val sink, val health) = askedInsideACall(SinkFailure.Retry(Duration.ZERO), isBlocking) {
+                ends += it.flush(within(1.seconds)).block()
+            }
+
+            assertEquals(listOf("1", "2", "3"), sink.entries.shown)
+            assertEquals(listOf<FlushEnd>(FlushEnd.StillQueued(Pending.TimedOut(3))), ends)
+            assertEquals(0, health.dropped)
+            assertEquals(1, health.failures)
+        }
+    }
+
+    @Test
+    fun `a close that blocks from inside a call leaves that call alone and closes the sink later`() = runTest {
+        for (isBlocking in listOf(false, true)) {
+            val ends = mutableListOf<EmptyResult<SinkError>>()
+
+            (val sink, val health) = askedInsideACall(SinkFailure.Retry(Duration.ZERO), isBlocking) {
+                ends += it.close(within(1.seconds)).block()
+            }
+
+            assertEquals(listOf("1", "2", "3"), sink.entries.shown)
+            assertEquals(listOf<EmptyResult<SinkError>>(Err(SinkError.TimedOut(3))), ends)
+            eventually { sink.closes == 1 }
+            assertEquals(1, health.failures)
+        }
     }
 
     @Test
