@@ -99,7 +99,7 @@ class BoundFieldsJvmTest {
         // has no room left for any call the logger makes to mark the block as no longer running.
         val run = runToEnd(javaCommand(FieldsOverflowProgram::class, jvmArgs = listOf("-XX:-BackgroundCompilation")))
 
-        assertContains(run.output, "same thread {user=ada}, another {user=ada}")
+        assertContains(run.output, "same thread {user=ada}, another {user=ada}", message = "exit code ${run.code}")
     }
 }
 

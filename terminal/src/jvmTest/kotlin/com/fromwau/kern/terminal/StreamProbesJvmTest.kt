@@ -80,8 +80,8 @@ class StreamProbesJvmTest {
 
     @Test
     fun `isatty says what the terminal is and is not asked without native access`() {
-        // The tests run with their streams on pipes and files.
-        val allowed = StreamProbesJvmTest::class.java.module.mayCallNative()
+        // The tests run with their streams on pipes and files. Windows is never asked.
+        val allowed = hostOs != HostOs.Windows && StreamProbesJvmTest::class.java.module.mayCallNative()
         assertEquals(if (allowed) false else null, isatty(descriptor = 1))
     }
 }

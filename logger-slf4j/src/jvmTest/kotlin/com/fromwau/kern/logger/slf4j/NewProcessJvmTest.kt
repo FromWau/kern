@@ -79,7 +79,7 @@ internal object OverflowProgram {
 }
 
 class NewProcessJvmTest {
-    /** The lines each of several runs of [program] prints to standard output. */
+    /** The lines each of several runs of [program] prints to standard output, and its exit code where that is not 0. */
     private fun linesOf(program: KClass<*>): List<List<String>> {
         val children = List(PROCESSES) {
             val output = File.createTempFile("kern-slf4j", ".txt")
@@ -91,7 +91,11 @@ class NewProcessJvmTest {
         }
         try {
             return children.map { (val child = first, val output = second) ->
-                if (child.waitFor(60, TimeUnit.SECONDS)) output.readLines() else listOf("the program did not end")
+                when {
+                    !child.waitFor(60, TimeUnit.SECONDS) -> listOf("the program did not end")
+                    child.exitValue() != 0 -> output.readLines() + "exit code ${child.exitValue()}"
+                    else -> output.readLines()
+                }
             }
         } finally {
             children.forEach { (val child = first, val output = second) ->
