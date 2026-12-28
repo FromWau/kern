@@ -3,7 +3,6 @@
 package com.fromwau.kern.logger
 
 import kotlin.concurrent.atomics.AtomicInt
-import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 import kotlin.time.TimeMark
@@ -13,16 +12,13 @@ import kotlin.time.TimeSource
  * Says what goes wrong in one logger, to its [LoggerConfig.onReport] or else on standard error, and each trouble of a
  * sink only once until the sink is over it. Never throws.
  *
- * @param quiet how long a sink must have dropped nothing before its next drop is reported again.
+ * @param standardError takes the lines that no onReport does.
  * @param onReport what the config in force has.
  */
 internal class Reporter(
-    private val quiet: Duration,
+    private val standardError: (String) -> Unit = ::reportToStandardError,
     private val onReport: () -> ((LoggerReport) -> Unit)?,
 ) {
-    /** Where the lines go that no onReport takes. */
-    val lines = AtomicReference<(String) -> Unit>(::reportToStandardError)
-
     // Guards the names below: those whose failure was reported and that have not written since, and those whose drop or
     // rejected call was reported, with when they last had one.
     private val lock = Lock()
@@ -53,13 +49,13 @@ internal class Reporter(
         isFirst
     }
 
-    /** Lets the next failure of [name] be reported again, and its next drop once it has dropped none for long. */
-    fun wrote(name: String) {
+    /** Lets the next failure of [name] be reported again, and its next drop once it has dropped none for [quiet]. */
+    fun wrote(name: String, quiet: Duration) {
         if (open.load() == 0) return
         lock.withLock {
             val _ = failing.remove(name)
-            forgetIfQuiet(dropping, name)
-            forgetIfQuiet(rejecting, name)
+            forgetIfQuiet(dropping, name, quiet)
+            forgetIfQuiet(rejecting, name, quiet)
             countOpen()
         }
     }
@@ -79,7 +75,7 @@ internal class Reporter(
 
     private fun countOpen() = open.store(failing.size + dropping.size + rejecting.size)
 
-    private fun forgetIfQuiet(reported: MutableMap<String, TimeMark>, name: String) {
+    private fun forgetIfQuiet(reported: MutableMap<String, TimeMark>, name: String, quiet: Duration) {
         val last = reported[name] ?: return
         if (last.elapsedNow() < quiet) return
         val _ = reported.remove(name)
@@ -114,7 +110,7 @@ internal class Reporter(
 
     private fun write(message: String) {
         try {
-            lines.load()("$INTERNAL_TAG: $message")
+            standardError("$INTERNAL_TAG: $message")
         } catch (_: Throwable) {
             // Standard error failing loses this one report, and the logger goes on: there is nowhere left to report it.
         }

@@ -12,8 +12,9 @@ internal class Losses {
     // How many of all lost entries the warnings that were written told of. The counters themselves only grow.
     private var told = 0L
 
-    // When the entries were logged that were lost since the last warning was made; null for none.
-    private var span: Span? = null
+    // When the first and the last were logged of the entries lost since the last warning was made; null for none.
+    private var lostFrom: Instant? = null
+    private var lostTo: Instant? = null
 
     // The last warning made, until it is known to be written: the next one tells of its entries too.
     private var unwritten: Gap? = null
@@ -23,26 +24,42 @@ internal class Losses {
 
     operator fun get(cause: DropCause): Long = byCause[cause.ordinal]
 
+    // On a full heap neither count makes an object, not even an iterator: one that failed halfway would lose entries or
+    // count them again.
     fun count(cause: DropCause, entries: List<LogEntry>) {
-        if (entries.isEmpty()) return
+        for (index in entries.indices) {
+            val at = entries[index].timestamp
+            widen(at, at)
+        }
         byCause[cause.ordinal] += entries.size.toLong()
-        span = entries.fold(span) { span, entry -> Span(entry.timestamp, entry.timestamp).plus(span) }
     }
 
     /** Counts [count] entries logged between [from] and [to]. */
     fun count(cause: DropCause, count: Long, from: Instant, to: Instant) {
         if (count == 0L) return
+        widen(from, to)
         byCause[cause.ordinal] += count
-        span = Span(from, to).plus(span)
+    }
+
+    private fun widen(from: Instant, to: Instant) {
+        val first = lostFrom
+        val last = lostTo
+        if (first == null || from < first) lostFrom = from
+        if (last == null || to > last) lostTo = to
     }
 
     /** What a warning written now has to tell; null for nothing. The same again, and more, until [written] says so. */
     fun toTell(): Gap? {
         val count = total - told
-        val lost = Span.of(unwritten).let { span?.plus(it) ?: it }
-        if (count == 0L || lost == null) return null
-        span = null
-        return Gap(count, lost.from, lost.to).also { unwritten = it }
+        val before = unwritten
+        val from = lostFrom ?: before?.from
+        val to = lostTo ?: before?.to
+        if (count == 0L || from == null || to == null) return null
+        val gap = Gap(count, minOf(from, before?.from ?: from), maxOf(to, before?.to ?: to))
+        lostFrom = null
+        lostTo = null
+        unwritten = gap
+        return gap
     }
 
     /** Says that a warning which told of [gap] was written. */
@@ -54,18 +71,9 @@ internal class Losses {
     /** Says that a warning about [count] entries, logged at [at], counted as written and was not. */
     fun notWritten(count: Long, at: Instant) {
         told = (told - count).coerceAtLeast(0)
-        span = Span(at, at).plus(span)
+        widen(at, at)
     }
 
     /** The counters as [SinkHealth.droppedBy] shows them. */
     fun toMap(): Map<DropCause, Long> = DropCause.entries.filter { this[it] > 0 }.associateWith { this[it] }
-
-    private class Span(val from: Instant, val to: Instant) {
-        fun plus(other: Span?): Span =
-            if (other == null) this else Span(minOf(from, other.from), maxOf(to, other.to))
-
-        companion object {
-            fun of(gap: Gap?): Span? = gap?.let { Span(it.from, it.to) }
-        }
-    }
 }

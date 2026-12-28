@@ -2,12 +2,14 @@
 
 package com.fromwau.kern.logger
 
+import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.plusAssign
 import kotlin.jvm.JvmField
+import kotlin.time.TimeMark
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.Job
 
@@ -46,8 +48,16 @@ internal class Delivery(
     /** The one this replaced, until that has ended. */
     private val before = AtomicReference<Delivery?>(null)
 
-    /** The one that replaced this. */
     private val after = AtomicReference<Delivery?>(null)
+
+    /** The one that replaced this; null while it is in force. */
+    val next: Delivery?
+        get() = after.load()
+
+    /** When this ends though a log call still sends through it; null while it is in force. */
+    @Volatile
+    var endBy: TimeMark? = null
+        private set
 
     /** Completes as this ends. */
     val ended: CompletableJob = Job()
@@ -102,11 +112,20 @@ internal class Delivery(
         other.after.store(this)
     }
 
-    /** Has [then] run once no log call sends through this or one before it. A newer one is in force already. */
-    fun retire(then: () -> Unit) {
+    /**
+     * Has [then] run once no log call sends through this or one before it, for [end] to be called at [by] where one
+     * still does. A newer one is in force already.
+     */
+    fun retire(by: TimeMark, then: () -> Unit) {
+        endBy = by
         atEnd.store(then)
         endIfDue()
     }
+
+    /** Whether this waits for log calls of its own, and not for one that it replaced, which ends before it. */
+    // Read after endBy is set, while whoever ended the one before reads endBy after that: one of them sees the other.
+    val isFirstOfWaiting: Boolean
+        get() = !ended.isCompleted && before.load()?.ended?.isCompleted != false
 
     private fun endIfDue() {
         if (isDue()) end()
@@ -120,7 +139,7 @@ internal class Delivery(
     fun end() {
         // A loop, as a call that stood still for long may have thousands of them wait.
         var ending: Delivery? = this
-        while (ending != null && ending.endAlone()) ending = ending.after.load()?.takeIf { it.isDue() }
+        while (ending != null && ending.endAlone()) ending = ending.next?.takeIf { it.isDue() }
     }
 
     /** False where it is in force, or has ended already. */

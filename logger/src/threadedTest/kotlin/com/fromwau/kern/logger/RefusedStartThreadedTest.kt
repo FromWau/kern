@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
@@ -53,8 +54,8 @@ class RefusedStartThreadedTest {
 
     @OptIn(DelicateCoroutinesApi::class)
     private suspend fun assertEndsInTime(change: () -> Unit) {
+        logger.configure { it.copy(onReport = { release.await(20.seconds) }) }.assertSuccess()
         isRefusing.value = true
-        logger.reportFailuresTo { release.await(20.seconds) }
         val _ = GlobalScope.launch(Dispatchers.Default) {
             change()
         }
@@ -73,7 +74,7 @@ class RefusedStartThreadedTest {
         val _ = logger.addOrFail(sink)
 
         assertEndsInTime {
-            val _ = logger.configure { it.copy(sinks = it.sinks + ConfiguredSink(Recorder("added"))) }
+            val _ = logger.configureHere { it.copy(sinks = it.sinks + ConfiguredSink(Recorder("added"))) }
             logger.tag("app").i { "starts the worker" }
         }
     }

@@ -313,11 +313,19 @@ class FlushCloseTest {
         val sink = Recorder()
         val installed = logger.addOrFail(sink)
 
-        assertEquals(Ok(Unit), logger.close((-10).seconds))
-        assertEquals(1, sink.closes)
-        assertEquals(Ok(Unit), logger.awaitClosed((-10).seconds))
-        assertEquals(Ok(Unit), installed.close((-10).seconds))
-        assertEquals(1, sink.closes)
+        val closes = listOf(
+            suspend { logger.close((-10).seconds) },
+            suspend { logger.awaitClosed((-10).seconds) },
+            suspend { installed.close((-10).seconds) },
+        )
+        closes.forEachIndexed { index, close ->
+            // Else there is nothing new to close.
+            logger.tag("app").i { "line" }
+            assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+
+            assertEquals(Ok(Unit), close())
+            assertEquals(index + 1, sink.closes)
+        }
     }
 
     @Test

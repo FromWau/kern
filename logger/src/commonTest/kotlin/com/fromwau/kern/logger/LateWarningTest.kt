@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.Err
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
 import kotlin.test.AfterTest
@@ -48,7 +49,8 @@ class LateWarningTest {
         assertEquals(listOf(listOf("one")), remote.sentMessages)
         isHanging = false
         log.i { "two" }
-        val _ = logger.awaitFlushed()
+        val lost = mapOf(installed.name to SinkError.Lost(1, SinkError.Dropped(SendTimedOut(sendTimeout))))
+        assertEquals(Err(FlushError.Lost(lost, emptyMap())), logger.awaitFlushed())
         assertEquals(listOf("dropped 1 entry", "two"), remote.landed.map { it.substringBefore(" this sink") })
     }
 

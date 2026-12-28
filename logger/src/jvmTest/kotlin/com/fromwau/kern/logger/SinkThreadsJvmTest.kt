@@ -4,12 +4,82 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
+
+/** Dispatches on a full stack, and prints what the dispatchers did with their tasks after that. */
+internal object FullStackDispatchProgram {
+    internal class Tried(val dispatcher: CoroutineDispatcher) {
+        val inside = AtomicInteger()
+        val most = AtomicInteger()
+        val done = CountDownLatch(1)
+
+        /** Runs until the last, for long enough to meet another that runs beside it. */
+        val task = Runnable {
+            most.accumulateAndGet(inside.incrementAndGet(), ::maxOf)
+            val end = System.nanoTime() + 300_000_000
+            // Not over sooner where it is interrupted, as every thread is below.
+            while (System.nanoTime() < end) LockSupport.parkNanos(end - System.nanoTime()).also { Thread.interrupted() }
+            inside.decrementAndGet()
+        }
+    }
+
+    // Fields, as they are used where there is no room for more.
+    @JvmField
+    val dispatchers = List(4_000) { Tried(sinkDispatcher()) }.toTypedArray()
+
+    @JvmField
+    val hasFailed = BooleanArray(dispatchers.size)
+
+    @JvmField
+    var next = 0
+
+    private fun loggerThreads() = Thread.getAllStackTraces().keys.filter { it.name == "kern-logger" }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        // The test shows the last line, which a stack trace would end with a frame.
+        Thread.setDefaultUncaughtExceptionHandler { _, thrown -> println("threw $thrown") }
+        // Threads that rest, for the dispatches to come.
+        val warm = List(200) { sinkDispatcher() }
+        val warmed = CountDownLatch(warm.size)
+        warm.forEach { it.dispatch(EmptyCoroutineContext) { warmed.countDown() } }
+        warmed.await()
+        Thread.sleep(200)
+
+        repeat(20) {
+            onFullStack(innermost = 200) {
+                if (next == dispatchers.size) return@onFullStack
+                val tried = next++
+                try {
+                    dispatchers[tried].dispatcher.dispatch(EmptyCoroutineContext, dispatchers[tried].task)
+                } catch (_: StackOverflowError) {
+                    hasFailed[tried] = true
+                }
+            }
+        }
+        val failed = dispatchers.filterIndexed { index, _ -> hasFailed[index] }
+        failed.forEach { tried ->
+            tried.dispatcher.dispatch(EmptyCoroutineContext, tried.task)
+            tried.dispatcher.dispatch(EmptyCoroutineContext) { tried.done.countDown() }
+        }
+        // Has every thread look for work now that would else look later.
+        loggerThreads().forEach { it.interrupt() }
+        val end = System.nanoTime() + 10_000_000_000
+        val silent = failed.count { !it.done.await(end - System.nanoTime(), TimeUnit.NANOSECONDS) }
+        val parallel = failed.count { it.most.get() > 1 }
+        val isFine = failed.size > 100 && silent + parallel == 0
+        println(if (isFine) "fine" else "$silent silent and $parallel parallel of ${failed.size}")
+        exitProcess(0)
+    }
+}
 
 /** What runs a sink's worker: tasks one at a time and in order, on threads that keep no program running. */
 class SinkThreadsJvmTest {
@@ -71,5 +141,15 @@ class SinkThreadsJvmTest {
         done.awaitOpen()
         release.countDown()
         assertTrue(threads.single().isDaemon)
+    }
+
+    @Test
+    fun `a dispatcher whose dispatch met a full stack runs what comes later one at a time`() {
+        // One after the other, as each has some 4000 threads.
+        val outputs = List(3) {
+            outputsOf(listOf(listOf(FullStackDispatchProgram::class.java.name)), "256m", 60.seconds).single()
+        }
+
+        assertEquals(List(3) { "fine" }, outputs.map { it?.trimEnd()?.lines()?.last() ?: DID_NOT_END })
     }
 }

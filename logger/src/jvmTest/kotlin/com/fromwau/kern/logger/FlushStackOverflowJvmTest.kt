@@ -1,5 +1,7 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -75,7 +77,11 @@ internal object FlushOverflowProgram {
         val sink = logger.sinks.value.single().sink as Recorder
         logger.tag("app").i { "after" }
         val flushed = logger.flush()
-        return if (sink.messages.last() == "after") null else "a flush gives $flushed"
+        val installed = logger.sinks.value.single()
+        val dropped = installed.health.value.dropped
+        val lost = Err(FlushError.Lost(mapOf(installed.name to SinkError.Lost(dropped)), emptyMap()))
+        val isRight = flushed == if (dropped == 0L) Ok(Flushed.FullyWritten) else lost
+        return if (isRight && sink.messages.last() == "after") null else "a flush gives $flushed, $dropped dropped"
     }
 
     @JvmStatic

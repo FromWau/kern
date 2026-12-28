@@ -72,7 +72,7 @@ class DropPolicyThreadedTest {
                 onWrite = { release.await(20.seconds) },
             )
         }
-        logger.configure { LoggerConfig(sinks.map { ConfiguredSink(it, allLevels) }) }.assertSuccess()
+        logger.configureHere { it.copy(sinks = sinks.map { sink -> ConfiguredSink(sink, allLevels) }) }.assertSuccess()
         log.i { "first" }
         eventually { sinks.all { it.attempts == 1 } }
         log.i { "queued" }
@@ -94,7 +94,7 @@ class DropPolicyThreadedTest {
             (val sink, val installed) = fullSink(drop = DropPolicy.Newest)
             withContext(Dispatchers.Default) {
                 val flushing = async { logger.flush(10.seconds) }
-                letItWait()
+                installed.awaitCaller()
                 repeat(5) { log.i { "dropped $it" } }
                 delay(100.milliseconds)
                 assertFalse(flushing.isCompleted, "the flush returned with two entries unwritten")
@@ -112,7 +112,7 @@ class DropPolicyThreadedTest {
         (val sink, val installed) = fullSink(drop = DropPolicy.LeastSevere)
         withContext(Dispatchers.Default) {
             val closing = async { installed.close(10.seconds) }
-            letItWait()
+            installed.awaitCaller()
             repeat(5) { log.d { "dropped $it" } }
             delay(100.milliseconds)
             assertFalse(closing.isCompleted, "the close returned with two entries unwritten")
@@ -179,7 +179,7 @@ class DropPolicyThreadedTest {
         (val sink, val installed) = fullSink(drop = DropPolicy.Wait(20.seconds))
         withContext(Dispatchers.Default) {
             val waiting = launch { log.i { "waited" } }
-            letItWait()
+            installed.awaitLogCall()
 
             release.open()
             waiting.join()
@@ -266,7 +266,7 @@ class DropPolicyThreadedTest {
 
         logger.removeOrFail(removed)
 
-        letItWait()
+        full.awaitLogCall()
         assertFalse(collecting.isCompleted, "the collector did not wait")
         release.open()
         collecting.join()
@@ -278,7 +278,7 @@ class DropPolicyThreadedTest {
         (val sink, val installed) = fullSink(drop = DropPolicy.Wait(15.seconds), logger = logger)
         withContext(Dispatchers.Default) {
             val waiting = async { TimeSource.Monotonic.measureTime { logger.tag("app").i { "waiting" } } }
-            letItWait()
+            installed.awaitLogCall()
             logger.removeOrFail(sink)
             assertTrue(waiting.await() < 10.seconds, "the call waited for an abandoned sink")
         }
@@ -294,7 +294,7 @@ class DropPolicyThreadedTest {
         (val sink, val installed) = fullSink(drop = DropPolicy.Wait(15.seconds), logger = logger)
         withContext(Dispatchers.Default) {
             val waiting = launch { logger.tag("app").i { "waiting" } }
-            letItWait()
+            installed.awaitLogCall()
             logger.removeOrFail(sink)
             release.open()
             waiting.join()
@@ -308,10 +308,11 @@ class DropPolicyThreadedTest {
     @Test
     fun `a log call that drops does not wait for standard error`() = runTest {
         val reporting = Gate()
-        logger.reportFailuresTo {
+        val onReport = { _: LoggerReport ->
             reporting.open()
             release.await(20.seconds)
         }
+        logger.configure { it.copy(onReport = onReport) }.assertSuccess()
         val _ = fullSink(drop = DropPolicy.LeastSevere)
 
         val waited = took { log.i { "drops" } }
@@ -384,7 +385,7 @@ class DropPolicyThreadedTest {
         (val sink, val installed) = fullSink(drop = DropPolicy.Wait(20.seconds))
         withContext(Dispatchers.Default) {
             val waiting = launch { log.i { error("no message") } }
-            letItWait()
+            installed.awaitLogCall(calls = 2)
             release.open()
             waiting.join()
         }
@@ -423,7 +424,7 @@ class DropPolicyThreadedTest {
         (val full = installed) = fullSink(drop = DropPolicy.Wait(20.seconds))
         withContext(Dispatchers.Default) {
             val waiting = launch { log.i { "waits" } }
-            letItWait()
+            full.awaitLogCall()
             logger.removeOrFail(idle)
 
             eventually { installed.state.value == SinkState.Done.Closed }
@@ -443,7 +444,7 @@ class DropPolicyThreadedTest {
             (val sink, val installed) = fullSink("hung $round", DropPolicy.Wait(15.seconds), logger)
             withContext(Dispatchers.Default) {
                 val waiting = launch { logger.tag("app").i { "waiting" } }
-                letItWait()
+                installed.awaitLogCall()
                 logger.removeOrFail(sink)
                 waiting.join()
             }

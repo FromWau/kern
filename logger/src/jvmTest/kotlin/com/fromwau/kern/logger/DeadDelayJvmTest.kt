@@ -45,7 +45,7 @@ internal object DeadDelayProgram {
     private fun endOfRemovedSink(): String {
         val isInside = CountDownLatch(1)
         val caller = AtomicReference<Thread?>(null)
-        val logger = Logger(
+        val terms = SinkTerms(
             retireTimeout = 200.milliseconds,
             dispatchers = {
                 val behind = sinkDispatcher()
@@ -62,7 +62,8 @@ internal object DeadDelayProgram {
             },
         )
         val sinks = listOf("first", "removed").map { name -> LogSink(name) { _, _ -> Ok(Unit) } }
-        logger.configure { LoggerConfig(sinks.map { ConfiguredSink(it) }) }.assertSuccess()
+        val logger = Logger()
+        logger.configureOn(terms) { LoggerConfig(sinks.map { ConfiguredSink(it) }) }.assertSuccess()
         val _ = thread(isDaemon = true) {
             caller.set(Thread.currentThread())
             logger.tag("app").i { "never offered" }
@@ -106,7 +107,8 @@ class DeadDelayJvmTest {
     fun `a removed sink is closed though a log call never left and no delay ends`() {
         val program = listOf(DeadDelayProgram::class.java.name, "configure")
 
-        val output = outputsOf(listOf(program), heap = "256m", limit = 15.seconds).single()
+        // Without what the logger says there of the entry that the sink of the call lost.
+        val output = outputsOf(listOf(program), heap = "256m", limit = 15.seconds, withStandardError = false).single()
 
         assertEquals("in time", output?.trimEnd()?.lines()?.last())
     }

@@ -1,6 +1,6 @@
 package com.fromwau.kern.logger
 
-import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
@@ -8,7 +8,6 @@ import kotlin.coroutines.suspendCoroutine
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -46,6 +45,6 @@ class SendScopeTest {
 
         eventually { "second" in remote.landed }
         eventually { installed.queued == 0 }
-        assertEquals(1, assertIs<FlushError.Lost>(logger.awaitFlushed().errorOrNull()).lost["remote"]?.count)
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
     }
 }

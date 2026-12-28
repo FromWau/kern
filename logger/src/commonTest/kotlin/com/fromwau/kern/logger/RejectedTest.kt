@@ -166,6 +166,10 @@ class RejectedTest {
             assertEquals(listOf("good 1", "bad", "good 2"), remote.sent.flatten().ofTheApp())
             assertEquals(3, remote.sent.flatten().saidDropped())
             assertEquals(4, installed.health.value.dropped)
+
+            // The fourth is still to be told of, which the close does.
+            val _ = logger.awaitClosed()
+            assertEquals(4, remote.sent.flatten().saidDropped())
         }
 
     @Test
@@ -456,6 +460,11 @@ class RejectedTest {
 
         assertEquals(listOf("good 1", "good 2"), remote.landed)
         assertEquals(1, installed.health.value.dropped)
+
+        // The warning is still owed, and the close tries it once more.
+        val warnings = remote.sent.flatten().saidDropped()
+        val _ = logger.awaitClosed()
+        assertEquals(warnings + 1, remote.sent.flatten().saidDropped())
     }
 
     @Test

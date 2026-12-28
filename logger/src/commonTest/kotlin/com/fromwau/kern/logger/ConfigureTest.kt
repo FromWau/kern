@@ -17,7 +17,9 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 
 class ConfigureTest {
@@ -109,6 +111,53 @@ class ConfigureTest {
             error.assertError<ConfigError.Invalid>()
         }
         assertTrue(logger.sinks.value.isEmpty())
+    }
+
+    @Test
+    fun `a sink whose batch or gather throws is refused as invalid and nothing changes`() {
+        val sound = SuspendingSink("remote") { _, _ -> Ok(Unit) } as SuspendingSink
+        val batchThrows = object : SuspendingSink by sound {
+            override val batch: Int
+                get() = error("no batch")
+        }
+        val gatherThrows = object : SuspendingSink by sound {
+            override val gather: Duration
+                get() = error("no gather")
+        }
+
+        val answers = listOf(batchThrows, gatherThrows).map { sink ->
+            logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }
+        }
+
+        assertEquals(
+            listOf(
+                Err(ConfigError.Invalid("remote", "its batch threw IllegalStateException")),
+                Err(ConfigError.Invalid("remote", "its gather threw IllegalStateException")),
+            ),
+            answers,
+        )
+        assertTrue(logger.sinks.value.isEmpty())
+    }
+
+    @Test
+    fun `a configure from a collector of a sinks settings is not undone by the one that called it`() = runTest {
+        val sinks = listOf("one", "two").map { Recorder(it) }
+        val handles = sinks.map { logger.addOrFail(it) }
+        fun setAll(level: LogLevel) = logger.configure { config ->
+            config.copy(sinks = config.sinks.map { it.copy(config = SinkConfig(level)) })
+        }
+        val collecting = launch(Dispatchers.Unconfined) {
+            val _ = handles.first().config.first { it.level == LogLevel.WARN }
+            val _ = setAll(LogLevel.ERROR)
+        }
+
+        val _ = setAll(LogLevel.WARN)
+        collecting.join()
+
+        val errors = List(2) { LogLevel.ERROR }
+        assertEquals(errors, logger.config.value.sinks.map { it.config.level })
+        assertEquals(errors, handles.map { it.config.value.level })
+        assertEquals(errors, handles.map { it.runner.config.level })
     }
 
     @Test
@@ -252,7 +301,7 @@ class ConfigureTest {
         eventually { sink.attempts >= 1 }
 
         logger.removeOrFail(sink)
-        assertEquals(SinkState.Draining, installed.state.value)
+        eventually { installed.state.value == SinkState.Draining }
         assertEquals("InstalledSink(name=draining, state=Draining, queued=1)", installed.toString())
 
         failing.value = false

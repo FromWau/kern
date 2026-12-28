@@ -36,7 +36,9 @@ class RemovedSinkTest {
         null
     }
 
-    private fun readd(sink: LogSink) = logger.configure { it.copy(sinks = it.sinks + ConfiguredSink(sink, allLevels)) }
+    private fun readd(sink: LogSink) = logger.configureHere {
+        it.copy(sinks = it.sinks + ConfiguredSink(sink, allLevels))
+    }
 
     @Test
     fun `configure returns at once and the handle refuses a close from then on`() = runTest {

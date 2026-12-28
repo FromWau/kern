@@ -147,7 +147,7 @@ class CloseWithoutTimeTest {
         repeat(3) { log.i { "line $it" } }
         isUnderWay.await()
         val flush = async { logger.awaitFlushed(1.minutes) }
-        letItWait()
+        installed.awaitCaller()
 
         assertEquals(
             installed.closeFailed(SinkError.TimedOut(3), SinkError.Lost(2)),

@@ -11,7 +11,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
-import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.atomicfu.atomic
@@ -19,22 +18,15 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.test.runTest
 
-/** What an app's [LoggerConfig.onReport] gets, and what still goes to standard error. */
+/** What an app's [LoggerConfig.onReport] gets. See ReporterTest and LoggerReportJvmTest for standard error. */
 class LoggerReportTest {
     private val lock = reentrantLock()
     private val taken = mutableListOf<LoggerReport>()
-    private val lines = mutableListOf<String>()
-    private val logger = Logger().also { logger ->
-        logger.reportFailuresTo { line -> lock.withLock { lines += line } }
-        logger.removeAll()
-    }
+    private val logger = testLogger()
     private val log = logger.tag("app")
 
     private val reports: List<LoggerReport>
         get() = lock.withLock { taken.toList() }
-
-    private val standardError: List<String>
-        get() = lock.withLock { lines.toList() }
 
     @AfterTest
     fun cleanup() {
@@ -56,7 +48,6 @@ class LoggerReportTest {
 
         val line = "kern.logger: sink \"disk\" failed: $refused"
         assertEquals<List<LoggerReport>>(listOf(LoggerReport.SinkFailed("disk", refused, line)), reports)
-        assertEquals(emptyList(), standardError)
     }
 
     @Test
@@ -76,7 +67,6 @@ class LoggerReportTest {
         assertEquals<SinkError>(SinkError.Dropped(Thrown(thrown)), report.error)
         assertContains(report.text, "disk on fire")
         assertSame(thrown, other.received.single { it.tag == INTERNAL_TAG }.throwable)
-        assertEquals(emptyList(), standardError)
     }
 
     @Test
@@ -108,7 +98,6 @@ class LoggerReportTest {
         assertEquals("narrow", report.sink)
         assertEquals<LoggerReport.Loss>(LoggerReport.Loss.QueueFull(2), report.loss)
         assertEquals("kern.logger: sink \"narrow\" drops entries: its queue of 2 is full", report.text)
-        assertEquals(emptyList(), standardError)
     }
 
     @Test
@@ -122,7 +111,6 @@ class LoggerReportTest {
         val report = assertIs<LoggerReport.Threw>(reports.single())
         assertNull(report.sink)
         assertSame(thrown, report.throwable)
-        assertEquals(emptyList(), standardError)
     }
 
     @Test
@@ -137,47 +125,5 @@ class LoggerReportTest {
         val report = assertIs<LoggerReport.Threw>(reports.single())
         assertEquals("masked", report.sink)
         assertSame(thrown, report.throwable)
-    }
-
-    @Test
-    fun `when onReport throws both the report and its throw go to standard error`() = runTest {
-        onReport { error("cannot tell") }
-        val _ = logger.addOrFail(LogSink("disk") { _, _ -> Err(refused) })
-
-        log.i { "lost" }
-        val _ = logger.awaitFlushed()
-
-        eventually { standardError.size == 2 }
-        assertEquals("kern.logger: sink \"disk\" failed: $refused", standardError[0])
-        assertTrue(standardError[1].startsWith("kern.logger: onReport threw\n"), standardError[1])
-        assertContains(standardError[1], "cannot tell")
-    }
-
-    @Test
-    fun `what a log call of onReport causes goes to standard error and not back to it`() {
-        val calls = atomic(0)
-        onReport {
-            calls.incrementAndGet()
-            log.i { error("again") }
-        }
-        val _ = logger.addOrFail(TestSink("other"))
-
-        log.i { error("first") }
-
-        assertEquals(1, calls.value)
-        assertContains(standardError.single(), "again")
-    }
-
-    @Test
-    fun `without onReport the next failure goes to standard error again`() {
-        takeReports()
-        val _ = logger.addOrFail(TestSink("other"))
-        log.i { error("told") }
-        logger.configure { it.copy(onReport = null) }.assertSuccess()
-
-        log.i { error("printed") }
-
-        assertContains(reports.single().text, "told")
-        assertContains(standardError.single(), "printed")
     }
 }

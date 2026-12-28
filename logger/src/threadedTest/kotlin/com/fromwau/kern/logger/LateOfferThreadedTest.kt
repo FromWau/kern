@@ -142,7 +142,7 @@ class LateOfferThreadedTest {
 
         val running = sinks.map { sink ->
             repeating {
-                val _ = logger.configure { it.copy(sinks = it.sinks + ConfiguredSink(sink, allLevels)) }
+                val _ = logger.configureHere { it.copy(sinks = it.sinks + ConfiguredSink(sink, allLevels)) }
                 handles.update { it + logger.sinks.value }
                 logger.configureOrFail(sink) { SinkConfig(level = LogLevel.DEBUG) }
                 logger.removeOrFail(sink)

@@ -1,6 +1,7 @@
 package com.fromwau.kern.logger
 
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 import kotlin.coroutines.CoroutineContext
@@ -11,6 +12,9 @@ internal actual fun sinkDispatcher(): CoroutineDispatcher = SinkDispatcher()
 
 /** How long a thread waits for its next work before it ends. */
 private const val IDLE_NANOS = 10_000_000_000L
+
+/** How often it looks meanwhile, for work that was brought on a stack too full to wake it. */
+private const val LOOK_NANOS = 1_000_000_000L
 
 /**
  * Runs its tasks one at a time, in order, on a [SinkThread] that is free. Not a view of `Dispatchers.IO`: a log call
@@ -26,7 +30,11 @@ private class SinkDispatcher : CoroutineDispatcher() {
 
     // The newest first.
     private val waiting = AtomicReference<Task?>(null)
-    private val hasThread = AtomicBoolean(false)
+
+    // Whether a thread runs the tasks or is on its way. A field, as a dispatch that fails has no room for a call then.
+    @Volatile
+    @JvmField
+    var hasThread = NO
 
     // Of the thread that runs them, but read by the next where that one died: the task it runs and those after it.
     @Volatile
@@ -41,15 +49,14 @@ private class SinkDispatcher : CoroutineDispatcher() {
             val before = waiting.get()
             task.next = before
         } while (!waiting.compareAndSet(before, task))
-        if (hasThread.compareAndSet(false, true)) runOnFreeThread()
-    }
-
-    private fun runOnFreeThread() {
+        // All in one function: where a call of one that claims the thread overflowed, nothing would give that back.
+        var isClaimed = false
         try {
-            SinkThread.run(this)
+            isClaimed = HAS_THREAD.compareAndSet(this, NO, YES)
+            if (isClaimed) SinkThread.run(this)
         } catch (e: Throwable) {
             // For the next task to try again.
-            hasThread.set(false)
+            if (isClaimed) hasThread = NO
             throw e
         }
     }
@@ -59,9 +66,9 @@ private class SinkDispatcher : CoroutineDispatcher() {
         while (true) {
             if (left == null) left = oldestFirst(waiting.getAndSet(null))
             runLeft()
-            hasThread.set(false)
+            hasThread = NO
             // One that came in between saw a thread and left it to that.
-            if (waiting.get() == null || !hasThread.compareAndSet(false, true)) return
+            if (waiting.get() == null || !HAS_THREAD.compareAndSet(this, NO, YES)) return
         }
     }
 
@@ -83,7 +90,12 @@ private class SinkDispatcher : CoroutineDispatcher() {
     fun threadDied() {
         (running?.block as? WatchedTask)?.died()
         running = null
-        runOnFreeThread()
+        try {
+            SinkThread.run(this)
+        } catch (e: Throwable) {
+            hasThread = NO
+            throw e
+        }
     }
 
     private fun oldestFirst(tasks: Task?): Task? {
@@ -97,6 +109,14 @@ private class SinkDispatcher : CoroutineDispatcher() {
         }
         return first
     }
+
+    private companion object {
+        const val NO = 0
+        const val YES = 1
+
+        val HAS_THREAD: AtomicIntegerFieldUpdater<SinkDispatcher> =
+            AtomicIntegerFieldUpdater.newUpdater(SinkDispatcher::class.java, "hasThread")
+    }
 }
 
 /** A thread that runs one [SinkDispatcher] after the other, and ends once it had none for a while. */
@@ -109,7 +129,10 @@ private class SinkThread(first: SinkDispatcher) : Thread("kern-logger") {
         var next: Rest? = null
     }
 
-    private val work = AtomicReference<SinkDispatcher?>(first)
+    // A field, so that giving a thread its work is one step, which a full stack either allows or does not.
+    @Volatile
+    @JvmField
+    var work: SinkDispatcher? = first
 
     init {
         isDaemon = true
@@ -117,13 +140,13 @@ private class SinkThread(first: SinkDispatcher) : Thread("kern-logger") {
         contextClassLoader = SinkThread::class.java.classLoader
         // On a full heap HotSpot can end a compiled method without its catch blocks, and the thread with it. Left to
         // the app's handler, that ends an app on Android.
-        setUncaughtExceptionHandler { _, _ -> work.get()?.threadDied() }
+        setUncaughtExceptionHandler { _, _ -> work?.threadDied() }
     }
 
     override fun run() {
         while (true) {
-            work.get()?.runTasks()
-            work.set(null)
+            work?.runTasks()
+            work = null
             // What a sink left behind.
             val _ = interrupted()
             if (!waitForWork()) return
@@ -138,10 +161,10 @@ private class SinkThread(first: SinkDispatcher) : Thread("kern-logger") {
         } while (!resting.compareAndSet(before, rest))
         var end = System.nanoTime() + IDLE_NANOS
         var isLate = false
-        while (work.get() == null) {
+        while (work == null) {
             val left = end - System.nanoTime()
             if (left > 0) {
-                LockSupport.parkNanos(left)
+                LockSupport.parkNanos(minOf(left, LOOK_NANOS))
                 val _ = interrupted()
             } else {
                 if (isLate || rest.isTaken.compareAndSet(false, true)) return false
@@ -163,8 +186,13 @@ private class SinkThread(first: SinkDispatcher) : Thread("kern-logger") {
                 val rest = resting.get() ?: break
                 if (!resting.compareAndSet(rest, rest.next)) continue
                 if (!rest.isTaken.compareAndSet(false, true)) continue
-                rest.thread.work.set(dispatcher)
-                LockSupport.unpark(rest.thread)
+                val thread = rest.thread
+                thread.work = dispatcher
+                try {
+                    LockSupport.unpark(thread)
+                } catch (_: Throwable) {
+                    // No room, but the thread has the work and looks for it before long. It must not count as failed.
+                }
                 return
             }
             SinkThread(dispatcher).start()

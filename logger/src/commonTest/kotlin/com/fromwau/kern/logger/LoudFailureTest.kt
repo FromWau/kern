@@ -4,6 +4,7 @@ import com.fromwau.kern.logger.test.TestSink
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.ResultError
+import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
 import kotlin.test.AfterTest
@@ -54,7 +55,7 @@ class LoudFailureTest {
 
         val report = reports.single()
         assertContains(report, "sink \"throws\"")
-        assertContains(report, thrown.stackTraceToString())
+        assertContains(report, failureLines(thrown.stackTraceToString()))
     }
 
     @Test
@@ -91,7 +92,7 @@ class LoudFailureTest {
         val report = other.received.single { it.tag == INTERNAL_TAG }
         assertContains(report.message, "sink \"closer\"")
         assertSame(thrown, report.throwable)
-        assertContains(reports.single(), thrown.stackTraceToString())
+        assertContains(reports.single(), failureLines(thrown.stackTraceToString()))
     }
 
     @Test
@@ -119,7 +120,7 @@ class LoudFailureTest {
 
         assertEquals("kern.logger: sink \"batches\" failed: $refused", reports.first())
         assertContains(reports[1], "sink \"batches\"")
-        assertContains(reports[1], thrown.stackTraceToString())
+        assertContains(reports[1], failureLines(thrown.stackTraceToString()))
     }
 
     @Test
@@ -135,7 +136,7 @@ class LoudFailureTest {
         assertEquals(LogLevel.ERROR, report.level)
         assertContains(report.message, "tagged \"app\"")
         assertSame(thrown, report.throwable)
-        assertContains(reports.single(), thrown.stackTraceToString())
+        assertContains(reports.single(), failureLines(thrown.stackTraceToString()))
     }
 
     @Test
@@ -183,7 +184,7 @@ class LoudFailureTest {
         assertContains(report.message, "sink \"renders\"")
         assertContains(report.message, "field \"value\"")
         assertSame(ToStringThrows.thrown, report.throwable)
-        assertContains(reports.single(), ToStringThrows.thrown.stackTraceToString())
+        assertContains(reports.single(), failureLines(ToStringThrows.thrown.stackTraceToString()))
     }
 
     @Test
@@ -229,16 +230,17 @@ class LoudFailureTest {
     }
 
     @Test
-    fun `a failure report that throws loses only that report and the logger keeps writing`() = runTest {
+    fun `an onReport that throws once gets the next report and the logger keeps writing`() = runTest {
         val lock = reentrantLock()
         val kept = mutableListOf<String>()
         var calls = 0
-        logger.reportFailuresTo { report ->
+        val onReport = { report: LoggerReport ->
             lock.withLock {
-                if (++calls == 1) throw NotImplementedError("stderr is gone")
-                kept += report
+                if (++calls == 1) throw NotImplementedError("not there yet")
+                kept += report.text
             }
         }
+        logger.configure { it.copy(onReport = onReport) }.assertSuccess()
         val sink = Recorder(
             name = "flaky",
             onFailure = noBackoff,

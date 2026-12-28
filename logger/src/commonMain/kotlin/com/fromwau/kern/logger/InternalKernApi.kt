@@ -22,8 +22,8 @@ public fun reportDroppedBySink(count: Long, from: Instant, to: Instant) {
  * Reports that [what] threw [thrown] while the sink whose write or close runs on this thread rendered an entry, such
  * as `field "count": its toString() threw`: with the stack trace, to standard error and as an error entry to every
  * other sink, once per [what] and kind of throw for that sink, and for at most 64 of them per sink. Called from
- * anywhere else, it writes to standard error alone, every time, and straight there: [reportFailuresTo] does not
- * reach it.
+ * anywhere else, it writes to standard error alone, every time, and straight there: [LoggerConfig.onReport]
+ * does not get it.
  */
 @InternalKernApi
 public fun reportRenderingThrew(what: String, thrown: Throwable) {
@@ -106,12 +106,3 @@ private fun renderer(
 /** Whether an entry at this level reaches a sink set to [threshold], ranked by severity as the logger ranks it. */
 @InternalKernApi
 public fun LogLevel.reaches(threshold: LogLevel): Boolean = severity >= threshold.severity
-
-/**
- * For kern's own tests: sends this logger's one-line reports of its own failures to [report], not standard error. A
- * [reportRenderingThrew] outside a sink's write or close still goes to standard error.
- */
-@InternalKernApi
-public fun Logger.reportFailuresTo(report: (String) -> Unit) {
-    reporter.lines.store(report)
-}

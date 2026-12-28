@@ -2,10 +2,13 @@ package com.fromwau.kern.logger
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeSource
 
 /** When a config that another replaced ends, and with it its removed sinks. */
 class DeliveryTest {
     private val ended = mutableListOf<Int>()
+    private val later = TimeSource.Monotonic.markNow() + 1.minutes
 
     /** [count] configs, each replaced by the next, and the last still in force. */
     private fun replaced(count: Int, first: Delivery): List<Delivery> {
@@ -13,7 +16,7 @@ class DeliveryTest {
         repeat(count) { index ->
             val next = Delivery(LoggerConfig(emptyList()), emptyList())
             next.follow(all.last())
-            all.last().retire { ended += index }
+            all.last().retire(later) { ended += index }
             all += next
         }
         return all
@@ -49,9 +52,9 @@ class DeliveryTest {
         val second = delivery()
         first.enter()
         second.follow(first)
-        first.retire { throw IllegalStateException("no room") }
+        first.retire(later) { throw IllegalStateException("no room") }
         delivery().follow(second)
-        second.retire { ended += 1 }
+        second.retire(later) { ended += 1 }
 
         first.exit()
 

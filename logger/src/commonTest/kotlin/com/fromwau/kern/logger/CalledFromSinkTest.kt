@@ -1,8 +1,6 @@
 package com.fromwau.kern.logger
 
-import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
-import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.test.support.eventually
@@ -93,17 +91,11 @@ class CalledFromSinkTest {
         val sink = BatchRecorder("asking", onClose = { askAll(handleOf("other")) })
         val installed = addBesideHolding(sink)
 
-        assertEquals(Ok(Unit), logger.awaitClosedAlone(installed))
+        logger.removeOrFail(sink)
+        eventually { installed.state.value == SinkState.Done.Closed }
 
         assertRefused("asking")
         assertEquals(1, sink.closes)
-    }
-
-    /** Removes [installed], so that its worker closes it and no other. */
-    private suspend fun Logger.awaitClosedAlone(installed: InstalledSink): EmptyResult<CloseError> {
-        removeOrFail(installed.sink)
-        eventually { installed.isDone }
-        return Ok(Unit)
     }
 
     @Test

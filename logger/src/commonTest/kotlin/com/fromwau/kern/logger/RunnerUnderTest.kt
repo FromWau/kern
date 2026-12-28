@@ -92,6 +92,8 @@ internal class RunnerUnderTest(
         sink.onFailure,
         sink.capacity,
         sink.drop,
+        batch = if (sink is SuspendingSink) sink.batch else if (sink is BatchSink) MAX_BATCH else 1,
+        gather = (sink as? SuspendingSink)?.gather ?: Duration.ZERO,
         host,
         scope,
         dispatchers,
@@ -103,9 +105,10 @@ internal class RunnerUnderTest(
     fun log(vararg messages: String, level: LogLevel = LogLevel.INFO) =
         messages.forEach { val _ = runner.offer(testEntry(it, level)) }
 
-    suspend fun flush(timeout: Duration = 5.seconds): FlushEnd = runner.flush(within(timeout)).await()
+    suspend fun flush(timeout: Duration = 5.seconds): FlushEnd = checkNotNull(runner.flush(within(timeout))?.await())
 
-    suspend fun close(timeout: Duration = 5.seconds): EmptyResult<SinkError> = runner.close(within(timeout)).await()
+    suspend fun close(timeout: Duration = 5.seconds): EmptyResult<SinkError> =
+        checkNotNull(runner.close(within(timeout))?.await())
 
     fun remove(timeout: Duration = 5.seconds) = runner.remove(within(timeout))
 }

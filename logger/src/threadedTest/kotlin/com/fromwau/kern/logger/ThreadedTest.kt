@@ -395,7 +395,7 @@ class ThreadedTest {
                 while (isActive) {
                     val next = round(rounds.size)
                     rounds += next
-                    assertEquals(Ok(Unit), logger.configure { LoggerConfig(listOf(ConfiguredSink(next, allLevels))) })
+                    logger.replaceWith(next)
                     swaps.update { it + 1 }
                     yield()
                 }
@@ -639,7 +639,7 @@ class ThreadedTest {
         withContext(Dispatchers.Default) {
             eventually { sink.attempts == 1 }
             logger.removeOrFail(sink)
-            assertEquals(SinkState.Draining, installed.state.value)
+            eventually { installed.state.value == SinkState.Draining }
             assertEquals(0, sink.closes)
 
             release.open()
@@ -924,7 +924,7 @@ class ThreadedTest {
         eventually { oldInstalled.health.value.failingSince != null }
         val release = Gate()
         val new = Recorder(name = "file", onWrite = { release.await() })
-        logger.configure { LoggerConfig(listOf(ConfiguredSink(new, allLevels))) }.assertSuccess()
+        logger.configureHere { it.copy(sinks = listOf(ConfiguredSink(new, allLevels))) }.assertSuccess()
         repeat(2) { logger.tag("app").i { "for the new sink $it" } }
 
         val flushed = withContext(Dispatchers.Default) { logger.flush(300.milliseconds) }

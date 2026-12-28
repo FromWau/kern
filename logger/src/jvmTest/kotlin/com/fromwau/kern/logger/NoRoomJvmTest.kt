@@ -1,16 +1,20 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
+import java.util.concurrent.CountDownLatch
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** Runs [call] once the stack is full, in each of the [innermost] calls on the way back, and then [after] with room. */
-private fun onFullStack(innermost: Int, after: () -> Unit = {}, call: () -> Unit) {
+internal fun onFullStack(innermost: Int, after: () -> Unit = {}, call: () -> Unit) {
     fun fill(): Int {
         val fromInnermost = try {
             fill() + 1
@@ -28,19 +32,49 @@ private fun onFullStack(innermost: Int, after: () -> Unit = {}, call: () -> Unit
     deep.join(20_000)
 }
 
-/** Logs from a full stack and prints whether every entry is written or counted, and told of by all that should. */
+/**
+ * Whether a call of the app's to the logger began before this was thrown. One that had no room to begin has the
+ * function it called as the innermost of its trace, and the logger nowhere else.
+ */
+private fun StackOverflowError.isFromInside(): Boolean =
+    stackTrace.drop(1).any { it.className == Logger::class.java.name || it.className == TaggedLogger::class.java.name }
+
+/** What the calls threw, kept without a call as they are caught with no room for one, to be looked at later. */
+internal class Overflows {
+    @JvmField
+    val all = arrayOfNulls<StackOverflowError>(10_000)
+
+    @JvmField
+    var count = 0
+
+    /** Where one came from the inside of a log call, or null. */
+    fun leak(): String? =
+        all.take(count).firstOrNull { it!!.isFromInside() }?.let { "threw at ${it.stackTrace.take(5)}" }
+}
+
+/**
+ * Logs from a full stack and prints whether every entry is written or counted, and told of by all that should. Two of
+ * the sinks take the entry, the second of them only for its tag.
+ */
 internal object NoRoomProgram {
     // Fields, as the calls that count them have no room for one.
     @JvmField
     var tries = 0
 
     @JvmField
-    var thrown = 0
+    val overflows = Overflows()
+
+    private val configs = mapOf(
+        "by level" to SinkConfig(),
+        "too severe" to SinkConfig(LogLevel.ERROR),
+        "by tag" to SinkConfig(LogLevel.ERROR, tags = mapOf("app" to LogLevel.DEBUG)),
+        "too severe for any tag" to SinkConfig(LogLevel.ERROR, tags = mapOf("app" to LogLevel.WARN)),
+    )
 
     @JvmField
     val logger = Logger().also { logger ->
         logger.configure {
-            LoggerConfig(listOf("one", "two").map { ConfiguredSink(Recorder(it, capacity = 1_000_000)) })
+            LoggerConfig(configs.map { (key, value) -> ConfiguredSink(Recorder(key, capacity = 1_000_000), value) })
         }.assertSuccess()
     }
 
@@ -59,9 +93,8 @@ internal object NoRoomProgram {
                 try {
                     tries++
                     tagged.i(message = message)
-                } catch (_: StackOverflowError) {
-                    // The call itself did not fit, so there was no log call.
-                    thrown++
+                } catch (e: StackOverflowError) {
+                    overflows.all[overflows.count++] = e
                 }
             }
         }
@@ -69,6 +102,8 @@ internal object NoRoomProgram {
         val lost = (logger.flush().errorOrNull() as? FlushError.Lost)?.lost
         val closed = (logger.close().errorOrNull() as? CloseError.Failed)?.errors
 
+        // The calls that had no room to begin, of which there was no log call.
+        val thrown = overflows.count
         val wrong = logger.sinks.value.mapNotNull { installed ->
             val sink = installed.sink as Recorder
             val written = sink.messages.count { it == "deep" }
@@ -76,6 +111,8 @@ internal object NoRoomProgram {
             val told = sink.entries.sumOf { it.warnsOf ?: 0 }
             val answered = listOf(lost?.get(installed.name)?.count, closed?.get(installed.name)?.single())
             when {
+                installed.name.startsWith("too severe") ->
+                    if (sink.entries.isEmpty() && noRoom == 0L) null else "$installed got one it does not take"
                 noRoom == 0L -> "nothing had no room"
                 written + noRoom != (tries - thrown).toLong() ->
                     "$tries tried, $thrown thrown, $written written, $noRoom"
@@ -85,7 +122,9 @@ internal object NoRoomProgram {
                 else -> null
             }
         }
-        println(if (wrong.isEmpty()) "fine" else "$wrong")
+        val leak = overflows.leak()
+        val isBounded = thrown < tries / 10
+        println(if (wrong.isEmpty() && leak == null && isBounded) "fine" else "$wrong, $leak, $thrown of $tries thrown")
         exitProcess(0)
     }
 }
@@ -142,6 +181,125 @@ internal object NoRoomToWaitProgram {
     }
 }
 
+/** Flushes from a full stack while a sink hangs and prints how often the time was said to be over too early. */
+internal object EarlyTimeoutProgram {
+    private const val WAIT_NANOS = 30_000_000L
+
+    @JvmField
+    var early = 0
+
+    @JvmField
+    var refused = 0
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val isHanging = CountDownLatch(1)
+        val hanging = LogSink("hanging") { _, _ ->
+            isHanging.countDown()
+            Thread.sleep(3_600_000)
+            Ok(Unit)
+        }
+        val logger = Logger()
+        logger.configure { LoggerConfig(listOf(ConfiguredSink(hanging))) }.assertSuccess()
+        logger.tag("app").i { "hangs" }
+        isHanging.await()
+        val wait = WAIT_NANOS.nanoseconds
+        repeat(3) { val _ = logger.flush(wait) }
+        repeat(10) {
+            onFullStack(innermost = 120) {
+                val start = System.nanoTime()
+                val flushed = try {
+                    logger.flush(wait)
+                } catch (_: StackOverflowError) {
+                    null
+                }
+                val took = System.nanoTime() - start
+                if (flushed is Err) refused++
+                if (flushed is Ok && took < WAIT_NANOS) early++
+            }
+        }
+        println(if (refused > 0 && early == 0) "fine" else "$early too early, $refused refused")
+        exitProcess(0)
+    }
+}
+
+/** Logs, or ends a hold, from a full stack while entries are held, and prints what counts other than once. */
+internal object HeldNoRoomProgram {
+    private const val HELD = 3
+    private const val LOGGERS = 150
+
+    internal class Holding {
+        val sink = Recorder()
+
+        @JvmField
+        val logger = Logger().also { logger ->
+            logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+            logger.holdUntilConfigured()
+        }
+
+        @JvmField
+        val log = logger.tag("app")
+
+        init {
+            repeat(HELD) { log.i(message = message) }
+        }
+
+        /** How many entries are written and how many counted as dropped, once there is room. */
+        fun ends(): Pair<Int, Long> {
+            val _ = logger.flush(5.seconds)
+            return sink.messages.count { it == "held" } to logger.sinks.value.single().health.value.dropped
+        }
+    }
+
+    private val message: () -> String = { "held" }
+
+    @JvmField
+    var next = 0
+
+    @JvmField
+    val overflows = Overflows()
+
+    /** Has each call end the hold of a logger of its own. */
+    private fun wrongAfter(end: (Logger) -> Unit): String? {
+        next = 0
+        val all = Array(LOGGERS) { Holding() }
+        onFullStack(innermost = LOGGERS) { if (next < LOGGERS) end(all[next++].logger) }
+        return all.map { it.ends() }.firstOrNull { it.first + it.second != HELD.toLong() }
+            ?.let { "$it of $HELD" }
+    }
+
+    /** Has each call log to one logger that holds. */
+    private fun wrongAfterLogging(): String? {
+        next = 0
+        overflows.count = 0
+        val holding = Holding()
+        onFullStack(innermost = 300) {
+            try {
+                next++
+                holding.log.i(message = message)
+            } catch (e: StackOverflowError) {
+                overflows.all[overflows.count++] = e
+            }
+        }
+        val logged = HELD + next - overflows.count
+        val ends = holding.ends()
+        return if (ends.first + ends.second == logged.toLong()) overflows.leak() else "$ends of $logged"
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val round: () -> String? = when (args.single()) {
+            "log" -> ::wrongAfterLogging
+            // A short wait, as a flush that cannot unpark the sink's thread is answered at that thread's next look, a
+            // second later. What it leaves queued is written, and counted, once there is room.
+            "flush" -> ({ wrongAfter { val _ = it.flush(20.milliseconds) } })
+            else -> ({ wrongAfter { val _ = it.close(5.seconds) } })
+        }
+        println((0 until 6).firstNotNullOfOrNull { round() } ?: "fine")
+        exitProcess(0)
+    }
+}
+
 /** What a full stack costs: the entry of a log call, counted, or the answer of a flush or close. */
 class NoRoomJvmTest {
     private fun assertFine(vararg program: String) {
@@ -156,6 +314,18 @@ class NoRoomJvmTest {
         assertFine(NoRoomProgram::class.java.name)
 
     @Test
+    fun `an entry of a hold counts once however little stack its log call found`() =
+        assertFine(HeldNoRoomProgram::class.java.name, "log")
+
+    @Test
+    fun `an entry of a hold counts once however little stack the flush that ends it found`() =
+        assertFine(HeldNoRoomProgram::class.java.name, "flush")
+
+    @Test
+    fun `an entry of a hold counts once however little stack the close that ends it found`() =
+        assertFine(HeldNoRoomProgram::class.java.name, "close")
+
+    @Test
     fun `a flush on a full stack returns a typed error`() = assertFine(NoRoomToWaitProgram::class.java.name, "flush")
 
     @Test
@@ -164,4 +334,8 @@ class NoRoomJvmTest {
     @Test
     fun `a close of one sink on a full stack returns a typed error`() =
         assertFine(NoRoomToWaitProgram::class.java.name, "sink")
+
+    @Test
+    fun `a flush on a full stack never says that its time is over before it is`() =
+        assertFine(EarlyTimeoutProgram::class.java.name)
 }

@@ -133,7 +133,7 @@ class LogErrorTest {
         val report = sink.received.single { it.tag == INTERNAL_TAG }
         assertContains(report.message, "the level of an entry tagged \"Users\" threw")
         assertSame(thrown, report.throwable)
-        assertContains(reports.single(), thrown.stackTraceToString())
+        assertContains(reports.single(), failureLines(thrown.stackTraceToString()))
     }
 
     @Test

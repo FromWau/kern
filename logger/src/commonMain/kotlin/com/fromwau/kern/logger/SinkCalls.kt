@@ -124,6 +124,7 @@ internal class SinkCalls(
 
     /** Has [hand] write the batch of [call], and before it the warning if one is due, in the same call if it can. */
     private inline fun attempt(call: Call.Write, hand: (List<LogEntry>) -> SinkError?): Action {
+        call.batch.beginTry()
         val entries = call.batch.entries
         val isDue = warnedAt?.let { it.elapsedNow() >= WARNING_INTERVAL } != false
         val again = carried?.takeIf { it.batch === call.batch }?.warning
@@ -208,9 +209,15 @@ internal class SinkCalls(
                 } else {
                     batches.writeBatch(entries, config)
                 }
-                result.errorOrNull().answerTo(entries)
+                result.errorOrNull().answerTo(entries).also { noteAnswer(call, entries, it) }
             }
         }
+    }
+
+    /** Notes at once what the sink said of the batch of [call], if [entries] hold it and not only a warning. */
+    private fun noteAnswer(call: Call, entries: List<LogEntry>, error: SinkError?) {
+        val batch = (call as? Call.Write)?.batch ?: return
+        if (entries.last() === batch.entries.last()) batch.answered(error)
     }
 
     private suspend fun send(sink: SuspendingSink, call: Call, entries: List<LogEntry>): SinkError? {
@@ -226,6 +233,7 @@ internal class SinkCalls(
                 withContext(inside) {
                     inside.around = coroutineContext[Job]
                     error = sink.send(entries, config).errorOrNull().answerTo(entries)
+                    noteAnswer(call, entries, error)
                 }
             }
             error

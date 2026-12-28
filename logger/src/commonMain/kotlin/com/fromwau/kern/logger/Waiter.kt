@@ -101,7 +101,12 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
             val handles = jobs.map { job ->
                 job.invokeOnCompletion {
                     if (jobs.all { it.isCompleted }) {
-                        val _ = wait.over.complete()
+                        // This may run on a sink's worker, which code of the caller's must not hold up.
+                        if (wait.runsInPlace) {
+                            end(wait)
+                        } else {
+                            val _ = wait.over.complete()
+                        }
                     }
                 }
             }

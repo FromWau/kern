@@ -97,7 +97,91 @@ internal object FullHeapProgram {
     }
 }
 
+/** Logs from one thread on a full heap and prints whether every entry is written or counted. */
+internal object FullHeapCountProgram {
+    private const val MILLIS = 3_000L
+
+    // Made beforehand, and fields, so that nothing but the logger needs memory.
+    @JvmField
+    var written = 0L
+    private var tries = 0L
+    private var thrown: OutOfMemoryError? = null
+    private var throws = 0
+    private val message: () -> String = { "full" }
+    private val done = Ok(Unit)
+
+    private fun fill(until: Long) {
+        val held = arrayOfNulls<ByteArray>(60_000)
+        val random = Random()
+        var size = 0
+        while (System.nanoTime() < until) {
+            for (bytes in intArrayOf(65_536, 4_096, 256, 16)) {
+                try {
+                    while (size < held.size) {
+                        held[size] = ByteArray(bytes)
+                        size++
+                    }
+                } catch (_: OutOfMemoryError) {
+                }
+            }
+            repeat(20) {
+                repeat(random.nextInt(12)) { if (size > 0) held[--size] = null }
+                try {
+                    tries++
+                    // Not TaggedLogger.i, for which the app makes an array of fields.
+                    Log.log("app", LogLevel.INFO, message = message)
+                } catch (e: OutOfMemoryError) {
+                    thrown = e
+                    throws++
+                }
+            }
+        }
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val sink = LogSink("counts", onFailure = SinkFailure.Drop(backoff = Duration.ZERO)) { entry, _ ->
+            if (entry.tag == "app") written++
+            done
+        }
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        // Loads what the full heap would break for good.
+        Log.log("app", LogLevel.INFO, message = message)
+        tries++
+        val _ = Log.flush(5.seconds)
+        println("started")
+
+        val filling = thread {
+            try {
+                fill(until = System.nanoTime() + MILLIS * 1_000_000)
+            } catch (_: OutOfMemoryError) {
+                // Of its own arrays.
+            }
+        }
+        filling.join()
+        System.gc()
+
+        val _ = Log.flush(5.seconds)
+        val _ = Log.flush(5.seconds)
+        val health = Log.sinks.value.single().health.value
+        val isFine = written + health.dropped == tries && health.dropped > 0 && thrown == null
+        println(if (isFine) "fine" else "$tries tried, $written written, $health, threw $throws $thrown")
+        exitProcess(0)
+    }
+}
+
 class FullHeapJvmTest {
+    @Test
+    fun `every entry logged on a full heap is written or counted`() {
+        val programs = List(PROCESSES) { listOf(FullHeapCountProgram::class.java.name) }
+
+        val ends = outputsOf(programs, heap = "64m", limit = 60.seconds).map { output ->
+            if (output == null) DID_NOT_END else if ("fine\n" in output) "fine" else output.takeLast(3_000)
+        }
+
+        assertEquals(List(PROCESSES) { "fine" }, ends)
+    }
+
     @Test
     fun `a flush after a full heap brings every sink back`() {
         val programs = List(PROCESSES) { number ->

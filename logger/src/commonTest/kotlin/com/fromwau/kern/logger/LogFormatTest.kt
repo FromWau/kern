@@ -70,6 +70,6 @@ class LogFormatTest {
         val report = other.received.single { it.tag == INTERNAL_TAG }
         assertContains(report.message, "sink \"columns\" could not render the entry: its LogFormat threw")
         assertSame(thrown, report.throwable)
-        assertContains(reports.single(), thrown.stackTraceToString())
+        assertContains(reports.single(), failureLines(thrown.stackTraceToString()))
     }
 }

@@ -4,6 +4,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.realDelay
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
@@ -14,9 +15,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
+import kotlinx.atomicfu.getAndUpdate
 import kotlinx.atomicfu.update
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
@@ -49,7 +50,7 @@ class SinkRunnerTest {
         val test = RunnerUnderTest(sink)
         test.log("1", "2", "3")
 
-        assertEquals(FlushEnd.Settled, test.runner.flush(within(5.seconds)).block())
+        assertEquals(FlushEnd.Settled, test.runner.flush(within(5.seconds))?.block())
 
         assertEquals(listOf("1", "2", "3"), sink.batches.flatten().shown)
     }
@@ -490,7 +491,7 @@ class SinkRunnerTest {
         val test = RunnerUnderTest(sink)
         test.log("1", "2")
 
-        assertEquals(Ok(Unit), test.runner.close(within(5.seconds)).block())
+        assertEquals(Ok(Unit), test.runner.close(within(5.seconds))?.block())
 
         assertEquals(listOf("1", "2"), sink.messages)
         assertEquals(1, sink.closes)
@@ -607,39 +608,69 @@ class SinkRunnerTest {
         eventually { test.runner.state.value == SinkState.Done.Closed }
         assertEquals(listOf("1", "2"), sink.entries.logged.shown)
         assertEquals(1, sink.closes)
-        eventually { test.host.events.lastOrNull() == "ended" }
+        eventually { "ended" in test.host.events }
+        assertEquals(listOf("lost: was removed and closed: 1 entry lost in all", "ended"), test.host.events)
         assertEquals(mapOf(DropCause.CLOSED to 1L), test.health.droppedBy)
         assertTrue(test.runner.isDead)
         assertEquals(FlushEnd.Settled, test.flush())
-        assertEquals(Err(SinkError.ClosedAlready), test.close())
+        assertEquals(Ok(Unit), test.close())
         assertEquals(1, sink.closes)
     }
 
     @Test
-    fun `a close of a removed sink is refused while it still writes`() = runTest {
-        val test = RunnerUnderTest(Recorder(onFailure = retryLate, failWith = { _, _ -> refused }))
+    fun `a close of a removed sink waits for the end of the removal and says how it went`() = runTest {
+        val sink = Recorder(onFailure = retryLate, failWith = { _, _ -> refused })
+        val test = RunnerUnderTest(sink)
         test.log("1")
 
         test.remove(moment)
 
-        assertEquals(SinkState.Draining, test.runner.state.value)
-        assertEquals(Err(SinkError.ClosedAlready), test.close())
-        eventually { test.runner.isDead }
+        assertEquals(SinkState.Draining, test.runner.stateNow)
+        assertEquals(Err(SinkError.TimedOut(1)), test.close())
+        assertEquals(SinkState.Done.Closed, test.runner.stateNow)
+        assertEquals(1, sink.closes)
+    }
+
+    @Test
+    fun `a removal is told of in a task and not by the call that asks for it`() = runTest {
+        val held = atomic<List<Runnable>?>(emptyList())
+        val test = RunnerUnderTest(
+            Recorder(),
+            dispatchers = {
+                val behind = sinkDispatcher()
+                object : CoroutineDispatcher() {
+                    override fun dispatch(context: CoroutineContext, block: Runnable) {
+                        val before = held.getAndUpdate { it?.plus(block) }
+                        if (before == null) behind.dispatch(context, block)
+                    }
+                }
+            },
+        )
+
+        test.remove()
+
+        assertEquals(SinkState.Active, test.runner.state.value)
+        assertEquals(SinkState.Draining, test.runner.stateNow)
+        // Each block belongs to a dispatcher of its own, and the last to be woken is the worker.
+        held.getAndSet(null)?.forEach { sinkDispatcher().dispatch(EmptyCoroutineContext, it) }
+        eventually { test.runner.state.value == SinkState.Done.Closed }
     }
 
     @Test
     fun `a removed sink that goes on failing gives up in time and says so once`() = runTest {
-        // Longer than the removal has, which would let go of the sink if a write were running just then.
-        val sink = Recorder(onFailure = SinkFailure.Retry(1.minutes), failWith = { _, _ -> refused })
+        // Tried at 0, 400 and 800 ms of the removal, so that no write runs as its time ends, for which it is let go of.
+        val sink = Recorder(onFailure = SinkFailure.Retry(400.milliseconds), failWith = { _, _ -> refused })
         val test = RunnerUnderTest(sink)
         test.log("1", "2", "3")
+        eventually { sink.attempts == 1 }
 
-        test.remove(moment)
+        test.remove(1.seconds)
 
         eventually { "ended" in test.host.events }
         assertEquals(SinkState.Done.Closed, test.runner.state.value)
         assertEquals(mapOf(DropCause.CLOSED to 3L), test.health.droppedBy)
         assertEquals(1, sink.closes)
+        assertTrue(sink.attempts >= 3, "${sink.attempts} attempts")
         val losses = test.host.events.filter { it.startsWith("lost") }
         assertEquals(listOf("lost: was removed and closed: 3 entries lost in all"), losses)
     }
@@ -685,6 +716,55 @@ class SinkRunnerTest {
             if (isHeld.value) held.update { it + block } else behind.dispatch(context, block)
     }
 
+    /** Fails or loses what is dispatched while told to, as a full stack or heap does. */
+    private class FailingDispatcher(private val isFailing: () -> Boolean, private val fail: () -> Unit) :
+        CoroutineDispatcher() {
+        private val behind = sinkDispatcher()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) =
+            if (isFailing()) fail() else behind.dispatch(context, block)
+    }
+
+    /** That [ask] alone gets an entry written whose wake failed as [fail] does. */
+    private suspend fun assertWakes(fail: () -> Unit, ask: suspend RunnerUnderTest.() -> Unit) {
+        val isFailing = atomic(false)
+        val sink = Recorder()
+        val test = RunnerUnderTest(sink, dispatchers = { FailingDispatcher({ isFailing.value }, fail) })
+        test.log("1")
+        assertEquals(FlushEnd.Settled, test.flush())
+        realDelay(moment)
+        isFailing.value = true
+        test.log("2")
+        isFailing.value = false
+        // As long as a worker may take to wake.
+        realDelay(1_100.milliseconds)
+        assertEquals(listOf("1"), sink.messages)
+
+        test.ask()
+
+        assertEquals(listOf("1", "2"), sink.messages)
+    }
+
+    @Test
+    fun `a flush alone wakes a worker whose wake was refused`() = runTest {
+        assertWakes({ throw IllegalStateException("no room") }) { assertEquals(FlushEnd.Settled, flush()) }
+    }
+
+    @Test
+    fun `a flush alone wakes a worker whose wake was lost`() = runTest {
+        assertWakes({}) { assertEquals(FlushEnd.Settled, flush()) }
+    }
+
+    @Test
+    fun `a close alone wakes a worker whose wake was refused`() = runTest {
+        assertWakes({ throw IllegalStateException("no room") }) { assertEquals(Ok(Unit), close()) }
+    }
+
+    @Test
+    fun `a close alone wakes a worker whose wake was lost`() = runTest {
+        assertWakes({}) { assertEquals(Ok(Unit), close()) }
+    }
+
     // Any other thread could end a call that the new worker has begun meanwhile.
     @Test
     fun `the call a worker died in is ended by the next worker itself`() = runTest {
@@ -713,7 +793,7 @@ class SinkRunnerTest {
 
         assertEquals(0, test.runner.healthNow.failures)
         dispatcher.release()
-        assertEquals(FlushEnd.Settled, flush.await())
+        assertEquals(FlushEnd.Settled, flush?.await())
         assertEquals(mapOf(DropCause.FAILED to 1L), test.health.droppedBy)
     }
 

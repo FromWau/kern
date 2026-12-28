@@ -301,9 +301,9 @@ class SinkFailureTest {
     @Test
     fun `failing sinks of two names are reported once each`() = runTest {
         repeat(5) {
-            logger.configure {
-                LoggerConfig(
-                    listOf("first", "second").map { name ->
+            logger.configureHere {
+                it.copy(
+                    sinks = listOf("first", "second").map { name ->
                         ConfiguredSink(Recorder(name, onFailure = noBackoff, failWith = { _, _ -> refused }), allLevels)
                     },
                 )
@@ -466,6 +466,9 @@ class SinkFailureTest {
         assertSame(handed[1].first(), retried, "a sink that kept part of the gap entry would not know it again")
         assertEquals(mapOf("dropped" to 2L), retried.fields)
         assertEquals(3L, installed.health.value.dropped)
+
+        val _ = logger.awaitClosed()
+        assertEquals(listOf(mapOf("dropped" to 1L)), sink.batches.drop(2).map { it.single().fields })
     }
 
     @Test

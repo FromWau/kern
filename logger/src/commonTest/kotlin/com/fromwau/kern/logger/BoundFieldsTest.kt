@@ -266,7 +266,7 @@ class BoundFieldsTest {
         val report = sink.received.single { it.tag == INTERNAL_TAG }
         assertContains(report.message, "the fields of an entry tagged \"Checkout\" threw")
         assertSame(thrown, report.throwable)
-        assertContains(reports.single(), thrown.stackTraceToString())
+        assertContains(reports.single(), failureLines(thrown.stackTraceToString()))
     }
 
     @Test

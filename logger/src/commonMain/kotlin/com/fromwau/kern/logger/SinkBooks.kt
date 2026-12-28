@@ -2,6 +2,7 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.errorOrNull
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
@@ -85,10 +86,6 @@ internal class SinkBooks(
             return publishedHealth
         }
 
-    /** Whether someone collects [state] or [health], who may be resumed in place by the next change. */
-    val hasCollectors: Boolean
-        get() = publishedState.subscriptionCount.value > 0 || publishedHealth.subscriptionCount.value > 0
-
     /** What [state] shows a moment later, for the logger itself. */
     val stateNow: SinkState
         get() = lock.withLock { shown(core) }
@@ -127,6 +124,10 @@ internal class SinkBooks(
     /** Whether [batch] is being written, or waits to be written again. */
     fun isInHand(batch: Batch): Boolean = lock.withLock { core.batchInHand === batch }
 
+    /** Whether a flush, a close or a deadline waits for the sink. */
+    val isWaitedFor: Boolean
+        get() = lock.withLock { waits.isNotEmpty() }
+
     /** Whether a close or a removal waits for the sink, for as long as its time goes on. */
     val isAwaited: Boolean
         get() = lock.withLock { core.deadline != null }
@@ -155,34 +156,28 @@ internal class SinkBooks(
     }
 
     /** Has what is queued written at once, a retry included, and gives what waits for that. */
-    fun flush(): Begun<FlushEnd> = begin(Action.Hurry) { target ->
+    fun flush(): Begun<FlushEnd> = begin({ Action.Hurry }) { target ->
         urgentUpTo = target
         flushed(target, running = runningPhase?.call)
     }
 
-    /** Has what is queued written within [by] and the sink closed, and gives what waits for that. */
-    fun close(by: ComparableTimeMark): Begun<EmptyResult<SinkError>> = begin(Action.Close(by)) { target ->
-        countDropped()
-        if (core.order is Order.Remove) {
-            Err(SinkError.ClosedAlready).let { SinkWait(look = { _ -> it }, soFar = { it }) }
-        } else {
+    /**
+     * Has what is queued written within [by] and the sink closed, and gives what waits for that. A sink that is removed
+     * does both by itself, in the time its removal has.
+     */
+    fun close(by: ComparableTimeMark): Begun<EmptyResult<SinkError>> =
+        begin({ if (core.order is Order.Remove) Action.Hurry else Action.Close(by) }) { target ->
+            countDropped()
             closed(target, droppedBefore = losses[DropCause.CLOSED])
         }
-    }
 
-    /** Gives what waits for a sink that is removed to be closed for good or let go of. */
-    fun removal(): Begun<EmptyResult<SinkError>> = begin(Action.Hurry) { target ->
-        countDropped()
-        closed(target, droppedBefore = losses[DropCause.CLOSED])
-    }
-
-    /** Says [action] and has [waitFor] wait for what comes of it, given the position of the newest entry. */
-    private inline fun <T : Any> begin(action: Action, waitFor: (target: Long) -> SinkWait<T>): Begun<T> {
+    /** Says what [choose] picks and has [waitFor] wait for what comes of it, given the position of the newest entry. */
+    private inline fun <T : Any> begin(choose: () -> Action, waitFor: (target: Long) -> SinkWait<T>): Begun<T> {
         val begun = lock.withLock {
             val target = queue.newest
             val wait = waitFor(target)
             waits += wait
-            Begun(wait, target, step(action))
+            Begun(wait, target, step(choose()))
         }
         announce(begun.step)
         return begun
@@ -306,11 +301,11 @@ internal class SinkBooks(
     /** What the sink is to be told it is not handed again. */
     fun takeGivenUp(): List<LogEntry> = lock.withLock { givenUp.also { givenUp = emptyList() } }
 
-    /** Shows that no worker could be started because of [thrown], until [started]. */
     /** Whether the last worker could not start. */
     val isStartFailing: Boolean
         get() = lock.withLock { failures.start != null }
 
+    /** Shows that no worker could be started because of [thrown], until [started]. */
     fun startFailed(thrown: Throwable) {
         lock.withLock {
             failures = failures.copy(
@@ -331,11 +326,11 @@ internal class SinkBooks(
     }
 
     /**
-     * Ends a call that nobody makes any more, as whoever did died in it, as failed with [error]. Returns what is left
-     * to do, [Todo.Ask] for no such call. Only for whoever makes the calls, while making none: anyone else could end
-     * one that has just begun.
+     * Ends a call that nobody makes any more, as whoever did died in it, as failed with [error], but for the entries
+     * the sink had answered for. Returns what is left to do, [Todo.Ask] for no such call. Only for whoever makes the
+     * calls, while making none: anyone else could end one that has just begun.
      */
-    fun endBrokenCall(error: SinkError): Todo {
+    fun endBrokenCall(error: SinkError.Dropped): Todo {
         val call = lock.withLock {
             when (val phase = core.phase) {
                 is Phase.Calling -> phase.call
@@ -343,8 +338,16 @@ internal class SinkBooks(
                 is Phase.Between, is Phase.Retrying, is Phase.Dead.Closed -> null
             }
         } ?: return Todo.Ask
-        val _ = answered(call, error, hasTaken = false)
-        return tell(Action.Returned(call, Err(error), spread = 0.0))
+        val batch = (call as? Call.Write)?.batch
+        val notTaken = batch?.notTaken()
+        val failed = when {
+            notTaken == null || notTaken.size == batch.size -> error
+            notTaken.isEmpty() -> null
+            // None that it took may go out again.
+            else -> SinkError.Rejected(error.error, notTaken)
+        }
+        val _ = answered(call, failed, hasTaken = failed != error)
+        return tell(Action.Returned(call, if (failed == null) Ok(Unit) else Err(failed), spread = 0.0))
     }
 
     /** A wait that began, with what is left to do for it and the newest entry it is for. */
@@ -411,7 +414,9 @@ internal class SinkBooks(
             if (end.hasNotPassedNow() && queue.isGathering(batch)) return Todo.SleepUntil(end)
         }
         gatherEnd = null
-        return move(queue.take(batch)?.let(Action::Took) ?: Action.Ask)
+        // One still taken left the queue as the heap was too full to go on with it.
+        val taken = queue.unsettledBatch ?: queue.take(batch)
+        return move(taken?.let(Action::Took) ?: Action.Ask)
     }
 
     private fun isToGather(oldest: Long): Boolean =

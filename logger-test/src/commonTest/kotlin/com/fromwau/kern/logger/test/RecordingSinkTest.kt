@@ -411,7 +411,7 @@ class RecordingSinkTest {
 
         val flushed = logQueuedTogether(3)
 
-        assertEquals(Err(FlushError.Lost(mapOf("single" to 1L), emptyMap())), flushed)
+        assertEquals(Err(FlushError.Lost(mapOf("single" to SinkError.Lost(1, refused)), emptyMap())), flushed)
         val calls = recording.received.filter { it.entry.tag == "app" }
         assertEquals(List(3) { "entry $it" }, calls.map { it.entry.message })
         assertEquals(listOf(Ok(Unit), Err(refused), Ok(Unit)), calls.map { it.result })
@@ -426,7 +426,7 @@ class RecordingSinkTest {
 
         val flushed = logQueuedTogether(5)
 
-        assertEquals(Err(FlushError.Lost(mapOf("batches" to 5L), emptyMap())), flushed)
+        assertEquals(Err(FlushError.Lost(mapOf("batches" to SinkError.Lost(5, refused)), emptyMap())), flushed)
         val calls = recording.received.filter { it.entry.tag == "app" }
         assertEquals(List(5) { "entry $it" }, calls.map { it.entry.message })
         assertTrue(calls.all { it.result == Err(refused) })

@@ -2,6 +2,7 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
+import kotlin.jvm.JvmField
 
 /**
  * A [Logger] that already knows where its entries come from, so a call site names only the level.
@@ -31,7 +32,9 @@ import com.fromwau.kern.result.ResultError
  */
 public class TaggedLogger internal constructor(
     private val tag: String,
-    private val logger: Logger,
+    // A field, as a log call reads it before it can catch that the stack is full.
+    @JvmField
+    internal val logger: Logger,
     private val bound: BoundFields? = null,
 ) {
     /**

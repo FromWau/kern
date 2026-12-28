@@ -43,7 +43,7 @@ class SinkRunnerThreadedTest {
         entered.await()
         val began = TimeSource.Monotonic.markNow()
 
-        val blocked = test.runner.flush(within(moment)).block()
+        val blocked = test.runner.flush(within(moment))?.block()
 
         assertEquals(FlushEnd.StillQueued(Pending.TimedOut(2)), blocked)
         assertTrue(began.elapsedNow() >= moment)
@@ -61,7 +61,7 @@ class SinkRunnerThreadedTest {
         test.log("1", "2", "3")
         entered.await()
 
-        assertEquals(Err(SinkError.TimedOut(3)), test.runner.close(within(moment)).block())
+        assertEquals(Err(SinkError.TimedOut(3)), test.runner.close(within(moment))?.block())
 
         assertEquals(0, sink.closes)
         assertEquals(mapOf(DropCause.CLOSED to 2L), test.health.droppedBy)
@@ -99,8 +99,8 @@ class SinkRunnerThreadedTest {
 
         release.open()
 
-        assertEquals(Ok(Unit), first.await())
-        assertEquals(Ok(Unit), second.await())
+        assertEquals(Ok(Unit), first?.await())
+        assertEquals(Ok(Unit), second?.await())
         assertEquals(listOf("1"), sink.batches.flatten().shown)
         assertEquals(2, sink.closes)
     }
@@ -119,7 +119,7 @@ class SinkRunnerThreadedTest {
         eventually { "ended" in test.host.events }
         assertEquals(SinkState.Done.Abandoned, test.runner.state.value)
         assertEquals(mapOf(DropCause.CLOSED to 3L), test.health.droppedBy)
-        assertEquals(FlushEnd.Settled, waiting.await())
+        assertEquals(FlushEnd.Settled, waiting?.await())
         assertEquals(0, test.runner.queued)
         // Neither may come while the sink is in its call.
         assertEquals(listOf(0, 0), listOf(sink.givenUp.size, sink.closes))
@@ -280,7 +280,7 @@ class SinkRunnerThreadedTest {
         val close = test.runner.close(within(Duration.ZERO))
 
         assertEquals(mapOf(DropCause.CLOSED to 1L), test.health.droppedBy)
-        assertEquals(Err(SinkError.TimedOut(2)), close.await())
+        assertEquals(Err(SinkError.TimedOut(2)), close?.await())
         release.open()
     }
 }

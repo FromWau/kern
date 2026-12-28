@@ -15,7 +15,6 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeSource
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,8 +39,11 @@ public class InstalledSink internal constructor(
     onFailure: SinkFailure,
     capacity: Int,
     drop: DropPolicy,
+    batch: Int,
+    gather: Duration,
+    private val sendTimeout: Duration,
     scope: CoroutineScope,
-    dispatchers: () -> CoroutineDispatcher,
+    internal val terms: SinkTerms,
 ) {
     /** The sink as it was configured. */
     public val sink: LogSink = configured.sink
@@ -49,7 +51,7 @@ public class InstalledSink internal constructor(
     /** Does all the work. A field, as a log call that found the stack full counts its entry there without a call. */
     @JvmField
     internal val runner: SinkRunner =
-        SinkRunner(configured, name, onFailure, capacity, drop, Host(), scope, dispatchers)
+        SinkRunner(configured, name, onFailure, capacity, drop, batch, gather, Host(), scope, terms.dispatchers)
 
     // Not asked of the runner, which hears of a removal only once no log call under way sends to the sink any more.
     private val isRemoved = AtomicBoolean(false)
@@ -137,9 +139,9 @@ public class InstalledSink internal constructor(
         val result = if (isRemoved.load()) {
             Err(SinkError.ClosedAlready)
         } else {
-            runner.close(TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO)).block()
+            runner.close(TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO))?.block()
         }
-        closeResult(listOf(closeErrors(result)))
+        if (result == null) Err(CloseError.NoRoom) else closeResult(listOf(closeErrors(result)))
     }
 
     override fun toString(): String = "InstalledSink(name=$name, state=${runner.stateNow}, queued=$queued)"
@@ -160,18 +162,16 @@ public class InstalledSink internal constructor(
         return if (health.dropped == 0L) null else SinkError.Lost(health.dropped, health.lastError)
     }
 
-    /** Has the sink take the settings and the transform of [configured] from its next call on. */
-    internal fun configure(configured: ConfiguredSink) {
-        runner.configure(configured)
-        publishedConfig.update { runner.config }
-    }
+    /** Has [config] show the settings the runner has now. */
+    internal fun showConfig() = publishedConfig.update { runner.config }
 
     /** Refuses what is asked of this handle from now on. [remove] follows. */
     internal fun markRemoved() = isRemoved.store(true)
 
-    /** Has the sink write what it holds and close for good, for up to [timeout] since [removed]. */
-    internal fun remove(removed: TimeSource.Monotonic.ValueTimeMark, timeout: Duration) {
-        val limit = if (sink is SuspendingSink) maxOf(timeout, sink.timeout + CANCEL_GRACE) else timeout
+    /** Has the sink write what it holds and close for good, in the time its [terms] give it since [removed]. */
+    internal fun remove(removed: TimeSource.Monotonic.ValueTimeMark) {
+        val timeout = terms.retireTimeout
+        val limit = if (sink is SuspendingSink) maxOf(timeout, sendTimeout + CANCEL_GRACE) else timeout
         runner.remove(removed + limit)
     }
 
@@ -248,7 +248,7 @@ public class InstalledSink internal constructor(
             }
         }
 
-        override fun wrote() = owner.reporter.wrote(name)
+        override fun wrote() = owner.reporter.wrote(name, terms.dropReportQuiet)
 
         override fun failed(error: SinkError, thrown: Throwable?) = reporting {
             if (!owner.reporter.isFirstFailure(name)) return@reporting

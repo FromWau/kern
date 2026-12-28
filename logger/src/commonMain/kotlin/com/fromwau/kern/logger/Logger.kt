@@ -44,7 +44,7 @@ private const val MAX_HELD = 1024
  * Logging catches what your code throws, so a logger never ends an app and keeps logging up to a crash: a message
  * block, a sink's write or close, a field value's `toString()`, a throwable's message. Each throw is logged with its
  * stack trace, to standard error and to the other sinks: a sink's throw once until it writes again, a value's once per
- * field and kind of throw for each sink. [configure] is setup, and catches nothing.
+ * field and kind of throw for each sink. [configure] is setup, and does not catch what its block throws.
  *
  * A log call that finds the stack or the memory full drops its entry and counts it for each sink that would have taken
  * it, as [DropCause.NO_ROOM]. The next write of such a sink begins with a warning saying how many it lost.
@@ -63,13 +63,7 @@ private const val MAX_HELD = 1024
  * Collect its flows on a dispatcher of your own. A collector that is resumed in place, as on `Dispatchers.Unconfined`,
  * runs on the thread that makes the change, a sink's worker included, so it must not block.
  */
-public class Logger internal constructor(
-    private val retireTimeout: Duration,
-    dropReportQuiet: Duration = 1.minutes,
-    private val dispatchers: () -> CoroutineDispatcher = ::sinkDispatcher,
-) {
-    public constructor() : this(retireTimeout = 5.seconds)
-
+public class Logger {
     /**
      * What log calls send to. A field and no atomic, as a log call that found the stack full reads it, with no room
      * for a call. Written by [configure] alone, under [configuring].
@@ -78,7 +72,7 @@ public class Logger internal constructor(
     @Volatile
     internal var inForce: Delivery = Delivery(LoggerConfig(emptyList()), emptyList())
 
-    internal val reporter = Reporter(dropReportQuiet) { inForce.config.onReport }
+    internal val reporter = Reporter { inForce.config.onReport }
 
     // Not Dispatchers.Default, whose threads an app can hold: a worker waiting for one would keep each removed sink in
     // memory. The handler gets what a task of the logger's fails with, which would otherwise end an app on Android.
@@ -96,6 +90,10 @@ public class Logger internal constructor(
 
     // Removed sinks that may still call their sink, or hold lines at Node.js, oldest removal first.
     private var retiring = emptyList<InstalledSink>()
+
+    // Whether one of those may lack a task that could not be started. A field, as every entry sent looks at it.
+    @Volatile
+    private var isAnyBehind = false
     private val held = ArrayDeque<Held>()
     private var droppedFromThisHold = 0L
     private var droppedFromHolds = 0L
@@ -161,16 +159,21 @@ public class Logger internal constructor(
      * @return [ConfigError.NameTaken] when two sinks in the new list share a name, the same sink listed twice
      *   included, [ConfigError.StillInUse] when a new sink was removed from this logger and is not done yet, or
      *   [ConfigError.Invalid] when a new sink's capacity is below one, its backoff is negative, its [DropPolicy.Wait]
-     *   is negative or infinite, or it wraps a [SuspendingSink] with `by`, or when any sink's [SinkConfig.tags] hold a
-     *   tag with an empty part, such as `net.`. Nothing changes then. A name may be reused by a new sink when the
-     *   change removes the old one.
+     *   is negative or infinite, it wraps a [SuspendingSink] with `by`, or reading its batch, gather or timeout throws,
+     *   or when any sink's [SinkConfig.tags] hold a tag with an empty part, such as `net.`. Nothing changes then. A
+     *   name may be reused by a new sink when the change removes the old one.
      */
-    public fun configure(transform: (LoggerConfig) -> LoggerConfig): Result<Unit, ConfigError> = configuring.withLock {
-        change(transform(inForce.config))
-    }
+    public fun configure(transform: (LoggerConfig) -> LoggerConfig): Result<Unit, ConfigError> =
+        configureOn(SinkTerms(), transform)
+
+    /** [configure] that gives the sinks it adds [terms]. */
+    internal fun configureOn(
+        terms: SinkTerms,
+        transform: (LoggerConfig) -> LoggerConfig,
+    ): Result<Unit, ConfigError> = configuring.withLock { change(transform(inForce.config), terms) }
 
     /** Makes [next] the config, reading the properties of its new sinks before any lock that others wait for. */
-    private fun change(next: LoggerConfig): Result<Unit, ConfigError> {
+    private fun change(next: LoggerConfig, terms: SinkTerms): Result<Unit, ConfigError> {
         // The app may still change its list and the tags in it, also while this reads them.
         val sinks = next.sinks.toList().map { it.copy(config = it.config.withOwnTags()) }
         for ((val sink, val config) in sinks) {
@@ -187,7 +190,7 @@ public class Logger internal constructor(
                     ?: settingsOf(sink).getOrElse { return Err(it) }.also { read += it }
             }
             // Not so only when a property read just now configured this logger itself, which each sink's do once.
-            if (inForce === current) return apply(next.copy(sinks = sinks), current, planned)
+            if (inForce === current) return apply(next.copy(sinks = sinks), current, planned, terms)
         }
     }
 
@@ -196,6 +199,7 @@ public class Logger internal constructor(
         next: LoggerConfig,
         current: Delivery,
         planned: List<Plan>,
+        terms: SinkTerms,
     ): Result<Unit, ConfigError> {
         val names = mutableSetOf<String>()
         planned.forEach { if (!names.add(it.name)) return Err(ConfigError.NameTaken(it.name)) }
@@ -205,13 +209,17 @@ public class Logger internal constructor(
         val installed = planned.mapIndexed { index, plan ->
             when (plan) {
                 is Kept -> plan.installed
-                is Settings -> plan.install(next.sinks[index], this, scope, dispatchers)
+                is Settings -> plan.install(next.sinks[index], this, scope, terms)
             }
         }
         val following = Delivery(next, installed)
         val removed = current.sinks.filter { it !in installed }
         val removedAt = TimeSource.Monotonic.markNow()
-        val remove = { removed.forEach { it.remove(removedAt, retireTimeout) } }
+        val remove = {
+            removed.forEach { it.remove(removedAt) }
+            if (removed.any { it.runner.isBehind }) isAnyBehind = true
+        }
+        val endBy = removedAt + (removed.minOfOrNull { it.terms.retireTimeout } ?: terms.retireTimeout)
         lock.withLock {
             retiring = retiring.filterNot { it.isOver } + removed
             removed.forEach { it.markRemoved() }
@@ -220,10 +228,11 @@ public class Logger internal constructor(
         // The new config is in force, so nothing from here on may reach the app, which would take it for one that was
         // refused.
         orGoOn { following.follow(current) }
-        orGoOn { current.retire(remove) }
-        if (removed.isNotEmpty() && !current.ended.isCompleted) endLater(current)
-        installed.forEachIndexed { index, sink -> orGoOn { sink.configure(next.sinks[index]) } }
+        orGoOn { current.retire(endBy, remove) }
+        if (current.isFirstOfWaiting) endLater(current)
+        installed.forEachIndexed { index, sink -> orGoOn { sink.runner.configure(next.sinks[index]) } }
         // Each looks again, as a collector resumed in place may have configured the logger meanwhile.
+        installed.forEach { orGoOn(it::showConfig) }
         orGoOn { publishedConfig.update { inForce.config } }
         orGoOn { publishedSinks.update { inForce.sinks } }
         orGoOn { forgetOver() }
@@ -233,17 +242,33 @@ public class Logger internal constructor(
     /** Whether a handle removed before may still call [sink], which allows only one call at a time. */
     private fun isInUse(sink: LogSink): Boolean = lock.withLock { retiring.any { it.sink === sink && !it.isOver } }
 
-    /** Ends [list] in time though a log call that sends through it stands still, or ended without leaving it. */
-    private fun endLater(list: Delivery) {
+    /**
+     * Ends [first] and those that wait for it in time, though a log call that sends through one stands still, or ended
+     * without leaving it. One task for all of them, as thousands may wait for one call.
+     */
+    private fun endLater(first: Delivery) {
         try {
             // Not on the scope's own dispatcher, whose thread the reports need.
-            val _ = scope.launch(dispatchers()) {
-                waitInTask(list.ended, TimeSource.Monotonic.markNow() + retireTimeout)
-                list.end()
+            val _ = scope.launch(sinkDispatcher()) {
+                var list: Delivery? = first
+                while (list != null) {
+                    val by = list.endBy ?: return@launch
+                    waitInTask(list.ended, by)
+                    list.end()
+                    list = list.next
+                }
             }
         } catch (_: Throwable) {
-            list.end()
+            first.end()
         }
+    }
+
+    /** Starts what the removal of a sink could not. */
+    private fun catchUp() {
+        isAnyBehind = false
+        val behind = lock.withLock { retiring }.filter { it.runner.isBehind }
+        behind.forEach { it.runner.catchUp() }
+        if (behind.any { it.runner.isBehind }) isAnyBehind = true
     }
 
     private inline fun orGoOn(step: () -> Unit) {
@@ -324,7 +349,8 @@ public class Logger internal constructor(
      */
     public fun flush(timeout: Duration = 5.seconds): Result<Flushed, FlushError> = try {
         steppingSink?.let { return Err(FlushError.CalledFromSink(it.name)) }
-        flushResult(beginFlush(timeout.fromNow()).map { Ended(it.sink, it.asked.block()) })
+        val ends = beginFlush(timeout.fromNow()).map { Ended(it.sink, it.asked?.block()) }
+        if (ends.any { it.answer == null }) noRoomToFlush else flushResult(ends)
     } catch (_: Throwable) {
         noRoomToFlush
     }
@@ -344,7 +370,8 @@ public class Logger internal constructor(
         steppingSink?.let { return Err(FlushError.CalledFromSink(it.name)) }
         val by = timeout.fromNow()
         val ends = beginFlush(by).awaitAll()
-        flushResult(ends, awaitNode(ends.map { it.sink }, by))
+        val heldByNode = awaitNode(ends.map { it.sink }, by)
+        if (ends.any { it.answer == null }) noRoomToFlush else flushResult(ends, heldByNode)
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {
@@ -390,7 +417,7 @@ public class Logger internal constructor(
      *   [CloseError.CalledFromSink] or [CloseError.NoRoom].
      */
     public fun close(timeout: Duration = 5.seconds): EmptyResult<CloseError> = closing {
-        closeResult(beginClose(timeout.fromNow()).map { it.sink.closeErrors(it.asked.block()) })
+        closeResultOf(beginClose(timeout.fromNow()).map { Ended(it.sink, it.asked?.block()) })
     }
 
     /**
@@ -415,7 +442,17 @@ public class Logger internal constructor(
         val by = timeout.fromNow()
         val ends = beginClose(by).awaitAll()
         val heldByNode = awaitNode(ends.map { it.sink }, by)
-        closeResult(ends.map { it.sink.closeErrors(it.answer, heldByNode[it.sink] ?: 0) })
+        closeResultOf(ends, heldByNode)
+    }
+
+    private fun closeResultOf(
+        ends: List<Ended<EmptyResult<SinkError>>>,
+        heldByNode: Map<InstalledSink, Int> = emptyMap(),
+    ): EmptyResult<CloseError> {
+        val errors = ends.map { end ->
+            end.sink.closeErrors(end.answer ?: return noRoomToClose, heldByNode[end.sink] ?: 0)
+        }
+        return closeResult(errors)
     }
 
     /** What [close] returns, or why it must not run or could not. */
@@ -434,13 +471,10 @@ public class Logger internal constructor(
         return sinksToWaitFor().map { Asking(it, it.runner.flush(by)) }
     }
 
-    /** As [beginFlush], to write what it holds and close. A removed sink does by itself. */
+    /** As [beginFlush], to write what it holds and close. */
     private fun beginClose(by: TimeSource.Monotonic.ValueTimeMark): List<Asking<EmptyResult<SinkError>>> {
         endHold()
-        val configured = inForce.sinks
-        return sinksToWaitFor().map {
-            Asking(it, if (it in configured) it.runner.close(by) else it.runner.awaitRemoved(by))
-        }
+        return sinksToWaitFor().map { Asking(it, it.runner.close(by)) }
     }
 
     /** The configured sinks, and the removed ones that are not done. What a done one lost was reported then. */
@@ -448,16 +482,18 @@ public class Logger internal constructor(
         inForce.sinks + retiring.filter { !it.runner.isDead || it.heldByNode > 0 }
     }
 
-    private class Asking<T : Any>(val sink: InstalledSink, val asked: Asked<T>)
+    /** @param asked null where there was no room to ask. */
+    private class Asking<T : Any>(val sink: InstalledSink, val asked: Asked<T>?)
 
-    private class Ended<T : Any>(val sink: InstalledSink, val answer: T)
+    /** @param answer null where there was no room to ask or to wait. */
+    private class Ended<T : Any>(val sink: InstalledSink, val answer: T?)
 
     private suspend fun <T : Any> List<Asking<T>>.awaitAll(): List<Ended<T>> = try {
         // A cancelled caller has still asked, but gets no answer, even where all are there.
         currentCoroutineContext().ensureActive()
-        map { Ended(it.sink, it.asked.await()) }
+        map { Ended(it.sink, it.asked?.await()) }
     } catch (e: CancellationException) {
-        forEach { it.asked.cancel() }
+        forEach { it.asked?.cancel() }
         throw e
     }
 
@@ -700,6 +736,7 @@ public class Logger internal constructor(
         sent: Sent,
         mayWait: Boolean = true,
     ): WaitsForRoom? {
+        if (isAnyBehind) catchUp()
         while (true) {
             val current = inForce
             current.enter()
@@ -785,18 +822,32 @@ public class Logger internal constructor(
         val onFailure: SinkFailure,
         val capacity: Int,
         val drop: DropPolicy,
+        val batch: Int,
+        val gather: Duration,
+        val sendTimeout: Duration,
     ) : Plan {
         fun install(
             configured: ConfiguredSink,
             owner: Logger,
             scope: CoroutineScope,
-            dispatchers: () -> CoroutineDispatcher,
-        ) = InstalledSink(configured, owner, name, onFailure, capacity, drop, scope, dispatchers)
+            terms: SinkTerms,
+        ) = InstalledSink(configured, owner, name, onFailure, capacity, drop, batch, gather, sendTimeout, scope, terms)
     }
 
     private fun settingsOf(sink: LogSink): Result<Settings, ConfigError> {
         val name = sink.name
-        val settings = Settings(sink, name, sink.onFailure, sink.capacity, sink.drop)
+        val batch = reading(name, "batch") {
+            when (sink) {
+                is SuspendingSink -> sink.batch
+                is BatchSink -> MAX_BATCH
+                else -> 1
+            }
+        }.getOrElse { return Err(it) }
+        val gather = reading(name, "gather") { (sink as? SuspendingSink)?.gather ?: Duration.ZERO }
+            .getOrElse { return Err(it) }
+        val sendTimeout = reading(name, "timeout") { (sink as? SuspendingSink)?.timeout ?: Duration.ZERO }
+            .getOrElse { return Err(it) }
+        val settings = Settings(sink, name, sink.onFailure, sink.capacity, sink.drop, batch, gather, sendTimeout)
         if (settings.capacity < 1) {
             return Err(ConfigError.Invalid(name, "capacity must be at least 1, was ${settings.capacity}"))
         }
@@ -814,7 +865,27 @@ public class Logger internal constructor(
         sink.refusalOf(sink)?.let { return Err(ConfigError.Invalid(name, it)) }
         return Ok(settings)
     }
+
+    /** What [read] gives, the property [what] of the sink [name], whose code is the app's. */
+    private inline fun <T : Any> reading(name: String, what: String, read: () -> T): Result<T, ConfigError> = try {
+        Ok(read())
+    } catch (e: Throwable) {
+        Err(ConfigError.Invalid(name, "its $what threw ${e.className}"))
+    }
 }
+
+/**
+ * What a logger gives a sink as it is added.
+ *
+ * @param retireTimeout how long it may still write once it is removed.
+ * @param dropReportQuiet how long it must have dropped nothing before its next drop is reported again.
+ * @param dispatchers makes what its worker and its deadlines run on.
+ */
+internal class SinkTerms(
+    val retireTimeout: Duration = 5.seconds,
+    val dropReportQuiet: Duration = 1.minutes,
+    val dispatchers: () -> CoroutineDispatcher = ::sinkDispatcher,
+)
 
 /** The process-wide logger, starting with one [PlatformSink]. Change its sinks with [Logger.configure]. */
 public val Log: Logger

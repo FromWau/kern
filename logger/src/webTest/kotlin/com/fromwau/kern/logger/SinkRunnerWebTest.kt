@@ -30,7 +30,7 @@ class SinkRunnerWebTest {
         val test = RunnerUnderTest(sink)
         test.log("1", "2")
 
-        assertEquals(FlushEnd.Settled, test.runner.flush(within(1.seconds)).block())
+        assertEquals(FlushEnd.Settled, test.runner.flush(within(1.seconds))?.block())
 
         assertEquals(listOf("1", "2"), sink.messages)
     }
@@ -45,7 +45,7 @@ class SinkRunnerWebTest {
         val test = RunnerUnderTest(sink)
         test.log("1", "2")
 
-        val end = test.runner.flush(within(1.seconds)).block()
+        val end = test.runner.flush(within(1.seconds))?.block()
 
         assertEquals(FlushEnd.StillQueued(Pending.GaveUp(2, refused)), end)
         assertEquals(2, sink.attempts)
@@ -61,7 +61,7 @@ class SinkRunnerWebTest {
 
         assertEquals(
             FlushEnd.StillQueued(Pending.TimedOut(1)),
-            test.runner.flush(within(Duration.ZERO)).block(),
+            test.runner.flush(within(Duration.ZERO))?.block(),
         )
         assertEquals(0, sink.attempts)
     }
@@ -80,7 +80,7 @@ class SinkRunnerWebTest {
         val test = RunnerUnderTest(sink)
         test.log("1", "2", "3")
 
-        assertEquals(FlushEnd.StillQueued(Pending.TimedOut(2)), test.runner.flush(within(time)).block())
+        assertEquals(FlushEnd.StillQueued(Pending.TimedOut(2)), test.runner.flush(within(time))?.block())
         assertEquals(listOf("1"), sink.messages)
     }
 
@@ -90,7 +90,7 @@ class SinkRunnerWebTest {
         val test = RunnerUnderTest(sink)
         test.log("1", "2")
 
-        assertEquals(Err(SinkError.TimedOut(2)), test.runner.close(within(1.seconds)).block())
+        assertEquals(Err(SinkError.TimedOut(2)), test.runner.close(within(1.seconds))?.block())
 
         assertEquals(1, sink.closes)
         assertEquals(mapOf(DropCause.CLOSED to 2L), test.health.droppedBy)
@@ -109,7 +109,7 @@ class SinkRunnerWebTest {
         val test = RunnerUnderTest(sink, transform = { it }, dyingAt(1))
         test.log("1", "2")
 
-        assertEquals(FlushEnd.Settled, test.runner.flush(within(1.seconds)).block())
+        assertEquals(FlushEnd.Settled, test.runner.flush(within(1.seconds))?.block())
 
         assertNull(test.runner.busyFor)
         assertEquals(listOf("warning of 1", "2"), sink.entries.shown)
@@ -123,7 +123,7 @@ class SinkRunnerWebTest {
         // The first is the close, the second the report of what it threw.
         val test = RunnerUnderTest(sink, host = dyingAt(2))
 
-        repeat(2) { assertIs<Err<SinkError>>(test.runner.close(within(1.seconds)).block()) }
+        repeat(2) { assertIs<Err<SinkError>>(test.runner.close(within(1.seconds))?.block()) }
 
         assertNull(test.runner.busyFor)
         assertEquals(1, sink.closes)
@@ -137,7 +137,7 @@ class SinkRunnerWebTest {
         eventually { test.failures.isNotEmpty() }
         test.log("2")
 
-        assertEquals(FlushEnd.Settled, test.runner.flush(within(1.seconds)).block())
+        assertEquals(FlushEnd.Settled, test.runner.flush(within(1.seconds))?.block())
 
         assertEquals(listOf("warning of 1", "2"), sink.entries.shown)
     }
@@ -166,7 +166,7 @@ class SinkRunnerWebTest {
         test.log("1", "2", "3")
 
         if (isBlocking) {
-            val _ = test.runner.flush(within(1.seconds)).block()
+            val _ = test.runner.flush(within(1.seconds))?.block()
         }
         eventually { test.runner.queued == 0 }
 
@@ -179,14 +179,14 @@ class SinkRunnerWebTest {
     @Test
     fun `a flush that blocks from inside a call leaves that call alone under Drop`() = runTest {
         for (isBlocking in listOf(false, true)) {
-            val ends = mutableListOf<FlushEnd>()
+            val ends = mutableListOf<FlushEnd?>()
 
             (val sink, val health) = askedInsideACall(SinkFailure.Drop(Duration.ZERO), isBlocking) {
-                ends += it.flush(within(1.seconds)).block()
+                ends += it.flush(within(1.seconds))?.block()
             }
 
             assertEquals(listOf("warning of 1", "2", "3"), sink.entries.shown)
-            assertEquals(listOf<FlushEnd>(FlushEnd.StillQueued(Pending.TimedOut(2))), ends)
+            assertEquals(listOf<FlushEnd?>(FlushEnd.StillQueued(Pending.TimedOut(2))), ends)
             assertEquals(mapOf(DropCause.FAILED to 1L), health.droppedBy)
             assertEquals(1, health.failures)
         }
@@ -195,14 +195,14 @@ class SinkRunnerWebTest {
     @Test
     fun `a flush that blocks from inside a call leaves that call alone under Retry`() = runTest {
         for (isBlocking in listOf(false, true)) {
-            val ends = mutableListOf<FlushEnd>()
+            val ends = mutableListOf<FlushEnd?>()
 
             (val sink, val health) = askedInsideACall(SinkFailure.Retry(Duration.ZERO), isBlocking) {
-                ends += it.flush(within(1.seconds)).block()
+                ends += it.flush(within(1.seconds))?.block()
             }
 
             assertEquals(listOf("1", "2", "3"), sink.entries.shown)
-            assertEquals(listOf<FlushEnd>(FlushEnd.StillQueued(Pending.TimedOut(3))), ends)
+            assertEquals(listOf<FlushEnd?>(FlushEnd.StillQueued(Pending.TimedOut(3))), ends)
             assertEquals(0, health.dropped)
             assertEquals(1, health.failures)
         }
@@ -211,14 +211,14 @@ class SinkRunnerWebTest {
     @Test
     fun `a close that blocks from inside a call leaves that call alone and closes the sink later`() = runTest {
         for (isBlocking in listOf(false, true)) {
-            val ends = mutableListOf<EmptyResult<SinkError>>()
+            val ends = mutableListOf<EmptyResult<SinkError>?>()
 
             (val sink, val health) = askedInsideACall(SinkFailure.Retry(Duration.ZERO), isBlocking) {
-                ends += it.close(within(1.seconds)).block()
+                ends += it.close(within(1.seconds))?.block()
             }
 
             assertEquals(listOf("1", "2", "3"), sink.entries.shown)
-            assertEquals(listOf<EmptyResult<SinkError>>(Err(SinkError.TimedOut(3))), ends)
+            assertEquals(listOf<EmptyResult<SinkError>?>(Err(SinkError.TimedOut(3))), ends)
             eventually { sink.closes == 1 }
             assertEquals(1, health.failures)
         }
@@ -229,12 +229,12 @@ class SinkRunnerWebTest {
         val remote = SendRecorder()
         val test = RunnerUnderTest(remote.sink)
 
-        assertEquals(Ok(Unit), test.runner.close(within(1.seconds)).block())
+        assertEquals(Ok(Unit), test.runner.close(within(1.seconds))?.block())
         test.log("1")
         assertEquals(FlushEnd.Settled, test.flush())
-        assertEquals(Ok(Unit), test.runner.close(within(1.seconds)).block())
+        assertEquals(Ok(Unit), test.runner.close(within(1.seconds))?.block())
 
-        assertEquals(Err(SinkError.TimedOut(1)), test.also { it.log("2") }.runner.close(within(Duration.ZERO)).block())
+        assertEquals(Err(SinkError.TimedOut(1)), test.also { it.log("2") }.runner.close(within(Duration.ZERO))?.block())
     }
 
     @Test
@@ -243,8 +243,8 @@ class SinkRunnerWebTest {
         val test = RunnerUnderTest(remote.sink)
         test.log("1", "2")
 
-        assertEquals(FlushEnd.StillQueued(Pending.TimedOut(2)), test.runner.flush(within(1.seconds)).block())
-        assertEquals(Err(SinkError.TimedOut(2)), test.runner.close(within(1.seconds)).block())
+        assertEquals(FlushEnd.StillQueued(Pending.TimedOut(2)), test.runner.flush(within(1.seconds))?.block())
+        assertEquals(Err(SinkError.TimedOut(2)), test.runner.close(within(1.seconds))?.block())
         assertEquals(0, remote.sent.size)
 
         assertEquals(Ok(Unit), test.close())

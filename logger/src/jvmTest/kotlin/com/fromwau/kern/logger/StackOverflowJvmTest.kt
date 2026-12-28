@@ -136,7 +136,7 @@ class StackOverflowJvmTest {
             log.i { "held up" }
             runBlocking {
                 val flush = scope.async { logger.awaitFlushed(5.seconds) }
-                letItWait()
+                installed.awaitCaller()
                 overflow(round) { log.i { "deep" } }
                 written.countDown()
 

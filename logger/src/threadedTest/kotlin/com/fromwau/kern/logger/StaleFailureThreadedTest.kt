@@ -51,7 +51,7 @@ class StaleFailureThreadedTest {
         isDiskFull.value = false
 
         val flush = async { logger.awaitFlushed() }
-        letItWait()
+        installed.awaitCaller()
         release.open()
 
         assertEquals(Ok(Flushed.FullyWritten), flush.await())
@@ -75,10 +75,11 @@ class StaleFailureThreadedTest {
         eventually { writes.value == 1 }
         // Asks for a close the worker makes once that write returns.
         val _ = logger.awaitClosed(Duration.ZERO)
+        eventually { !installed.runner.isWaitedFor }
         logger.tag("app").i { "after" }
         withContext(Dispatchers.Default) {
             val flush = async { logger.awaitFlushed() }
-            letItWait()
+            installed.awaitCaller()
 
             first.open()
             eventually { installed.health.value.failures == 1L && writes.value == 2 }
@@ -97,7 +98,7 @@ class StaleFailureThreadedTest {
         eventually { begun.value == 1 }
 
         val flush = async { logger.awaitFlushed() }
-        letItWait()
+        installed.awaitCaller()
         release.open()
 
         val stillQueued = Flushed.StillQueued(mapOf(installed.name to Pending.GaveUp(1, refused)))

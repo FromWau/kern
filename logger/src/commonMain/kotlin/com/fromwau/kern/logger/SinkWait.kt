@@ -66,7 +66,8 @@ internal class Asked<T : Any>(
     private val runHere: () -> T,
     private val end: () -> T,
 ) {
-    suspend fun await(): T {
+    /** The answer; null where the stack or the memory was too full to wait for it. */
+    suspend fun await(): T? {
         try {
             if (!wait.over.isCompleted) {
                 if (hasThreads) {
@@ -76,15 +77,15 @@ internal class Asked<T : Any>(
                     withContext(sinkDispatcher()) { withTimeoutOrNull(-until.elapsedNow()) { wait.over.join() } }
                 }
             }
+            return endWaited()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            // As on a full heap: the answer so far beats what broke here.
+            return null
         } finally {
             // For a cancelled caller too, or the sink would keep the wait.
             val _ = end()
         }
-        return end()
     }
 
     /** Ends the wait of a caller that has no use for the answer. */
@@ -92,17 +93,24 @@ internal class Asked<T : Any>(
         val _ = end()
     }
 
-    fun block(): T {
+    /** As [await], on this thread. */
+    fun block(): T? = try {
         if (hasThreads) {
             if (!wait.over.isCompleted) parkUntilEnded(until, wait.over)
-            return end()
-        }
-        return try {
+            endWaited()
+        } else {
             runHere()
-        } catch (_: Throwable) {
-            // As in await.
-            end()
         }
+    } catch (_: Throwable) {
+        val _ = end()
+        null
+    }
+
+    /** Where a wait broke off before its time, as it does without room, the answer so far would name a timeout. */
+    private fun endWaited(): T? {
+        val isCutShort = hasThreads && !wait.over.isCompleted && until.hasNotPassedNow()
+        val answer = end()
+        return if (isCutShort) null else answer
     }
 }
 

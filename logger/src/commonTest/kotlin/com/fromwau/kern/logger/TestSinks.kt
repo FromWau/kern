@@ -4,6 +4,7 @@ import com.fromwau.kern.logger.test.TestSink
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
@@ -11,8 +12,10 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.atomicfu.update
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -128,21 +131,31 @@ internal class BatchRecorder(
     }
 }
 
+// What the sinks of each testLogger get, as Logger has no constructor that takes it.
+private val termsOf = atomic(emptyMap<Logger, SinkTerms>())
+
+/** [Logger.configure] that gives the sinks it adds what [testLogger] was asked for. */
+internal fun Logger.configureHere(transform: (LoggerConfig) -> LoggerConfig): Result<Unit, ConfigError> =
+    configureOn(termsOf.value[this] ?: SinkTerms(), transform)
+
 /**
- * A logger with no sink, reporting its own failures into [reports] rather than standard error. A removed sink that
- * keeps failing gives up after [retireTimeout], so one left retrying cannot keep a Node.js test run alive for long.
+ * A logger with no sink, reporting its own failures into [reports] rather than standard error, for as long as its
+ * config keeps the onReport it has. A removed sink that keeps failing gives up after [retireTimeout], so one left
+ * retrying cannot keep a Node.js test run alive for long.
  */
 internal fun testLogger(
     reports: MutableList<String> = Reports(),
     retireTimeout: Duration = 500.milliseconds,
     dropReportQuiet: Duration = 1.minutes,
     dispatchers: () -> CoroutineDispatcher = ::sinkDispatcher,
-): Logger = Logger(retireTimeout, dropReportQuiet, dispatchers).also { logger ->
+): Logger = Logger().also { logger ->
+    termsOf.update { it + (logger to SinkTerms(retireTimeout, dropReportQuiet, dispatchers)) }
     // Sinks fail on their own workers, so two reports can arrive at once.
     val lock = reentrantLock()
-    logger.reportFailuresTo { lock.withLock { reports += it } }
     val initial = logger.sinks.value
-    logger.removeAll()
+    logger.configure {
+        LoggerConfig(emptyList(), onReport = { report -> lock.withLock { reports += report.text } })
+    }.assertSuccess()
     // A close that finds a removed sink still being closed by its worker reports it TimedOut(0), as any slow close.
     // JS and Wasm cannot block here and need not: on their one thread no close is ever found half done.
     val _ = runBlockingOrNull {
@@ -152,7 +165,7 @@ internal fun testLogger(
 
 /** Removes every sink; each drains and closes on its own worker. */
 internal fun Logger.removeAll() {
-    val _ = configure { LoggerConfig(emptyList()) }
+    val _ = configureHere { it.copy(sinks = emptyList()) }
 }
 
 /** Adds [sink] with [config] and [transform] at the end of the configured list and returns its handle. */
@@ -161,13 +174,13 @@ internal fun Logger.addOrFail(
     config: SinkConfig = allLevels,
     transform: ((LogEntry) -> LogEntry?)? = null,
 ): InstalledSink {
-    configure { it.copy(sinks = it.sinks + ConfiguredSink(sink, config, transform)) }.assertSuccess()
+    configureHere { it.copy(sinks = it.sinks + ConfiguredSink(sink, config, transform)) }.assertSuccess()
     return sinks.value.single { it.sink === sink }
 }
 
 /** Makes [sink] the only configured sink, as a reload that builds every sink anew does. */
 internal fun Logger.replaceWith(sink: LogSink) {
-    configure { LoggerConfig(listOf(ConfiguredSink(sink, allLevels))) }.assertSuccess()
+    configureHere { it.copy(sinks = listOf(ConfiguredSink(sink, allLevels))) }.assertSuccess()
 }
 
 /** Removes [sink] from the configured list. */
@@ -206,8 +219,11 @@ internal suspend fun InstalledSink.awaitIdle() {
     eventually { queued == 0 && isAsleep }
 }
 
-/** Gives a call that was just started elsewhere the time to get to where it waits. */
-internal suspend fun letItWait() = realDelay(100.milliseconds)
+/** Waits until a flush or close, just called elsewhere, waits for this. */
+internal suspend fun InstalledSink.awaitCaller() = eventually { runner.isWaitedFor }
+
+/** Waits until [calls] entries of log calls, just made elsewhere, wait for room. */
+internal suspend fun InstalledSink.awaitLogCall(calls: Int = 1) = eventually { runner.waitingCalls == calls }
 
 /** The settings a test sink gets unless a test says otherwise: every level. */
 internal val allLevels = SinkConfig(LogLevel.VERBOSE)

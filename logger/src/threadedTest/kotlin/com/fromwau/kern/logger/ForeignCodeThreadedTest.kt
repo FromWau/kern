@@ -12,6 +12,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.fail
 import kotlin.time.Duration
@@ -183,7 +184,7 @@ class ForeignCodeThreadedTest {
     fun `what a cancelled awaitClosed dropped is reported by the next flush`() = runTest {
         val installed = addHanging(entries = 5)
         val closing = app.launch { val _ = logger.awaitClosed(2.seconds) }
-        letItWait()
+        installed.awaitCaller()
         closing.cancelAndJoin()
         eventually { installed.health.value.dropped == 4L }
         release.open()
@@ -220,7 +221,7 @@ class ForeignCodeThreadedTest {
         eventually { sink.calls == 1 }
         repeat(2) { log.i { "queued" } }
         val waiting = app.async { logger.close(3.seconds) }
-        letItWait()
+        installed.awaitCaller()
         assertEquals(installed.closeFailed(SinkError.TimedOut(3), SinkError.Lost(2)), logger.close(timeout))
         writing.open()
 
@@ -310,6 +311,48 @@ class ForeignCodeThreadedTest {
 
         eventually { installed.state.value == SinkState.Done.Abandoned }
         assertEquals(1, installed.runner.healthNow.dropped)
-        val _ = inTime { logger.close(timeout) }
+        assertEquals(Ok(Unit), inTime { logger.close(timeout) })
     }
+
+    /** Changes each flow of the logger and of [installed], for which it is changed on a thread of its own. */
+    private fun changesOf(logger: Logger, installed: InstalledSink): Map<String, Pair<StateFlow<*>, () -> Unit>> {
+        val toWarn = { logger.configureOrFail(installed.sink) { it.copy(level = LogLevel.WARN) } }
+        return mapOf(
+            "config" to (logger.config to toWarn),
+            "sinks" to (logger.sinks to { val _ = logger.addOrFail(Recorder("added")) }),
+            "heldDropped" to (
+                logger.heldDropped to {
+                    logger.holdUntilConfigured()
+                    repeat(1025) { logger.tag("app").w { "held" } }
+                }
+            ),
+            "a sink's config" to (installed.config to toWarn),
+        )
+    }
+
+    @Test
+    fun `a collector that blocks as any flow changes holds up no log call flush or close of another thread`() =
+        runTest {
+            listOf("config", "sinks", "heldDropped", "a sink's config").forEach { name ->
+                val logger = testLogger()
+                val sink = Recorder("watched")
+                (val flow = first, val change = second) =
+                    changesOf(logger, logger.addOrFail(sink)).getValue(name)
+                val isCollected = Gate()
+                onNext(flow) {
+                    isCollected.open()
+                    release.await(20.seconds)
+                }
+
+                val changing = app.async { change() }
+                withContext(Dispatchers.Default) { isCollected.await(10.seconds) }
+
+                inTime { logger.tag("app").w { "goes on" } }
+                assertEquals(Ok(Flushed.FullyWritten), inTime { logger.flush() }, name)
+                assertEquals("goes on", sink.messages.last(), name)
+                assertEquals(Ok(Unit), inTime { logger.close() }, name)
+                assertEquals(1, sink.closes, name)
+                assertFalse(changing.isCompleted, "$name was not collected in place")
+            }
+        }
 }
