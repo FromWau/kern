@@ -44,6 +44,9 @@ public enum class DropCause {
     /** A close or the sink's removal gave up on them, or they were logged to a sink that was closed for good. */
     CLOSED,
 
+    /** Their log calls found the stack or the memory full, and so had no room to queue them. */
+    NO_ROOM,
+
     /**
      * Anything else: a [ConfiguredSink.transform] that threw, a log call that found the stack or the memory full, a
      * worker that failed between two calls into the sink, or lines a `FileSink` could not put back after its file was

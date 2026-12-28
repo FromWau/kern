@@ -45,11 +45,14 @@ internal fun Gap?.plus(entry: LogEntry): Gap = (this ?: Gap(0, entry.timestamp, 
 
 internal fun entries(count: Long): String = if (count == 1L) "1 entry" else "$count entries"
 
+/** The field of a [gapEntry] that says how many entries it stands for. */
+internal const val DROPPED_FIELD = "dropped"
+
 /** The entry that stands where [gap]'s entries were dropped, written to the sink they were meant for. */
 internal fun gapEntry(gap: Gap) = internalEntry(
     LogLevel.WARN,
     "dropped ${entries(gap.count)} this sink did not take, logged ${gap.span()}",
-    fields = mapOf("dropped" to gap.count),
+    fields = mapOf(DROPPED_FIELD to gap.count),
 )
 
 // Not in Rendering.kt, whose formats would then load on the stack of the log call that reports a throw.

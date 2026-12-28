@@ -1,0 +1,65 @@
+package com.fromwau.kern.logger
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.seconds
+
+/** What a sink lost, and what its warnings say of it. */
+class LossesTest {
+    private val losses = Losses()
+
+    private fun lose(cause: DropCause, vararg seconds: Int) =
+        losses.count(cause, seconds.map { testEntry("$it").copy(timestamp = testTime + it.seconds) })
+
+    private fun gap(count: Long, from: Int, to: Int) = Gap(count, testTime + from.seconds, testTime + to.seconds)
+
+    @Test
+    fun `each cause has a count of its own and one without any is left out`() {
+        lose(DropCause.FAILED, 1, 2)
+        losses.count(DropCause.QUEUE_FULL, 3, testTime, testTime)
+        losses.count(DropCause.CLOSED, 0, testTime, testTime)
+
+        assertEquals(mapOf(DropCause.QUEUE_FULL to 3L, DropCause.FAILED to 2L), losses.toMap())
+        assertEquals(5, losses.total)
+        assertEquals(2, losses[DropCause.FAILED])
+    }
+
+    @Test
+    fun `nothing lost leaves nothing to tell`() {
+        assertNull(losses.toTell())
+    }
+
+    @Test
+    fun `a warning that was not written is told again with what was lost since`() {
+        lose(DropCause.FAILED, 1, 3)
+        assertEquals(gap(2, from = 1, to = 3), losses.toTell())
+        lose(DropCause.CLOSED, 7)
+
+        assertEquals(gap(3, from = 1, to = 7), losses.toTell())
+    }
+
+    @Test
+    fun `a warning that was written leaves what was lost since it was made`() {
+        lose(DropCause.FAILED, 1, 3)
+        val told = losses.toTell()!!
+        lose(DropCause.CLOSED, 7)
+
+        losses.written(told)
+
+        assertEquals(gap(1, from = 7, to = 7), losses.toTell())
+        assertEquals(3, losses.total)
+    }
+
+    @Test
+    fun `a warning that turns out not to be written is told again`() {
+        lose(DropCause.FAILED, 1, 3)
+        losses.written(losses.toTell()!!)
+        assertNull(losses.toTell())
+
+        losses.notWritten(2, testTime + 5.seconds)
+
+        assertEquals(gap(2, from = 5, to = 5), losses.toTell())
+        assertEquals(2, losses.total)
+    }
+}

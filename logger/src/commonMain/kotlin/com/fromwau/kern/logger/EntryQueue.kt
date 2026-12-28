@@ -216,6 +216,10 @@ internal class EntryQueue(
     val newest: Long
         get() = lock.withLock { newestPosition }
 
+    /** What waits, without the batch taken. */
+    val view: QueueView
+        get() = lock.withLock { QueueView(oldestLine()?.first?.position, newestPosition) }
+
     /** Whether every entry up to the position [target] was written or dropped. */
     fun isSettled(target: Long): Boolean = lock.withLock {
         val oldest = taken.load()?.firstPosition ?: oldestLine()?.first?.position
@@ -348,6 +352,9 @@ internal class EntryQueue(
             admitCallers()
         }
     }
+
+    /** Drops every entry offered from now on as after [end], but keeps those waiting and those of waiting log calls. */
+    fun refuse() = lock.withLock { isEnded = true }
 
     /**
      * Drops every waiting entry, those of waiting log calls included, and every one offered from now on. Returns how
