@@ -570,6 +570,19 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
 - **A lookup refused once and then allowed** (`ownKey`, `ownInfo` of a folder) can still show an excluded entry in a
   walk by path. Only made by a stand-in so far; no real permission setup is known that does it.
 
+- **Local publish, found 2026-12-28 while publishing for kotoml:**
+  - `-Pkern.linuxArm64Target=true` breaks `publishToMavenLocal`: "Circular dependency between the following tasks:
+    KlibCollectionDirTransform, :fs:commonizeCInterop". Shown by `--dry-run` per flag: the Apple and mingw flags are
+    fine, alone and together. CI only builds test binaries with that flag, so it never saw it. Until fixed, a local
+    publish has no linuxArm64 for fs, dirs, terminal and their test modules.
+  - A publish without the opt-in flags rewrites the root `.module` of fs, dirs and terminal without the Apple and
+    mingw variants, so a consumer that targets them stops resolving. The publish needs
+    `-Pkern.appleTargets=true -Pkern.mingwTarget=true`; a plain `publishToMavenLocal` should say so or do it.
+  - `fs` on macosArm64 has a C binding that cannot be cross-compiled from Linux, so a Linux publish skips it, but the
+    root `.module` still names the variant and Maven Local keeps the klib of 2026-11-25. A consumer compiling for
+    macosArm64 gets the old fs without a warning. Either leave the variant out where it was not built, or publish
+    from a Mac.
+
 ## Can wait
 
 - **Apple, a log with an access control list:** kern cannot read the list there (Kotlin/Native has no binding for the
