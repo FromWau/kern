@@ -4,11 +4,11 @@ import com.fromwau.kern.text.InternalKernApi
 
 /**
  * A value as a data class prints it, [Path]s and [OsString]s escaped one to one, also in a list, as Rust's `Debug`
- * escapes a backslash and what is not text, so two that differ always print apart. One that is text prints as it is
- * but for a backslash, which prints doubled, so a Windows path shows `C:\\a`; any other value prints as its
- * `toString()`. A [Path] and an [OsString] print whole, never cut: a file or folder name is cut only where the caller
- * hands over [cutToPrint]'s text for it. Shared by kern's modules, so a [Path] in any of their errors and records
- * prints alike.
+ * escapes a backslash, what does not show and what is not text, so two that differ always print apart. One that is text
+ * that shows prints as it is but for a backslash, which prints doubled, so a Windows path shows `C:\\a`; any other
+ * value prints as its `toString()`. A [Path] and an [OsString] print whole, never cut: a file or folder name is cut
+ * only where the caller hands over [cutToPrint]'s text for it. Shared by kern's modules, so a [Path] in any of their
+ * errors and records prints alike.
  */
 @InternalKernApi
 public fun printed(
@@ -26,7 +26,7 @@ private fun shown(value: Any?): String = when (value) {
 }
 
 /**
- * This file or folder name as an error prints it, what is not text escaped and a backslash doubled: past
+ * This file or folder name as an error prints it, escaped as [toEscapedString] does: past
  * [PRINTED_CHARS] characters, cut before the first escape or character that would pass them and followed by
  * `... (N bytes)`, N its length in bytes (WTF-8 on Windows). Only a name is cut; a value such as an argv word or a
  * variable's value prints whole, as [printed] shows it.

@@ -135,13 +135,15 @@ check(path.toString() == "caf\uFFFD")
 - `OsString(text)` keeps a lone surrogate in `text` as it is, so two different strings never make one name.
 - Every kern error that holds a path, from `fs`, `socket` or `exec`, and every record of `fs` that does, such as a
   `WalkEntry` or a `Removal`, prints it escaped, `caf\xE9` for the name above. A path that is text prints as that
-  text but for a backslash, which prints doubled, so a Windows path shows `C:\\a`. Two paths that differ print apart.
-  A path prints whole, never cut, and so does an `OsString` that is a value, such as an argv word in an `exec` error
-  or a variable's value in an `env` or `dirs` error. Only a file or folder name on its own, such as the `name` of a
-  `BadName`, and each name in a `MirrorReport` line or in the path of a `NameTooLong`, is cut past 64 characters,
-  never inside an escape such as `\xE9`, so two long names that differ only after the cut can print alike.
+  text but for a character that does not show, such as a line break as `\n` or an ESC as `\u{1b}`, and for a backslash,
+  which prints doubled, so a Windows path shows `C:\\a`. Two paths that differ print apart. A path prints whole, never
+  cut, and so does an `OsString` that is a value, such as an argv word in an `exec` error or a variable's value in an
+  `env` or `dirs` error. Only a file or folder name on its own, such as the `name` of a `BadName`, and each name in a
+  `MirrorReport` line or in the path of a `NameTooLong`, is cut past 64 characters, never inside an escape such as
+  `\xE9`, so two long names that differ only after the cut can print alike.
 - `toEscapedString()` on an `OsString` or a `Path` gives that escaped form, for a library's own errors and logs.
-  Control characters stay as they are in it, so escape a line break or an ESC yourself before you print it.
+  It escapes as Rust's `Debug` does: controls, format characters such as U+202E, unassigned and private characters, and
+  every space but the plain one. So a file's name cannot colour your terminal or start a line of its own.
 
 ## Bridges to kotlinx-io
 

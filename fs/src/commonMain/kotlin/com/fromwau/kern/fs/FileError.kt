@@ -204,8 +204,7 @@ public sealed interface FileError : ResultError {
         override val path: Path,
         val reason: NameProblem,
     ) : NameRefused, LookupError {
-        override fun toString(): String =
-            "InvalidName(path=${path.toEscapedString().replace("${Char(0)}", "\\0")}, reason=$reason)"
+        override fun toString(): String = printed("InvalidName", "path" to path, "reason" to reason)
     }
 
     /**
@@ -465,11 +464,8 @@ public sealed interface FileError : ResultError {
     ) : NameRefused {
         override val path: Path get() = folder
 
-        override fun toString(): String {
-            val printed =
-                printed("InvalidRelativePath", "folder" to folder, "entry" to entry.namesCutToPrint(), "problem" to problem)
-            return printed.replace("${Char(0)}", "\\0")
-        }
+        override fun toString(): String =
+            printed("InvalidRelativePath", "folder" to folder, "entry" to entry.namesCutToPrint(), "problem" to problem)
     }
 
     /**

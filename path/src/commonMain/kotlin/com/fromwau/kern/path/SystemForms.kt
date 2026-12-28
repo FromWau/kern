@@ -42,7 +42,8 @@ public fun Path.isRefusedAsNotWtf8(): Boolean = units.isRefusedAsNotWtf8(flavour
 public fun Path.toWideString(): String = units.wtf8ToUtf16()
 
 /**
- * This path with a backslash and each byte that is not text escaped, one to one, as Rust's `Debug` shows a path, so two
- * different paths never print alike: `caf\xE9`, and `C:\\a` on Windows.
+ * This path with a backslash, each character that does not show and each byte that is not text escaped, one to one, as
+ * Rust's `Debug` shows a path. So two different paths never print alike, and none can start a line of its own or reach
+ * a terminal as an escape sequence: `caf\xE9`, `two\nlines`, `\u{1b}[31m`, and `C:\\a` on Windows.
  */
 public fun Path.toEscapedString(): String = OsString(units).escaped(flavour)

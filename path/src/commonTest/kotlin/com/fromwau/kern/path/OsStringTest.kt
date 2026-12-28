@@ -149,6 +149,29 @@ class OsStringTest {
     }
 
     @Test
+    fun `what does not show is escaped as Rust escapes it`() {
+        // Each expected escape is what rustc's own {:?} prints for the name.
+        val printed = mapOf(
+            "a${Char(0x1B)}[31mred" to "a\\u{1b}[31mred",
+            "two\nlines\r\t" to "two\\nlines\\r\\t",
+            "nul${Char(0)}" to "nul\\0",
+            "del${Char(0x7F)}" to "del\\u{7f}",
+            "c1${Char(0x9B)}" to "c1\\u{9b}",
+            "9.41${Char(0x202F)}AM" to "9.41\\u{202f}AM",
+            "rtl${Char(0x202E)}" to "rtl\\u{202e}",
+            "line${Char(0x2028)}" to "line\\u{2028}",
+            "own${Char(0xE000)}" to "own\\u{e000}",
+            "none${Char(0xFFFF)}" to "none\\u{ffff}",
+            "a b ${Char(0xE9)} ${Char(0x65E5)} ${text(0xD83D, 0xDE00)}" to
+                "a b ${Char(0xE9)} ${Char(0x65E5)} ${text(0xD83D, 0xDE00)}",
+        )
+
+        for (flavour in Flavour.entries) {
+            assertEquals(printed.values.toList(), printed.keys.map { OsString(it).escaped(flavour) })
+        }
+    }
+
+    @Test
     fun `units that are not WTF-8 print each byte escaped on Windows so two such names print apart`() {
         // Taken as given, as a record read from a stream is, so these never passed the WTF-8 check.
         val names = listOf(

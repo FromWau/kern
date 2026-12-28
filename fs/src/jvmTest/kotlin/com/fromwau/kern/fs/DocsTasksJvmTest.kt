@@ -399,7 +399,7 @@ class DocsTasksJvmTest {
         names.writeBytes("./a b".encodeToByteArray() + byteArrayOf(0) + name + byteArrayOf(0)).assertSuccess()
         printNames(names)
 
-        assertEquals(listOf("./a b", "caf\\xE9\nb"), printed)
+        assertEquals(listOf("./a b", "caf\\xE9\\nb"), printed)
         assertEquals(emptyList(), reports)
 
         names.writeRaw("x".repeat(4097))

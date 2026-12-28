@@ -163,8 +163,9 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   - [x] Q8. Masking that keeps an exception's type and stack trace for Sentry. **A** (2026-12-28): no new API;
     `logger-sentry/README.md` masks the exception in Sentry's own hooks on Android and the JVM, which also covers
     crashes. On Apple the SDK ignores changes to an exception, so the recipe that moves the trace stays there.
-  - [ ] Q9. Small: `fields` on `Logger`, a stable `entry.id`, a clock and dispatcher for virtual time, `entry.markers`,
-    a printable form of a `Path` with its control characters escaped.
+  - [x] Q9. Small ones. A printable `Path`: **A** (2026-12-28), `toEscapedString()` and every kern error escape what does
+    not show, as Rust's `Debug` does. No new API for the others: an id comes from the sink's function (docs), markers
+    are the field `marker`, `fields` on `Logger` is a helper of the app's own, and virtual time would be API for tests.
 - [ ] Not checked yet: the native hang when a handler and `main` both call `exit` (`while-a-request-is-handled.md` names
   it), and `sift foo dir >&-` exiting 0 on the JVM but 2 natively.
 

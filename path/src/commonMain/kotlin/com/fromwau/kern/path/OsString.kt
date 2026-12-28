@@ -60,8 +60,9 @@ public fun OsString(text: String): OsString = OsString(text.toUnits())
 public fun OsString.Companion.fromSystemBytes(bytes: ByteArray): OsString = OsString(bytes.copyOf())
 
 /**
- * This name with a backslash and each byte that is not text escaped, one to one, as Rust's `Debug` shows an `OsStr`, so
- * two different names never print alike: `caf\xE9`.
+ * This name with a backslash, each character that does not show and each byte that is not text escaped, one to one, as
+ * Rust's `Debug` shows an `OsStr`. So two different names never print alike, and none can start a line of its own or
+ * reach a terminal as an escape sequence: `caf\xE9`, `two\nlines`, `\u{1b}[31m`.
  */
 public fun OsString.toEscapedString(): String = escaped(hostFlavour)
 
@@ -96,9 +97,9 @@ internal fun OsString.concat(
 }
 
 /**
- * Valid text as it is but a backslash as `\\`, each byte outside UTF-8 as `\xHH`, and on Windows each surrogate as
- * `\u{hhhh}`, one to one as Rust's `Debug` escapes a backslash and what is not text, so two different names never print
- * alike.
+ * Valid text as it is but a backslash as `\\` and what does not show as `\n` or `\u{1b}`, each byte outside UTF-8 as
+ * `\xHH`, and on Windows each surrogate as `\u{hhhh}`, one to one as Rust's `Debug` escapes them, so two different
+ * names never print alike.
  */
 internal fun OsString.escaped(flavour: Flavour): String =
     units.escapedBytes(surrogatesAsCodePoints = flavour == Flavour.Windows)

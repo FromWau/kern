@@ -482,7 +482,7 @@ class ReadmeSnippetsTest {
         val terminal = RecordingTerminal(input = names)
 
         assertEquals(0, listNames(terminal))
-        assertEquals("a\nb\nc\\xE9\n", terminal.out)
+        assertEquals("a\\nb\nc\\xE9\n", terminal.out)
     }
 
     @Test

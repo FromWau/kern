@@ -120,7 +120,7 @@ class JvmBrokenPipeTest {
 
             assertEquals(0, process.exitValue(), process.errorStream.bufferedReader().readText())
             assertEquals(
-                "[Success(value=a b), Success(value=caf\\xE9), Success(value=new\nline), Success(value=), " +
+                "[Success(value=a b), Success(value=caf\\xE9), Success(value=new\\nline), Success(value=), " +
                     "Success(value=last)]\n",
                 output,
             )

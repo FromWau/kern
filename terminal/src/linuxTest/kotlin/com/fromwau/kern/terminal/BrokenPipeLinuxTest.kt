@@ -54,7 +54,7 @@ class BrokenPipeLinuxTest {
         assertEquals(
             PipeChildExit(
                 code = 0,
-                stderr = "[Success(value=a b), Success(value=caf\\xE9), Success(value=new\nline), Success(value=), " +
+                stderr = "[Success(value=a b), Success(value=caf\\xE9), Success(value=new\\nline), Success(value=), " +
                     "Success(value=last)]\n",
             ),
             exit,
