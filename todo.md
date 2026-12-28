@@ -174,6 +174,21 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   the 42 separate mutable fields at the top of `InstalledSink`, as most of the races were between those. `Life` in
   `SinkLife.kt` already works so for a sink's life; batch, retry, close and the counts do not. To answer: who owns the
   state while a call into the sink hangs, how `flush` runs it on JS where no thread waits, and what a full heap costs.
+  A deslop pass (2026-12-28, ten small commits, merged) answered part of it and left six proposals for the audit to
+  judge, none built. Its answers: the lock owns the state, as the stall watch has to act while the worker hangs, so no
+  actor; on JS the caller runs the same transitions; a new state is built first and stored in one assignment. Several
+  small states, not one for the sink, as the counters change on every write.
+  - P1 the close: `closeRequest`, `runningClose` and `finalOutcome` as `None | Asked | Running | Ended`. A probe over
+    the JVM tests (1.75 million looks) never saw asked and running together; ended beside either does occur.
+  - P2 the batch in hand: `retryWaiting`, `takenFromRetry`, `EntryQueue.taken` and five `var`s of `Batch` as
+    `Nothing | Trying | AwaitingRetry`. Costs most: `EntryQueue.settle` clears `taken` without the lock for speed, so
+    `:logger-benchmark` before and after.
+  - P3 the loss counts: about 15 fields into a `LossLedger` that shares the sink's lock; the largest cut in file size.
+    What runs on a full stack (`countFailed`, `addWithoutRoom`) stays where it is.
+  - P4 the stall watch: `stallWatch` and `callStarts` into `Life.Running.Draining`, as they mean something only there.
+  - P5 `InstalledSink.Wait`: `giveUp` and `isCutOff` as `Open | CutOff | GaveUp`.
+  - P6 the kind of sink: `batches`, `suspending` and `writeStep` as one sealed type. The pass itself doubts this one.
+  - Its order: P1 and P5 as a trial, then P4, P3, P2.
 - [ ] Not checked yet: the native hang when a handler and `main` both call `exit` (`while-a-request-is-handled.md` names
   it), and `sift foo dir >&-` exiting 0 on the JVM but 2 natively.
 
