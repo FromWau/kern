@@ -216,9 +216,8 @@ class WorkerRacesThreadedTest {
         firstWrite.open()
         eventually { reached.value }
 
-        val deadline = TimeSource.Monotonic.markNow() + 5.seconds
         val pending = async(Dispatchers.Default) {
-            installed.awaitDrained(before, deadline, retryFailureEndsWait = true)
+            installed.awaitDrained(before, WaitLimit(5.seconds, idle = 5.seconds), retryFailureEndsWait = true)
         }
         realDelay(50.milliseconds)
         release.open()

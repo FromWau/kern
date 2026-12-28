@@ -144,8 +144,9 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
 - To decide with the owner, one at a time (each a change of the public API or of behaviour):
   - [x] Q1. An exit code that is known only after `Log.close()`, on a stop signal: `onShutdownRequest` takes its
     `exitCode` before the handler runs. **A** (2026-12-28): add `exitOnShutdownRequest { code }`, the rest stays. Built.
-  - [ ] Q2. A close or flush that gives up for lack of progress, not on total time: 300 ms cost a slow reader 6,248 of
-    75,604 lines.
+  - [x] Q2. A close or flush that gives up for lack of progress, not on total time: 300 ms cost a slow reader 6,248 of
+    75,604 lines. **A** (2026-12-28): `idle` on `flush`, `close`, their `await` forms and a sink's `close`; without it
+    nothing changes. A `Retry` backoff is idle. Built.
   - [ ] Q3. A sink stuck in one call shows in `health`, such as `writingSince`.
   - [ ] Q4. Losses by cause, such as `droppedBy`, beside the one total.
   - [ ] Q5. A filter that runs before the queue, so skipped entries take up no room (an audit sink kept 129 of 160).

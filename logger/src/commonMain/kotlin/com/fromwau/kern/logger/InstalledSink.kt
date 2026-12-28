@@ -156,6 +156,9 @@ public class InstalledSink internal constructor(
 
     private val newestFailedWrite = AtomicLong(0)
 
+    // How many writes the sink has answered, by taking or by rejecting entries: tells a slow sink from a stuck one.
+    private val writesAnswered = AtomicLong(0)
+
     // Signalled as a removed sink starts a call, so its stall watch need not poll. A new one for each watch, as the one
     // before may still be leaving its own.
     private val callStarts = AtomicReference(Mailbox<Unit>())
@@ -303,6 +306,7 @@ public class InstalledSink internal constructor(
      * call to `process.exit()` then loses them. This cannot wait for that and counts them as written: end with
      * [Logger.awaitClosed], or let `main` return instead.
      *
+     * @param idle how long to wait while the sink takes nothing, as in [Logger.close].
      * @return `Ok` only when the sink wrote everything queued before the call, never lost an entry since it was
      *   added, and closed cleanly. Otherwise [CloseError] with this sink's errors under its name, as [Logger.close]
      *   reports them: [SinkError.TimedOut] with every entry not yet written, a write still running included, the
@@ -310,7 +314,7 @@ public class InstalledSink internal constructor(
      *   Then [SinkError.Lost] with how many entries it dropped since it was added, those an earlier close dropped
      *   included.
      */
-    public fun close(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
+    public fun close(timeout: Duration = 5.seconds, idle: Duration = timeout): EmptyResult<CloseError> {
         if (!hasRoomToWait()) {
             val error = if (isDone) SinkError.ClosedAlready else SinkError.TimedOut(queued)
             return closeResult(listOf(Named(name, listOf(error))))
@@ -319,7 +323,7 @@ public class InstalledSink internal constructor(
         val closing = Closing(
             listOf(this),
             callingHere = sinksCallingHere(),
-            timeout,
+            WaitLimit(timeout, idle),
             once = { currentLife !is Life.Running.Active },
             isBlocking = true,
         )
@@ -929,29 +933,42 @@ public class InstalledSink internal constructor(
     }
 
     /**
-     * Waits until [deadline] for everything [wait] covers to be written or dropped; null once it is, or why not. With
+     * Waits within [limit] for everything [wait] covers to be written or dropped; null once it is, or why not. With
      * [retryFailureEndsWait], a write that began after [wait] and fails under [SinkFailure.Retry] ends the wait with
      * [Pending.GaveUp]. A failure under [SinkFailure.Drop] holds up nothing behind it, so the wait goes on.
      */
-    internal suspend fun awaitDrained(wait: Wait, deadline: TimeMark, retryFailureEndsWait: Boolean): Pending? {
+    internal suspend fun awaitDrained(wait: Wait, limit: WaitLimit, retryFailureEndsWait: Boolean): Pending? {
         beforeWaiting()
         if (isSettled(wait.target)) return null
         val failureEndsWait = retryFailureEndsWait && onFailure is SinkFailure.Retry
-        val timeout = -deadline.elapsedNow()
-        if (timeout.isPositive()) {
+        if (limit.deadline.hasNotPassedNow()) {
             // The caller's wake-up may have failed on a full heap, and the worker may sleep for longer than this waits.
             if (owner.isMendDue) mendWorker()
-            val _ = whileWaiting {
-                withTimeoutOrNull(timeout) {
-                    progress.first {
-                        isSettled(wait.target) || (failureEndsWait && hasFailedSince(wait))
-                    }
-                }
+            whileWaiting {
+                whileTaking(limit) { isSettled(wait.target) || (failureEndsWait && hasFailedSince(wait)) }
             }
         }
         if (isSettled(wait.target)) return null
         foldForCaller()
         return stillPending(hasFailed = failureEndsWait && hasFailedSince(wait))
+    }
+
+    /** Waits until [isOver], for as long as [limit] gives a sink that answers a write now and then. */
+    private suspend fun whileTaking(limit: WaitLimit, isOver: () -> Boolean) {
+        var answered = writesAnswered.load()
+        var lastAnswer = TimeSource.Monotonic.markNow()
+        do {
+            val seen = withTimeoutOrNull(limit.leftSince(lastAnswer)) {
+                progress.first {
+                    val answeredNow = writesAnswered.load()
+                    if (answeredNow != answered) {
+                        answered = answeredNow
+                        lastAnswer = TimeSource.Monotonic.markNow()
+                    }
+                    isOver()
+                }
+            }
+        } while (seen == null && limit.leftSince(lastAnswer).isPositive())
     }
 
     /** Whether a write that began after [wait] failed. */
@@ -1028,34 +1045,37 @@ public class InstalledSink internal constructor(
     }
 
     /**
-     * Waits until [deadline] for everything [wait] covers, drops what is left, and has the worker close the sink; with
+     * Waits within [limit] for everything [wait] covers, drops what is left, and has the worker close the sink; with
      * [once], not again if nothing was written since its last close. On a thread of the logger's own, so nothing the
      * sink does holds up another sink's close. The close was called from inside calls into [callers].
      */
     internal fun startClosing(
         wait: Wait,
-        deadline: TimeMark,
+        limit: WaitLimit,
         once: Boolean,
         callers: List<InstalledSink>,
     ): Deferred<CloseEnd> {
         owner.failAt?.invoke(Logger.Step.CLOSING)
         return scope.asyncWithRoom {
-            val drained = awaitDrained(wait, deadline, retryFailureEndsWait = false) == null && wait.giveUp == null
+            val drained = awaitDrained(wait, limit, retryFailureEndsWait = false) == null && wait.giveUp == null
+            // What the sink's own close gets: a sink given up on has had its time.
+            val left = if (drained) minOf(-limit.deadline.elapsedNow(), limit.idle) else Duration.ZERO
+            val rest = WaitLimit(left, limit.idle)
             // Without the limits below, which another sink's write could use up on the one thread there is.
             if (!hasThreads && suspending == null) {
-                return@asyncWithRoom closeHere(wait, deadline, once, callers, isOnCallersStack = false)
+                return@asyncWithRoom closeHere(wait, rest, once, callers, isOnCallersStack = false)
             }
             if (!drained) beforeGivingUp()
-            val givenUp = if (drained) null else giveUpQueue(wait) { target -> awaitSettled(target, deadline) }
+            val givenUp = if (drained) null else giveUpQueue(wait) { target -> awaitSettled(target, rest.deadline) }
             beforeCloseCall()
-            val request = requestClose(once, callers, deadline)
-            val limit = TimeSource.Monotonic.markNow() + maxOf(-deadline.elapsedNow(), CLOSE_GRACE)
+            val request = requestClose(once, callers, rest.deadline)
+            val end = TimeSource.Monotonic.markNow() + maxOf(-rest.deadline.elapsedNow(), CLOSE_GRACE)
             // A write still running has had its time already.
             if (givenUp?.isWriteRunning != true) {
-                val _ = withTimeoutOrNull(-limit.elapsedNow()) { request.outcome.first { it != null } }
+                val _ = withTimeoutOrNull(-end.elapsedNow()) { request.outcome.first { it != null } }
             }
             // Mostly the last thing an app does, which must not end before the line is out.
-            givenUp?.report?.let { report -> withTimeoutOrNull(-limit.elapsedNow()) { report.join() } }
+            givenUp?.report?.let { report -> withTimeoutOrNull(-end.elapsedNow()) { report.join() } }
             endOf(wait, request.outcome.value)
         }
     }
@@ -1071,33 +1091,33 @@ public class InstalledSink internal constructor(
     /**
      * [startClosing] where a thread cannot wait: writes and closes on this one. For a suspending sink this only starts
      * the send, as [startSending] does, and [startClosing] does the rest behind the caller's back: what is not sent yet
-     * is reported as pending, goes out while the program runs, and is dropped at [deadline], since a sink that goes on
-     * failing would keep Node running for ever. Any other sink is left to it too when the caller's stack is nearly
+     * is reported as pending, goes out while the program runs, and is dropped once [limit] is over, since a sink that goes
+     * on failing would keep Node running for ever. Any other sink is left to it too when the caller's stack is nearly
      * full.
      */
     internal fun closeHere(
         wait: Wait,
-        deadline: TimeMark,
+        limit: WaitLimit,
         once: Boolean,
         callers: List<InstalledSink>,
         isOnCallersStack: Boolean = true,
     ): CloseEnd {
         if (suspending != null || isOnCallersStack && !hasRoomToWrite()) {
-            if (suspending != null && hasRoomToWrite()) whileWaiting { startSending(wait, deadline) }
+            if (suspending != null && hasRoomToWrite()) whileWaiting { startSending(wait, limit.deadline) }
             // A wait of its own, as cutting off this one says that nobody gives up on anything any more.
             val rest = Wait(this, wait.target, wait.writesBegun, wait.closeDrops).also {
                 it.giveUp = wait.giveUp
             }
-            val _ = startClosing(rest, deadline, once, callers)
+            val _ = startClosing(rest, limit, once, callers)
             return if (suspending != null && queued == 0) CloseEnd(this, failure = null) else cutOff(wait)
         }
         val drained = wait.giveUp == null &&
-            (isSettled(wait.target) || whileWaiting { writeUnchecked(wait, deadline) } == null)
+            (isSettled(wait.target) || whileWaiting { writeUnchecked(wait, limit.deadline) } == null)
         if (!drained) {
             val _ = giveUpQueue(wait) {}
         }
         beforeCloseCall()
-        val request = requestClose(once, callers, deadline)
+        val request = requestClose(once, callers, limit.deadline)
         // The sink's handle before this one may still be calling it.
         if (predecessor?.isCompleted != false) {
             try {
@@ -1405,6 +1425,7 @@ public class InstalledSink internal constructor(
 
     private fun written(batch: Batch) {
         if (failedInARow.load() != 0) failedInARow.store(0)
+        writesAnswered += 1
         recovered()
         settle(batch)
     }
@@ -1425,6 +1446,7 @@ public class InstalledSink internal constructor(
     private fun dropOrRetry(batch: Batch, error: SinkError): Boolean {
         if (error is SinkError.Rejected) {
             failedInARow.store(0)
+            writesAnswered += 1
             val lost = batch.notTaken()
             loseFailed(batch, lost)
             if (lost.size < batch.size) recovered()

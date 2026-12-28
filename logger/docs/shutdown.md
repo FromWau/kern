@@ -51,7 +51,8 @@ runs first. With a `SentrySink`, use
 ## A command line tool
 
 A terminal may stop reading, as after Ctrl-S, and `Log.close()` would then wait its whole five seconds for the console.
-So close the log file first, with the time it needs, and then everything else briefly:
+So close the log file first, with the time it needs. Then give everything else a short `idle`, the time a sink may take
+nothing:
 
 ```kotlin
 val console = StderrSink(drop = DropPolicy.Wait(1.seconds))
@@ -59,7 +60,7 @@ val file = FileSink(Path(arg), onFailure = SinkFailure.Drop(), drop = DropPolicy
 
 fun closeLogs(): Boolean {
     val closed = Log.sinks.value.single { it.sink === file }.close(5.seconds)
-    val failed = Log.close(300.milliseconds).errorOrNull()?.errors.orEmpty()
+    val failed = Log.close(timeout = 60.seconds, idle = 300.milliseconds).errorOrNull()?.errors.orEmpty()
     if (closed.isError() && console.name !in failed) System.err.println("the log file is not complete: $closed")
     return !closed.isError()
 }
@@ -75,8 +76,8 @@ fun main() {
 }
 ```
 
-- The console gets those 300 milliseconds in all. A reader that is slow but still reading, such as a pager or a slow
-  pipe, loses what is queued after that. Give it more time when its last lines matter.
+- A console that takes nothing for 300 milliseconds is given up on. One that is only slow, such as a pipe into a slow
+  program, gets every line, for up to a minute.
 - It prints only while the console still takes lines, since [a print of your own](#closing) to a stuck one waits for
   ever.
 - For Ctrl-C and `kill`, call `closeLogs()` in the handler of
@@ -105,6 +106,22 @@ in its own `close()`, and your thread may be interrupted. JS and Wasm are the ex
   writes to both streams: its first words, `Uncaught Kotlin exception:`, go to stdout and the trace to stderr. So a
   stuck stdout holds up that end even when stderr is read.
 - Each call closes every sink again, even an idle one. Calls that overlap may share one close of a sink and its result.
+
+**Slow or stuck:** `close(timeout, idle)` gives a sink that still takes entries the whole `timeout`, and one that takes
+nothing only `idle`:
+
+```kotlin
+Log.close(timeout = 60.seconds, idle = 300.milliseconds)
+```
+
+- `idle` starts over with each write the sink answers, by taking the entries or by rejecting them.
+- A write that fails, the backoff before the next try and entries dropped from a full queue do not count. So choose
+  `idle` longer than one write of your slowest sink takes, and than the backoff of a `Retry` you want to wait for.
+- The sink's own `close()` gets no longer than `idle` either.
+- `flush`, `awaitFlushed`, `awaitClosed` and the `close` of a single sink take it too. Without it there is only
+  `timeout`.
+- On JS and Wasm the blocking `flush` and `close` write on your thread, so there `idle` changes nothing but for a
+  `SuspendingSink`.
 
 What `close` waits for:
 

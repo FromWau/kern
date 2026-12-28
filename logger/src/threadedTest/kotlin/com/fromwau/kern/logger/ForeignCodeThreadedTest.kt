@@ -329,7 +329,8 @@ class ForeignCodeThreadedTest {
             release.await(20.seconds)
         }
         val wait = installed.beginWait()
-        val closing = installed.startClosing(wait, TimeSource.Monotonic.markNow(), once = false, callers = emptyList())
+        val noTime = WaitLimit(Duration.ZERO, idle = Duration.ZERO)
+        val closing = installed.startClosing(wait, noTime, once = false, callers = emptyList())
         eventually { held.isOpen }
         eventually { installed.health.value.dropped == 2L }
 

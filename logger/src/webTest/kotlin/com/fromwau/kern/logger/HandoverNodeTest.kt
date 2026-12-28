@@ -7,17 +7,21 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.terminal.Stream
 import com.fromwau.kern.terminal.WriteError
 import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.realDelay
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import kotlin.time.measureTimedValue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -85,6 +89,26 @@ class HandoverNodeTest {
         stdout.release()
 
         assertEquals<Any>(Ok(Unit), closed.await())
+    }
+
+    @Test
+    fun `a wait with an idle time goes on while Node answers for lines and ends once it does not`() = holding { stdout ->
+        val _ = logger.addOrFail(PlatformSink())
+        (1..8).forEach { log.i { "held $it" } }
+        val flushed = async {
+            measureTimedValue { logger.awaitFlushed(1.minutes, 300.milliseconds) }
+        }
+
+        repeat(6) {
+            realDelay(100.milliseconds)
+            // The line, and the empty write whose answer says that the line is out.
+            repeat(2) { stdout.releaseOne() }
+        }
+
+        (val left = value, val took = duration) = flushed.await()
+        assertEquals<Any>(held("platform", 2), left)
+        assertTrue(took > 600.milliseconds, "gave up after $took, while Node still answered")
+        assertTrue(took < 30.seconds, "waited $took")
     }
 
     @Test

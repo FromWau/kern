@@ -1,6 +1,5 @@
 package com.fromwau.kern.logger
 
-import kotlin.time.TimeMark
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 
@@ -13,28 +12,28 @@ internal class Drain(
     private val waits = sinks.filter { it !in callingHere }.map { it.beginWait() }
 
     /**
-     * Waits for every sink's worker until [deadline], on threads of [scope], with [waiter] to end the wait in time.
+     * Waits for every sink's worker within [limit], on threads of [scope], with [waiter] to end the wait in time.
      * Returns why each sink whose queue did not drain did not.
      */
-    suspend fun await(scope: CoroutineScope, waiter: Waiter, deadline: TimeMark): Map<InstalledSink, Pending> {
-        val drains = start(scope, deadline)
-        waiter.awaitEnded(drains.values.filterNotNull(), outerLimit(deadline))
+    suspend fun await(scope: CoroutineScope, waiter: Waiter, limit: WaitLimit): Map<InstalledSink, Pending> {
+        val drains = start(scope, limit)
+        waiter.awaitEnded(drains.values.filterNotNull(), outerLimit(limit.deadline))
         return undrained(drains)
     }
 
     /** [await] blocking this thread. */
-    fun block(scope: CoroutineScope, deadline: TimeMark): Map<InstalledSink, Pending> {
-        val drains = start(scope, deadline)
-        if (drains.isNotEmpty()) parkUntilEnded(drains.values.filterNotNull(), outerLimit(deadline))
+    fun block(scope: CoroutineScope, limit: WaitLimit): Map<InstalledSink, Pending> {
+        val drains = start(scope, limit)
+        if (drains.isNotEmpty()) parkUntilEnded(drains.values.filterNotNull(), outerLimit(limit.deadline))
         return undrained(drains)
     }
 
     /** What waits for each sink not drained yet; null where that cannot start, which leaves the queue to its worker. */
-    private fun start(scope: CoroutineScope, deadline: TimeMark): Map<InstalledSink.Wait, Deferred<Drained>?> =
+    private fun start(scope: CoroutineScope, limit: WaitLimit): Map<InstalledSink.Wait, Deferred<Drained>?> =
         waits.filterNot { it.isOver }.associateWith { wait ->
             try {
                 scope.asyncWithRoom {
-                    val pending = wait.sink.awaitDrained(wait, deadline, retryFailureEndsWait = true)
+                    val pending = wait.sink.awaitDrained(wait, limit, retryFailureEndsWait = true)
                     if (pending == null) Drained.Yes else Drained.No(pending)
                 }
             } catch (_: Throwable) {
@@ -57,8 +56,8 @@ internal class Drain(
         waits.firstOrNull { it.sink === sink }?.let(sink::droppedByCloseSince) ?: 0
 
     /** [block] where a thread cannot wait: writes each queue on this one. */
-    fun writeHere(deadline: TimeMark): Map<InstalledSink, Pending> =
-        undrained { it.sink.writeHere(it, deadline) }
+    fun writeHere(limit: WaitLimit): Map<InstalledSink, Pending> =
+        undrained { it.sink.writeHere(it, limit.deadline) }
 
     private inline fun undrained(drain: (InstalledSink.Wait) -> Pending?): Map<InstalledSink, Pending> = buildMap {
         sinks.filter { it in callingHere }.forEach { put(it, Pending.TimedOut(it.queued)) }

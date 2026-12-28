@@ -531,18 +531,22 @@ public class Logger {
      * }
      * ```
      *
+     * @param idle how long to wait for a sink that takes nothing, so that one that is only slow gets the whole [timeout]
+     *   and one that is stuck does not. It starts over with each write the sink answers, by taking or by rejecting it.
+     *   A write that fails, a backoff before the next try and an entry a full queue drops do not count, so choose it
+     *   longer than one write of the slowest sink takes. Without it there is only [timeout].
      * @return [Flushed.FullyWritten] once every sink wrote everything queued before the call, or
      *   [Flushed.StillQueued] with a [Pending] for each sink name that still holds entries: [Pending.GaveUp] with
      *   the failure of a Retry write, or [Pending.TimedOut] when the time ran out. An error only for a loss:
      *   [FlushError.Lost] with how many entries each name lost since the last flush or close, which this reports
      *   once, and the sinks still holding entries. A sink removed by [configure] adds into the entry of its name.
      */
-    public fun flush(timeout: Duration = 5.seconds): Result<Flushed, FlushError> {
+    public fun flush(timeout: Duration = 5.seconds, idle: Duration = timeout): Result<Flushed, FlushError> {
         if (!hasRoomToWait()) return flushedNothing()
         endHold()
-        val deadline = TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO)
+        val limit = WaitLimit(timeout, idle)
         val drain = Drain(waitedOn().draining, InstalledSink.sinksCallingHere())
-        val undrained = if (hasThreads) drain.block(scope, deadline) else drain.writeHere(deadline)
+        val undrained = if (hasThreads) drain.block(scope, limit) else drain.writeHere(limit)
         return flushResult(drain, undrained)
     }
 
@@ -555,15 +559,19 @@ public class Logger {
      * sinks. Those it still holds as the time runs out are reported as [Pending.TimedOut], and may yet be written.
      * Those it could not write, as to a pipe whose reader is gone, are reported as lost.
      *
+     * @param idle as in [flush], and for Node.js how long it may write none of those lines.
      * @return what [flush] returns: [Flushed.FullyWritten], [Flushed.StillQueued], or [FlushError.Lost].
      */
-    public suspend fun awaitFlushed(timeout: Duration = 5.seconds): Result<Flushed, FlushError> {
+    public suspend fun awaitFlushed(
+        timeout: Duration = 5.seconds,
+        idle: Duration = timeout,
+    ): Result<Flushed, FlushError> {
         if (!hasRoomToWait()) return flushedNothing(waitsForNode = true)
         endHold()
-        val deadline = TimeSource.Monotonic.markNow() + timeout
+        val limit = WaitLimit(timeout, idle)
         val drain = Drain(waitedOn().draining, InstalledSink.sinksCallingHere())
-        val undrained = drain.await(scope, waiter, deadline)
-        return flushResult(drain, undrained, awaitNode(drain.sinks, deadline))
+        val undrained = drain.await(scope, waiter, limit)
+        return flushResult(drain, undrained, awaitNode(drain.sinks, limit))
     }
 
     /**
@@ -599,6 +607,8 @@ public class Logger {
      * `process.exit()` then loses them. This cannot wait for that and counts them as written: end with [awaitClosed],
      * or let `main` return instead of calling `process.exit()`.
      *
+     * @param idle how long to wait for a sink that takes nothing, as in [flush]. The sink's own close gets no longer
+     *   either.
      * @return `Ok` only when every sink wrote everything queued before the call, never lost an entry since it was
      *   added, and closed cleanly, so this result alone can set an exit status. Otherwise [CloseError] with each
      *   other sink's errors by name. First [SinkError.TimedOut] when the time ran out, or else the error the sink's
@@ -607,11 +617,11 @@ public class Logger {
      *   [configure] adds into the entry of its name, where the first 16 errors of such sinks are kept. A flush
      *   after this reports only what is lost from then on.
      */
-    public fun close(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
+    public fun close(timeout: Duration = 5.seconds, idle: Duration = timeout): EmptyResult<CloseError> {
         if (!hasRoomToWait()) return closedNothing()
         endHold()
         val waited = waitedOn()
-        val closing = closingOf(waited, InstalledSink.sinksCallingHere(), timeout, isBlocking = true)
+        val closing = closingOf(waited, InstalledSink.sinksCallingHere(), WaitLimit(timeout, idle), isBlocking = true)
         return closeResultOf(closing.block(), waited)
     }
 
@@ -631,24 +641,29 @@ public class Logger {
      * withContext(NonCancellable) { Log.awaitClosed() }
      * ```
      *
+     * @param idle as in [close], and for Node.js how long it may write none of those lines.
      * @return `Ok` only when every sink wrote everything, never lost an entry since it was added and closed
      *   cleanly; otherwise [CloseError], as [close] returns it.
      */
-    public suspend fun awaitClosed(timeout: Duration = 5.seconds): EmptyResult<CloseError> {
+    public suspend fun awaitClosed(
+        timeout: Duration = 5.seconds,
+        idle: Duration = timeout,
+    ): EmptyResult<CloseError> {
         if (!hasRoomToWait()) return closedNothing(waitsForNode = true)
         endHold()
         val waited = waitedOn()
-        val closing = closingOf(waited, InstalledSink.sinksCallingHere(), timeout, isBlocking = false)
+        val limit = WaitLimit(timeout, idle)
+        val closing = closingOf(waited, InstalledSink.sinksCallingHere(), limit, isBlocking = false)
         val ends = closing.await(waiter)
-        return closeResultOf(ends, waited, awaitNode(waited.draining, closing.deadline))
+        return closeResultOf(ends, waited, awaitNode(waited.draining, limit))
     }
 
     private fun closingOf(
         waited: Waited,
         callingHere: List<InstalledSink>,
-        timeout: Duration,
+        limit: WaitLimit,
         isBlocking: Boolean,
-    ) = Closing(waited.draining, callingHere, timeout, once = { it in waited.retiring }, isBlocking)
+    ) = Closing(waited.draining, callingHere, limit, once = { it in waited.retiring }, isBlocking)
 
     /**
      * What a close that ended with [ends] returns, with what it found of the sinks removed before it in [waited]. What

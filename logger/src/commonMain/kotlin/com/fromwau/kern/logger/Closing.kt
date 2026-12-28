@@ -22,8 +22,23 @@ internal class CloseEnd(
 )
 
 /**
+ * How long a flush or close waits for each sink: for its timeout in all, and no longer than [idle] without the sink
+ * taking anything.
+ */
+internal class WaitLimit(timeout: Duration, val idle: Duration) {
+    /** False where there is no time to wait at all. */
+    val hasTime: Boolean = timeout.isPositive() && idle.isPositive()
+
+    val deadline: TimeMark = TimeSource.Monotonic.markNow() + if (hasTime) timeout else Duration.ZERO
+
+    /** How long is left for a sink that took something at [lastTaken]. */
+    fun leftSince(lastTaken: TimeMark): Duration = minOf(-deadline.elapsedNow(), idle - lastTaken.elapsedNow())
+}
+
+/**
  * One close of [sinks], covering what is queued as it is made on the thread that calls it. Each sink drains and closes
- * by itself on threads of the logger's own, so the caller only waits, and never past [timeout] and a short grace.
+ * by itself on threads of the logger's own, so the caller only waits, and never past the timeout of [limit] and
+ * a short grace.
  *
  * @param callingHere the sinks the close came from the inside of, which it must neither wait for nor call.
  * @param once whether a sink is not closed again when nothing was written since its last close.
@@ -32,13 +47,12 @@ internal class CloseEnd(
 internal class Closing(
     private val sinks: List<InstalledSink>,
     private val callingHere: List<InstalledSink>,
-    timeout: Duration,
+    private val limit: WaitLimit,
     private val once: (InstalledSink) -> Boolean,
     isBlocking: Boolean,
 ) {
-    val deadline: TimeMark = TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO)
     private val waits = sinks.filter { it !in callingHere }.associateWith { sink ->
-        if (timeout.isPositive() || isBlocking && sink.isSentByBlockingClose) sink.beginWait() else sink.dropQueued()
+        if (limit.hasTime || isBlocking && sink.isSentByBlockingClose) sink.beginWait() else sink.dropQueued()
     }
 
     /** What [close] returns, or null where it throws, as on a full heap: that sink stays open, and the others close. */
@@ -56,12 +70,12 @@ internal class Closing(
                 if (wait == null) {
                     leftOpen(sink)
                 } else {
-                    orNull { sink.closeHere(wait, deadline, once(sink), callingHere) } ?: sink.cutOff(wait)
+                    orNull { sink.closeHere(wait, limit, once(sink), callingHere) } ?: sink.cutOff(wait)
                 }
             }
         }
         val closes = start()
-        parkUntilEnded(closes.filterNotNull(), outerLimit(deadline))
+        parkUntilEnded(closes.filterNotNull(), outerLimit(limit.deadline))
         return ends(closes)
     }
 
@@ -69,12 +83,12 @@ internal class Closing(
     suspend fun await(waiter: Waiter): List<CloseEnd> {
         // Before any suspension, so a caller cancelled at once has still asked for the close.
         val closes = start()
-        waiter.awaitEnded(closes.filterNotNull(), outerLimit(deadline))
+        waiter.awaitEnded(closes.filterNotNull(), outerLimit(limit.deadline))
         return ends(closes)
     }
 
     private fun start(): List<Deferred<CloseEnd>?> = sinks.map { sink ->
-        waits[sink]?.let { orNull { sink.startClosing(it, deadline, once(sink), callingHere) } }
+        waits[sink]?.let { orNull { sink.startClosing(it, limit, once(sink), callingHere) } }
     }
 
     private fun ends(closes: List<Deferred<CloseEnd>?>): List<CloseEnd> =

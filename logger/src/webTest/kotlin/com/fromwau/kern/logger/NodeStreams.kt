@@ -16,6 +16,9 @@ internal class HeldStream(private val stdout: Boolean) {
     /** Hands Node.js what was held, which answers it as usual. */
     fun release() = endHold(stream, stdout, errorCode = "")
 
+    /** Hands Node.js the oldest write held and goes on holding the rest. */
+    fun releaseOne() = releaseFirst(stream, stdout)
+
     /** Answers everything held with an error of [code], as a stream that fails does. */
     fun fail(code: String) = endHold(stream, stdout, code)
 }
@@ -33,6 +36,14 @@ private fun holdStream(stdout: Boolean): JsAny = js(
         Object.setPrototypeOf(stream, holding);
         return held;
     })()""",
+)
+
+private fun releaseFirst(held: JsAny, stdout: Boolean): Unit = js(
+    """{
+        const stream = stdout ? globalThis.process.stdout : globalThis.process.stderr;
+        const [chunk, callback] = held.shift();
+        Object.getPrototypeOf(Object.getPrototypeOf(stream)).write.call(stream, chunk, callback);
+    }""",
 )
 
 private fun endHold(held: JsAny, stdout: Boolean, errorCode: String): Unit = js(
