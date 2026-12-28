@@ -85,6 +85,8 @@ internal fun PlatformIo.toTerminal(input: StandardInput = StandardInput(readInCh
 
         override val inIsTerminal: Boolean by lazy(inIsTty)
 
+        override val isLinuxConsole: Boolean by lazy { isLinuxConsole(env("TERM")) }
+
         override fun readIn(maxBytes: Long?): Result<ByteArray, ReadError> = input.readAll(maxBytes)
 
         override fun readInLines(maxLineBytes: Int?): Sequence<Result<String, ReadError>> = input.lines(maxLineBytes)
@@ -113,6 +115,8 @@ internal fun PlatformIo.toTerminal(input: StandardInput = StandardInput(readInCh
             suspendCoroutine { answered -> afterPendingWrites { answered.resume(writeResult()) } }
     }
 }
+
+private fun isLinuxConsole(term: String?): Boolean = term == "linux" || term.orEmpty().startsWith("linux-")
 
 /**
  * Every chunk [readChunk] gives up to the end, or [ReadError.TooLarge] once more than [maxBytes] arrived, reading no

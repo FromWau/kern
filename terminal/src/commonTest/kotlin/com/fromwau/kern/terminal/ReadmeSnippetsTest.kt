@@ -49,6 +49,11 @@ private fun layoutWidth(terminal: Terminal): Int {
     return width
 }
 
+private fun borderFor(terminal: Terminal): String {
+    val border = if (terminal.isLinuxConsole) "+--+" else "╭──╮"
+    return border
+}
+
 // The README's main, handing the exit code to [exit] instead of ending the test process.
 private fun mainExitingWith(terminal: Terminal, exit: (Int) -> Unit) {
     terminal.out("done\n")
@@ -267,6 +272,12 @@ class ReadmeSnippetsTest {
     }
 
     @Test
+    fun `a border is plain on the Linux console`() {
+        assertEquals("+--+", borderFor(RecordingTerminal(isLinuxConsole = true)))
+        assertEquals("╭──╮", borderFor(RecordingTerminal()))
+    }
+
+    @Test
     fun `layout wraps only for a terminal`() {
         assertEquals(100, layoutWidth(RecordingTerminal(columns = 100, outIsTerminal = true)))
         assertEquals(0, layoutWidth(RecordingTerminal(columns = 100)))
@@ -402,7 +413,7 @@ class ReadmeSnippetsTest {
         assertEquals(0, recorder.columns)
         assertFalse(
             recorder.ansi || recorder.errAnsi || recorder.outIsTerminal || recorder.errIsTerminal ||
-                recorder.inIsTerminal,
+                recorder.inIsTerminal || recorder.isLinuxConsole,
         )
         assertContentEquals(ByteArray(0), recorder.readIn().assertSuccess())
         assertEquals(0, finish(recorder))

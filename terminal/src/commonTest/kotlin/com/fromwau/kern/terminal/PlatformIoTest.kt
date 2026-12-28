@@ -156,6 +156,17 @@ class PlatformIoTest {
     }
 
     @Test
+    fun `the Linux console is told from a terminal emulator by TERM`() {
+        for (term in listOf("linux", "linux-16color")) {
+            assertTrue(io(env = mapOf("TERM" to term)).toTerminal().isLinuxConsole, term)
+        }
+        for (term in listOf("xterm-256color", "xterm-kitty", "screen.linux", "linuxlike", "dumb", "")) {
+            assertFalse(io(env = mapOf("TERM" to term)).toTerminal().isLinuxConsole, term)
+        }
+        assertFalse(io(env = emptyMap()).toTerminal().isLinuxConsole)
+    }
+
+    @Test
     fun `standard input is read from the platform reads`() {
         val terminal = io(readInChunk = { Err(ReadError.Unavailable) }).toTerminal()
 

@@ -288,6 +288,8 @@ class RecordingTerminalTest {
     fun `standard input is a terminal when built as one`() {
         assertTrue(RecordingTerminal(inIsTerminal = true).inIsTerminal)
         assertFalse(RecordingTerminal().inIsTerminal)
+        assertTrue(RecordingTerminal(isLinuxConsole = true).isLinuxConsole)
+        assertFalse(RecordingTerminal().isLinuxConsole)
     }
 
     @Test

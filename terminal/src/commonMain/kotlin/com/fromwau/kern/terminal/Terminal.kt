@@ -27,9 +27,9 @@ public const val BROKEN_PIPE_EXIT: Int = 128 + 13
  * ```
  *
  * A terminal of your own that implements only those two has a [columns] of 0, [ansi], [errAnsi], [outIsTerminal],
- * [errIsTerminal] and [inIsTerminal] false, every write succeeds and [readIn] reads nothing: no wrapping and no escape
- * codes unless something says otherwise. To report failures, override [writeResult]; the per-stream [writeResult],
- * [afterWrites] and [awaitWriteResult] read it.
+ * [errIsTerminal], [inIsTerminal] and [isLinuxConsole] false, every write succeeds and [readIn] reads nothing: no
+ * wrapping and no escape codes unless something says otherwise. To report failures, override [writeResult]; the
+ * per-stream [writeResult], [afterWrites] and [awaitWriteResult] read it.
  *
  * A wrapper written `object : Terminal by inner` that overrides only the byte [out] sees no text and no names: Kotlin
  * delegation hands `out(text)` and `out(name)` to `inner` directly, so override those too where the wrapper must see
@@ -118,6 +118,20 @@ public interface Terminal {
      * input, so there it is false.
      */
     public val inIsTerminal: Boolean get() = false
+
+    /**
+     * Whether the terminal is Linux's own text console, as on `/dev/tty1`, and not a terminal emulator: `TERM` is
+     * `linux`, or a variant of it such as `linux-16color`. It has few colours and a small font, so draw with plain
+     * characters there:
+     *
+     * ```kotlin
+     * val border = if (terminal.isLinuxConsole) "+--+" else "╭──╮"
+     * ```
+     *
+     * Over ssh this is the console the user sits at, as ssh passes `TERM` on. It says nothing of whether a stream is
+     * redirected, which [outIsTerminal] does. False inside tmux or screen, which set a `TERM` of their own.
+     */
+    public val isLinuxConsole: Boolean get() = false
 
     /**
      * Every byte of standard input up to its end, exactly as it was written: no newline or encoding translation, so a

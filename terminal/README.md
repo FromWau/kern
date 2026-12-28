@@ -208,6 +208,18 @@ hold such characters:
 val caret = " ".repeat(line.take(column).displayColumns()) + "^"
 ```
 
+## The Linux console
+
+Linux's own text console, as on `/dev/tty1`, is a terminal too, but has few colours and a small font. Icons and rounded
+borders often show as boxes there. `isLinuxConsole` tells it from a terminal emulator:
+
+```kotlin
+val border = if (terminal.isLinuxConsole) "+--+" else "╭──╮"
+```
+
+It is true when `TERM` is `linux` or starts with `linux-`, so it holds over ssh too, but not inside tmux or screen, which
+set a `TERM` of their own. The colours of `terminal` itself show on both.
+
 ## Failed writes
 
 `yourtool | head -1` closes the pipe while you are still writing. `yourtool > /dev/full` runs out of space. Neither
@@ -443,7 +455,7 @@ class Recorder : Terminal {
 One that implements only those two has these defaults:
 
 - `columns` is `0`.
-- `ansi`, `errAnsi`, `outIsTerminal`, `errIsTerminal` and `inIsTerminal` are false.
+- `ansi`, `errAnsi`, `outIsTerminal`, `errIsTerminal`, `inIsTerminal` and `isLinuxConsole` are false.
 - Every write succeeds.
 - `readIn()` reads no bytes, as from `/dev/null`, and `readInLines()`, `readInRecords()` and
   `readInRecordsWithSeparator()` have none.

@@ -81,14 +81,15 @@ fun `a missing file is reported in red`() {
 Each parameter is what the property of the same name answers. Each defaults to what a test that captures output
 should claim:
 
-| parameter       | default | what it answers                          |
-|-----------------|---------|------------------------------------------|
-| `columns`       | `0`     | the width, `0` meaning "do not wrap"     |
-| `ansi`          | `false` | whether standard output takes colour     |
-| `errAnsi`       | `false` | whether standard error takes colour      |
-| `outIsTerminal` | `false` | whether standard output is a terminal    |
-| `errIsTerminal` | `false` | whether standard error is a terminal     |
-| `inIsTerminal`  | `false` | whether standard input is a terminal     |
+| parameter        | default | what it answers                        |
+|------------------|---------|----------------------------------------|
+| `columns`        | `0`     | the width, `0` meaning "do not wrap"   |
+| `ansi`           | `false` | whether standard output takes colour   |
+| `errAnsi`        | `false` | whether standard error takes colour    |
+| `outIsTerminal`  | `false` | whether standard output is a terminal  |
+| `errIsTerminal`  | `false` | whether standard error is a terminal   |
+| `inIsTerminal`   | `false` | whether standard input is a terminal   |
+| `isLinuxConsole` | `false` | whether it is Linux's own text console |
 
 Writes from several threads are kept in the order they were made. So a logger writing from its own thread can use
 one too.

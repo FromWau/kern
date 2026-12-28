@@ -46,6 +46,7 @@ public class RecordingTerminal(
     override val outIsTerminal: Boolean = false,
     override val errIsTerminal: Boolean = false,
     override val inIsTerminal: Boolean = false,
+    override val isLinuxConsole: Boolean = false,
     input: ByteArray = ByteArray(0),
     inputPieces: List<ByteArray> = listOf(input),
 ) : Terminal {
