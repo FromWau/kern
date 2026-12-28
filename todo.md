@@ -526,6 +526,10 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
       other calls are not recorded.
     - [ ] `fs` then answers `NativeAccessDenied`, the wrong reason: the image throws a `LinkageError` for a call that is
       not registered (`FfmFiles.kt:46`).
+      klap again (2026-12-28, not rerun here): the message names `--enable-native-access`, and the flag alone does
+      not help there. A fresh tracing run gives the same 14 downcalls for a readable file, a missing one and a
+      directory, and none for stdin alone. The list depends on the platform (C `long` differs), so the metadata kern
+      ships needs one set per platform.
     - [ ] `env`: `ForeignGetcwd` builds its class names at run time, which an image cannot resolve, so `user.dir` answers.
       Only where there is no `/proc`, so macOS (not run). The metadata for it is on the branch and worked on Linux.
     - [ ] `env`: in a deleted folder `System.getProperty("user.dir")` throws a `java.lang.Error` in an image, uncaught.
