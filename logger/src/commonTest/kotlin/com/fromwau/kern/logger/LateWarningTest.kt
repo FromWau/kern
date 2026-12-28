@@ -9,6 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,9 @@ class LateWarningTest {
     private val reports = Reports()
     private val logger = testLogger(reports)
     private val log = logger.tag("app")
+
+    // Far longer than the closes wait, as a machine that stalls between the two would let the send give up first.
+    private val sendTimeout = 1.seconds
 
     @AfterTest
     fun cleanup() {
@@ -41,7 +45,7 @@ class LateWarningTest {
         var isHanging = true
         val remote = SendRecorder(
             gather = 1.milliseconds,
-            timeout = 200.milliseconds,
+            timeout = sendTimeout,
             onSend = { _, _ -> if (isHanging) awaitCancellation() else null },
         )
         val installed = logger.addOrFail(remote.sink)
@@ -63,7 +67,7 @@ class LateWarningTest {
     fun `a sink removed after a close that ran out of time is not called for its warning`() = runTest {
         val remote = SendRecorder(
             gather = 1.milliseconds,
-            timeout = 200.milliseconds,
+            timeout = sendTimeout,
             onSend = { _, _ -> awaitCancellation() },
         )
         val installed = logger.addOrFail(remote.sink)

@@ -256,12 +256,14 @@ class ShutdownJvmTest {
     }
 
     @Test
-    fun `a handler that returns minus one exits 255 as exit does`() {
+    fun `a handler that returns minus one exits as exit does with it`() {
         val child = Child.start("returns -1")
         child.signal("TERM")
 
         val exit = child.finish()
-        assertEquals(255, exit.code, exit.toString())
+        // Windows keeps all 32 bits of an exit code, the others the lowest eight.
+        val expected = if (hostOs == HostOs.Windows) -1 else 255
+        assertEquals(expected, exit.code, exit.toString())
     }
 
     @Test

@@ -19,6 +19,9 @@ class IdleTest {
     private val logger = testLogger()
     private val log = logger.tag("app")
 
+    // Shorter than all sends together, and long enough for a machine that stalls during one.
+    private val idle = 600.milliseconds
+
     @AfterTest
     fun cleanup() {
         logger.removeAll()
@@ -27,33 +30,33 @@ class IdleTest {
     @Test
     fun `a sink that sends slowly but gets answers is waited for`() = runTest {
         val remote = SendRecorder(batch = 1, gather = Duration.ZERO) { _, _ ->
-            realDelay(50.milliseconds)
+            realDelay(100.milliseconds)
             null
         }
         val _ = logger.addOrFail(remote.sink)
-        repeat(12) { log.i { "line $it" } }
+        repeat(8) { log.i { "line $it" } }
 
         (val closed = value, val took = duration) =
-            measureTimedValue { logger.awaitClosed(20.seconds, 300.milliseconds) }
+            measureTimedValue { logger.awaitClosed(20.seconds, idle) }
 
         assertEquals(Ok(Unit), closed)
-        assertEquals(12, remote.landed.size)
-        assertTrue(took > 300.milliseconds, "took only $took, which shows nothing")
+        assertEquals(8, remote.landed.size)
+        assertTrue(took > idle, "took only $took, which shows nothing")
     }
 
     @Test
     fun `a server that answers each call by rejecting it is waited for`() = runTest {
         val remote = SendRecorder(batch = 1, gather = Duration.ZERO) { _, _ ->
-            realDelay(50.milliseconds)
+            realDelay(100.milliseconds)
             SinkError.Rejected(Thrown(IllegalStateException("no")))
         }
         val _ = logger.addOrFail(remote.sink)
-        repeat(12) { log.i { "line $it" } }
+        repeat(8) { log.i { "line $it" } }
 
-        val _ = logger.awaitFlushed(20.seconds, 300.milliseconds)
+        val _ = logger.awaitFlushed(20.seconds, idle)
 
         // Without the logger's own warnings about the lines lost.
-        assertEquals(12, remote.sentMessages.flatten().count { it.startsWith("line") })
+        assertEquals(8, remote.sentMessages.flatten().count { it.startsWith("line") })
     }
 
     @Test

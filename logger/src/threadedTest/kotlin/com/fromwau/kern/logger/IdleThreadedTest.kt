@@ -31,7 +31,7 @@ class IdleThreadedTest {
         logger.removeAll()
     }
 
-    /** Takes [ENTRIES] entries in over a second, which is longer than [idle]. */
+    /** Takes [ENTRIES] entries in almost two seconds, which is longer than [idle]. */
     private fun slowSink() = Recorder("slow", onWrite = { Gate().await(60.milliseconds) })
 
     private fun stuckSink(capacity: Int = 10_000) =
@@ -131,8 +131,8 @@ class IdleThreadedTest {
     }
 
     private companion object {
-        const val ENTRIES = 20
+        const val ENTRIES = 30
         val timeout = 20.seconds
-        val idle = 600.milliseconds
+        val idle = 1.seconds
     }
 }

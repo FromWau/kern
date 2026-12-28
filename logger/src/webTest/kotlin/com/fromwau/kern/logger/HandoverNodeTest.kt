@@ -96,18 +96,18 @@ class HandoverNodeTest {
         val _ = logger.addOrFail(PlatformSink())
         (1..8).forEach { log.i { "held $it" } }
         val flushed = async {
-            measureTimedValue { logger.awaitFlushed(1.minutes, 300.milliseconds) }
+            measureTimedValue { logger.awaitFlushed(1.minutes, 600.milliseconds) }
         }
 
         repeat(6) {
-            realDelay(100.milliseconds)
+            realDelay(130.milliseconds)
             // The line, and the empty write whose answer says that the line is out.
             repeat(2) { stdout.releaseOne() }
         }
 
         (val left = value, val took = duration) = flushed.await()
         assertEquals<Any>(held("platform", 2), left)
-        assertTrue(took > 600.milliseconds, "gave up after $took, while Node still answered")
+        assertTrue(took > 1.seconds, "gave up after $took, while Node still answered")
         assertTrue(took < 30.seconds, "waited $took")
     }
 
