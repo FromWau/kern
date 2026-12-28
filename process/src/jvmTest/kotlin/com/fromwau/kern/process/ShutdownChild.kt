@@ -72,6 +72,23 @@ object ShutdownChild {
                 exitProcess(3)
             }
             "handle exit 0" -> install(exitCode = 0) { request -> println("handled $request") }
+            "returns 3" -> installExiting { request ->
+                println("handled $request")
+                3
+            }
+            "returns -1" -> installExiting { -1 }
+            // The handler returns its code once main's exit is waiting for it.
+            "returns 5 during main's exit" -> {
+                val handlerStarted = CountDownLatch(1)
+                installExiting {
+                    handlerStarted.countDown()
+                    while (!kernHookIsWaiting()) Thread.onSpinWait()
+                    5
+                }
+                println("ready")
+                handlerStarted.await()
+                exitProcess(3)
+            }
             "block exit 0" -> install(exitCode = 0) { request ->
                 println("handling $request")
                 CountDownLatch(1).await()

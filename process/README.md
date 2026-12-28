@@ -102,10 +102,21 @@ handler:
 - A systemd service counts exit 143 as a failure, so either pass `exitCode = 0` or set `SuccessExitStatus=143` in its
   unit (add 129 and 130 as needed).
 
+**A code that depends on the cleanup:** return it from the handler of `exitOnShutdownRequest`:
+
+```kotlin
+exitOnShutdownRequest { if (server.saveSessions()) 0 else 3 }
+    .onError { println("shutdown requests are not handled: $it") }
+```
+
+- Do not call `exit` or `exitProcess` in a handler for this: natively that can block forever.
+- All else is as for `onShutdownRequest`, whose one install per process it shares.
+- The code goes to the system as it is. Linux and macOS keep its low 8 bits, so 300 ends with 44.
+
 **A handler that throws** does not stop the exit. kern does not catch the throw: it is reported as an uncaught
 exception, to the thread's uncaught exception handler on the JVM, to your `setUnhandledExceptionHook` natively, or
-printed to standard error without one. The process then ends as the request would without a handler, since `exitCode`
-is used only when the handler returns.
+printed to standard error without one. The process then ends as the request would without a handler, since a
+code of yours is used only when the handler returns.
 
 [While a request is handled](docs/while-a-request-is-handled.md) covers what can happen while your handler runs, and
 [Requests that never reach your code](docs/requests-that-never-reach-your-code.md) what to check when a stop does
@@ -261,6 +272,7 @@ function, or take a `ShutdownSource`, whose members are
 
 ```kotlin
 fun onShutdownRequest(exitCode: Int? = null, handler: (ShutdownRequest) -> Unit): Result<Unit, ShutdownError>
+fun exitOnShutdownRequest(handler: (ShutdownRequest) -> Int): Result<Unit, ShutdownError>
 fun stopOnShutdownRequest(exitCode: Int? = null): Result<ShutdownStop, ShutdownError>
 ```
 
@@ -273,6 +285,9 @@ class WithExitCode(private val source: ShutdownSource, private val code: Int) : 
         handler: (ShutdownRequest) -> Unit,
     ): Result<Unit, ShutdownError> = source.onShutdownRequest(exitCode ?: code, handler)
 
+    override fun exitOnShutdownRequest(handler: (ShutdownRequest) -> Int): Result<Unit, ShutdownError> =
+        source.exitOnShutdownRequest(handler)
+
     override fun stopOnShutdownRequest(exitCode: Int?): Result<ShutdownStop, ShutdownError> =
         source.stopOnShutdownRequest(exitCode ?: code)
 }
@@ -284,8 +299,8 @@ A wrapper with a code outside 0..255 makes the library's install call answer `Sh
 
 ## Errors
 
-`onShutdownRequest` returns a `Result<Unit, ShutdownError>`. `stopOnShutdownRequest` returns a
-`Result<ShutdownStop, ShutdownError>`. Installing is all or nothing: on an error nothing stays installed.
+`onShutdownRequest` and `exitOnShutdownRequest` return a `Result<Unit, ShutdownError>`. `stopOnShutdownRequest` returns
+a `Result<ShutdownStop, ShutdownError>`. Installing is all or nothing: on an error nothing stays installed.
 
 | `ShutdownError` | when |
 |---|---|

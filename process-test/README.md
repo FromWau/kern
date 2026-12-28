@@ -99,15 +99,15 @@ fun `a terminate request stops the server`() {
 |---|---|
 | `installed` | whether a handler or a stop is installed |
 | `stopOnShutdownRequest(exitCode)` | returns a `ShutdownStop` that the first request sets |
+| `exitOnShutdownRequest(handler)` | installs a handler whose result becomes `exitCode` |
 | `request(request)` | the first request runs the handler or sets the stop; what the handler throws reaches you |
 | `exitCode` | null until a request arrives, then the code the process would end with |
 | `failWith(error)` | makes the next install return `error` |
 
 - `request`: a later request only records its code, as the process would end at once.
-- `exitCode` is the `exitCode` given at install, or the request's own. It is the request's own when the handler
+- `exitCode` is the `exitCode` given at install or returned by the handler, or the request's own. It is the request's own when the handler
   throws. A later request replaces it with its own code.
-- `failWith(error)` applies to the next `onShutdownRequest` or `stopOnShutdownRequest` that is not
-  `AlreadyInstalled`. That call returns `error` and installs nothing. The call after it installs as usual.
+- `failWith(error)` applies to the next install that is not `AlreadyInstalled`. That call returns `error` and installs nothing. The call after it installs as usual.
 
 The fake follows the real rules:
 

@@ -305,6 +305,33 @@ class ShutdownSignalsTest {
     }
 
     @Test
+    fun `a code the handler returns is the exit code`() {
+        val child = NativeChild.start("returns 3")
+        child.signal(SIGTERM)
+
+        val exit = child.finish()
+        assertEquals(3, exit.code, exit.toString())
+    }
+
+    @Test
+    fun `a handler that returns minus one exits 255 as exit does`() {
+        val child = NativeChild.start("returns -1")
+        child.signal(SIGTERM)
+
+        val exit = child.finish()
+        assertEquals(255, exit.code, exit.toString())
+    }
+
+    @Test
+    fun `a code the handler returns wins over an exit of main that waits for it`() {
+        val child = NativeChild.start("returns 5 during main's exit")
+        child.signal(SIGTERM)
+
+        val exit = child.finish()
+        assertEquals(5, exit.code, exit.toString())
+    }
+
+    @Test
     fun aSecondRequestEndsByItsOwnSignalEvenWithAnExitCodeGivenAtInstall() {
         val child = NativeChild.start("block exit 0")
         child.signal(SIGTERM)

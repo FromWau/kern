@@ -43,8 +43,8 @@ public class FakeShutdownSource : ShutdownSource {
     public val installed: Boolean get() = installation.load() != null
 
     /**
-     * The code the process would have exited with: null until a request arrives, then the `exitCode` given at install,
-     * or without one the request's [ShutdownRequest.exitCode]. A handler that throws leaves the request's own code, as
+     * The code the process would have exited with: null until a request arrives, then the `exitCode` given at install
+     * or returned by the handler, or without one the request's [ShutdownRequest.exitCode]. A handler that throws leaves the request's own code, as
      * the real one does. A later request replaces it with its own code, as a second request ends the process with
      * that code.
      */
@@ -59,14 +59,30 @@ public class FakeShutdownSource : ShutdownSource {
     override fun onShutdownRequest(
         exitCode: Int?,
         handler: (ShutdownRequest) -> Unit,
-    ): EmptyResult<ShutdownError> = install(Installation(exitCode, handler))
+    ): EmptyResult<ShutdownError> = install(
+        Installation(exitCode) { request ->
+            handler(request)
+            null
+        },
+    )
+
+    /**
+     * Installs [handler], or answers as [onShutdownRequest] does. [exitCode] is what [handler] returned, as it returned
+     * it, though Linux and macOS keep only the low 8 bits. While it runs, [exitCode] is the request's own.
+     */
+    override fun exitOnShutdownRequest(handler: (ShutdownRequest) -> Int): EmptyResult<ShutdownError> =
+        install(Installation(exitCode = null, handler))
 
     /**
      * Installs a stop that [request] sets, or answers as [onShutdownRequest] does.
      */
     override fun stopOnShutdownRequest(exitCode: Int?): Result<ShutdownStop, ShutdownError> {
         val stop = FakeStop()
-        return install(Installation(exitCode, stop.received::store)).map { stop }
+        val installing = Installation(exitCode) { request ->
+            stop.received.store(request)
+            null
+        }
+        return install(installing).map { stop }
     }
 
     private fun install(installing: Installation): EmptyResult<ShutdownError> {
@@ -78,7 +94,7 @@ public class FakeShutdownSource : ShutdownSource {
     }
 
     /**
-     * Makes the next [onShutdownRequest] or [stopOnShutdownRequest] that is not [ShutdownError.AlreadyInstalled] return
+     * Makes the next install that is not [ShutdownError.AlreadyInstalled] return
      * [error] and install nothing; the call after it installs as usual.
      */
     public fun failWith(error: ShutdownError) {
@@ -100,17 +116,20 @@ public class FakeShutdownSource : ShutdownSource {
         // Never over the code of a later request, which may be here already.
         val _ = exit.compareAndSet(null, own)
         try {
-            installation?.onRequest?.invoke(request)
+            val returned = installation?.onRequest?.invoke(request)
+            if (returned != null) {
+                val _ = exit.compareAndSet(own, Exit(returned))
+            }
         } catch (e: Throwable) {
             val _ = exit.compareAndSet(own, Exit(request.exitCode))
             throw e
         }
     }
 
-    /** The one handler or stop of this source, and the code it was installed with. */
+    /** The one handler or stop of this source, the code it was installed with, and what returns a later one. */
     private class Installation(
         val exitCode: Int?,
-        val onRequest: (ShutdownRequest) -> Unit,
+        val onRequest: (ShutdownRequest) -> Int?,
     )
 
     /** An object of its own for each request, so that one can tell whether the code is still the one it set. */

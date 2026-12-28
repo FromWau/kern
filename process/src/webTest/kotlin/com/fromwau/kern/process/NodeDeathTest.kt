@@ -22,6 +22,10 @@ class NodeDeathNodeTest {
         assertEquals("exit 7: handled Terminate, exit listener", childDeath("handleWithCode"))
 
     @Test
+    fun `a code the handler returns is the exit code`() =
+        assertEquals("exit 3: handled Terminate, exit listener", childDeath("handleReturningCode"))
+
+    @Test
     fun `a handler that throws still ends the process by the signal`() =
         assertEquals(death("SIGTERM", 143, "exit listener"), childDeath("throw"))
 
@@ -59,10 +63,16 @@ class NodeDeathChildNodeTest {
         when (mode) {
             "handle" -> install(exitCode = null, handler)
             "handleWithCode" -> install(exitCode = 7, handler)
+            "handleReturningCode" -> check(
+                exitOnShutdownRequest { request ->
+                    handler(request)
+                    3
+                }.isSuccess(),
+            )
             "throw" -> install(exitCode = null) { error("a bug in the handler") }
         }
         when (mode) {
-            "handle", "handleWithCode", "throw" -> {
+            "handle", "handleWithCode", "handleReturningCode", "throw" -> {
                 onExit { say("exit listener") }
                 emit("SIGTERM")
             }

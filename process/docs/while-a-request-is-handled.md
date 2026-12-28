@@ -17,7 +17,7 @@ process is already exiting.
 when the handler takes too long. After their own stop timeout they send `SIGKILL`, which ends the process without
 warning. Give your drain a deadline shorter than theirs.
 
-**Do not call `exitProcess` in the handler.**
+**Do not call `exitProcess` in the handler.** For a code of your own, return it from `exitOnShutdownRequest`.
 
 - Natively, when `main` has returned or is exiting, that call blocks forever. The C library's exit already under way
   holds the lock it needs.

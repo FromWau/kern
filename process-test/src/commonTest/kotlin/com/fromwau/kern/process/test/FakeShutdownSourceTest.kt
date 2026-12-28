@@ -34,6 +34,35 @@ class FakeShutdownSourceTest {
     }
 
     @Test
+    fun `the code a handler returns is the exit code`() {
+        val source = FakeShutdownSource()
+        var during: Int? = null
+
+        val installed = source.exitOnShutdownRequest {
+            during = source.exitCode
+            3
+        }
+        source.request(ShutdownRequest.Terminate)
+
+        assertEquals<EmptyResult<ShutdownError>>(Ok(Unit), installed)
+        assertEquals(143, during)
+        assertEquals(3, source.exitCode)
+    }
+
+    @Test
+    fun `the code a handler returns does not replace the code of a second request`() {
+        val source = FakeShutdownSource()
+        val _ = source.exitOnShutdownRequest {
+            source.request(ShutdownRequest.Hangup)
+            3
+        }
+
+        source.request(ShutdownRequest.Terminate)
+
+        assertEquals(129, source.exitCode)
+    }
+
+    @Test
     fun aSecondInstallIsAlreadyInstalled() {
         val source = FakeShutdownSource()
 

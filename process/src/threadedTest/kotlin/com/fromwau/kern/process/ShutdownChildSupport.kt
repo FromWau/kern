@@ -14,6 +14,12 @@ internal fun installStop(exitCode: Int?): ShutdownStop {
     return checkNotNull(installed.getOrNull()) { "not installed: $installed" }
 }
 
+/** Installs [handler], which returns the exit code, failing the child when it cannot. */
+internal fun installExiting(handler: (ShutdownRequest) -> Int) {
+    val installed = exitOnShutdownRequest(handler)
+    check(installed.isSuccess()) { "not installed: $installed" }
+}
+
 /** Installs [handler], failing the child when it cannot. */
 internal fun install(
     exitCode: Int? = null,

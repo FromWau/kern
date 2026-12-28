@@ -126,7 +126,15 @@ With no time, as in `close(Duration.ZERO)`, it drops what is queued before it re
 - never lost an entry since it was added,
 - closed cleanly.
 
-So its result alone can decide an exit status. Dropping an entry is a failure,
+So its result alone can decide an exit status. For a stop signal, return the status from the handler of
+[`kern:process`](../../process/README.md#stopping-a-server)'s `exitOnShutdownRequest`:
+
+```kotlin
+exitOnShutdownRequest { if (Log.close(4.seconds).isError()) 3 else 0 }
+    .onError { error -> Log.tag("App").w(error) { "stop signals are not handled" } }
+```
+
+Dropping an entry is a failure,
 [whatever dropped it](failures.md#watching-a-sinks-health), an earlier close that ran out of time included. A sink you
 removed with `configure` counts too, after it was closed, when it dropped entries or its close failed.
 

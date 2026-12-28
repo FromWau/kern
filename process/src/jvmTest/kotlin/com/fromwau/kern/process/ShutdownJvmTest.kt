@@ -247,6 +247,33 @@ class ShutdownJvmTest {
     }
 
     @Test
+    fun `a code the handler returns is the exit code`() {
+        val child = Child.start("returns 3")
+        child.signal("TERM")
+
+        val exit = child.finish()
+        assertEquals(3, exit.code, exit.toString())
+    }
+
+    @Test
+    fun `a handler that returns minus one exits 255 as exit does`() {
+        val child = Child.start("returns -1")
+        child.signal("TERM")
+
+        val exit = child.finish()
+        assertEquals(255, exit.code, exit.toString())
+    }
+
+    @Test
+    fun `a code the handler returns wins over an exit of main that waits for it`() {
+        val child = Child.start("returns 5 during main's exit")
+        child.signal("TERM")
+
+        val exit = child.finish()
+        assertEquals(5, exit.code, exit.toString())
+    }
+
+    @Test
     fun `a second request exits with its own code even with an exitCode given at install`() {
         val child = Child.start("block exit 0")
         child.signal("TERM")

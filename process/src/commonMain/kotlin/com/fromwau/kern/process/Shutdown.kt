@@ -110,7 +110,7 @@ private val installation = Installation(::installShutdownHandler, ::installShutd
  *
  * Without a handler a request ends a native process and Node by its signal, so its parent sees a death by that signal,
  * and the JVM and Windows exit with its [ShutdownRequest.exitCode]. kern ends the process the same way unless you pass
- * [exitCode].
+ * [exitCode]. For a code that depends on how the cleanup went, use [exitOnShutdownRequest].
  *
  * @param exitCode the code the process exits with when [handler] returns, in 0..255. Pass 0 for a service manager
  *   that counts 143 as a failure. A handler that throws, and a second request, still end the process as the request
@@ -131,6 +131,24 @@ public fun onShutdownRequest(
     exitCode: Int? = null,
     handler: (ShutdownRequest) -> Unit,
 ): EmptyResult<ShutdownError> = installation.install(exitCode, handler)
+
+/**
+ * Installs [handler] as [onShutdownRequest] does, and exits with the code [handler] returns. For a code that is known
+ * only once the cleanup is done:
+ *
+ * ```kotlin
+ * exitOnShutdownRequest { if (server.stop()) 0 else 3 }
+ *     .onError { println("shutdown requests are not handled: $it") }
+ * ```
+ *
+ * @param handler runs as the one of [onShutdownRequest] does, and all that is said there holds. The code goes to the
+ *   system as [exit] gives it: Linux and macOS keep its low 8 bits, so 300 ends with 44. When it throws, the process
+ *   ends as the request would without a handler.
+ * @return as [onShutdownRequest], whose one install per process it shares, but never
+ *   [ShutdownError.ExitCodeOutOfRange].
+ */
+public fun exitOnShutdownRequest(handler: (ShutdownRequest) -> Int): EmptyResult<ShutdownError> =
+    installation.installExiting(handler)
 
 /**
  * Records the first shutdown request instead of running a handler: your code polls [ShutdownStop.requested] and
@@ -186,11 +204,17 @@ public interface ShutdownSource {
         handler: (ShutdownRequest) -> Unit,
     ): EmptyResult<ShutdownError>
 
+    /**
+     * Installs [handler], which returns the exit code, as the top-level
+     * [com.fromwau.kern.process.exitOnShutdownRequest] does.
+     */
+    public fun exitOnShutdownRequest(handler: (ShutdownRequest) -> Int): EmptyResult<ShutdownError>
+
     /** Records the first request as the top-level [com.fromwau.kern.process.stopOnShutdownRequest] does. */
     public fun stopOnShutdownRequest(exitCode: Int? = null): Result<ShutdownStop, ShutdownError>
 }
 
-/** The process's own shutdown requests, the ones the top-level [onShutdownRequest] and [stopOnShutdownRequest] use. */
+/** The process's own shutdown requests, the ones the top-level functions use. */
 public fun systemShutdownSource(): ShutdownSource = systemSource
 
 private val systemSource: ShutdownSource = object : ShutdownSource {
@@ -198,6 +222,9 @@ private val systemSource: ShutdownSource = object : ShutdownSource {
         exitCode: Int?,
         handler: (ShutdownRequest) -> Unit,
     ): EmptyResult<ShutdownError> = com.fromwau.kern.process.onShutdownRequest(exitCode, handler)
+
+    override fun exitOnShutdownRequest(handler: (ShutdownRequest) -> Int): EmptyResult<ShutdownError> =
+        com.fromwau.kern.process.exitOnShutdownRequest(handler)
 
     override fun stopOnShutdownRequest(exitCode: Int?): Result<ShutdownStop, ShutdownError> =
         com.fromwau.kern.process.stopOnShutdownRequest(exitCode)
@@ -225,21 +252,26 @@ internal class Installation(
         exitCode: Int?,
         handler: (ShutdownRequest) -> Unit,
     ): EmptyResult<ShutdownError> = guarded(exitCode) {
-        installHandler { request -> if (runHandler(handler, request)) exitCode else null }
+        installHandler { request ->
+            exitCodeOf {
+                handler(request)
+                exitCode
+            }
+        }
+    }
+
+    fun installExiting(handler: (ShutdownRequest) -> Int): EmptyResult<ShutdownError> = guarded(exitCode = null) {
+        installHandler { request -> exitCodeOf { handler(request) } }
     }
 
     fun stop(exitCode: Int?): Result<ShutdownStop, ShutdownError> = guarded(exitCode) { installStop(exitCode) }
 
-    /** Runs [handler]; true when it returned. */
-    private fun runHandler(
-        handler: (ShutdownRequest) -> Unit,
-        request: ShutdownRequest,
-    ): Boolean = try {
-        handler(request)
-        true
+    /** What [handling] gives, or null, to end as the request does, when it throws. */
+    private fun exitCodeOf(handling: () -> Int?): Int? = try {
+        handling()
     } catch (e: Throwable) {
         report(e)
-        false
+        null
     }
 
     private fun <T> guarded(

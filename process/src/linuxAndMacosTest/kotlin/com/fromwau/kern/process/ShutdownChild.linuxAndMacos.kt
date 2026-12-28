@@ -92,6 +92,19 @@ fun shutdownChildMain(args: Array<String>) {
             return
         }
         "handle exit 0" -> install(exitCode = 0) { request -> say("handled $request") }
+        "returns 3" -> installExiting { request ->
+            say("handled $request")
+            3
+        }
+        "returns -1" -> installExiting { -1 }
+        "returns 5 during main's exit" -> {
+            installExiting {
+                awaitMainExiting()
+                5
+            }
+            returnOnceHandling()
+            exitProcess(3)
+        }
         "block exit 0" -> install(exitCode = 0) { request ->
             say("handling $request")
             pause()
@@ -184,12 +197,22 @@ private fun handlerOutlastingMain(
     finish: () -> Unit,
 ) {
     install(exitCode) {
-        handlerStarted.store(true)
-        while (!mainExiting.load()) {
-            // Spins until the atexit hook below has run.
-        }
+        awaitMainExiting()
         finish()
     }
+    returnOnceHandling()
+}
+
+/** For a handler that must outlast main: returns once main has started exiting. */
+private fun awaitMainExiting() {
+    handlerStarted.store(true)
+    while (!mainExiting.load()) {
+        // Spins until the atexit hook of returnOnceHandling has run.
+    }
+}
+
+/** Says `ready`, and returns once a request has started a handler that calls [awaitMainExiting]. */
+private fun returnOnceHandling() {
     check(atexit(staticCFunction(::markMainExiting)) == 0) { "atexit failed" }
     say("ready")
     while (!handlerStarted.load()) {

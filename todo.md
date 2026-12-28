@@ -142,8 +142,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   `NoSpace` and `FileTooLarge` on the JVM, `ALWAYS` under `NO_COLOR`, the 300 ms of the command line recipe, masked
   throwables in Sentry, the oldest entries first in the one send on JS and Wasm.
 - To decide with the owner, one at a time (each a change of the public API or of behaviour):
-  - [ ] Q1. An exit code that is known only after `Log.close()`, on a stop signal: `onShutdownRequest` takes its
-    `exitCode` before the handler runs.
+  - [x] Q1. An exit code that is known only after `Log.close()`, on a stop signal: `onShutdownRequest` takes its
+    `exitCode` before the handler runs. **A** (2026-12-28): add `exitOnShutdownRequest { code }`, the rest stays. Built.
   - [ ] Q2. A close or flush that gives up for lack of progress, not on total time: 300 ms cost a slow reader 6,248 of
     75,604 lines.
   - [ ] Q3. A sink stuck in one call shows in `health`, such as `writingSince`.

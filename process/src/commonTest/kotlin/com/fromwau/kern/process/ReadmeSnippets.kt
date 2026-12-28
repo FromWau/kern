@@ -24,6 +24,8 @@ private fun countingUntilAShutdownRequestExitsZero() {
 private class Server {
     fun stop() = Unit
 
+    fun saveSessions() = true
+
     fun awaitTermination() = Unit
 }
 
@@ -34,6 +36,11 @@ private fun stoppingAServer() {
     onShutdownRequest { server.stop() }
         .onError { println("shutdown requests are not handled: $it") }
     server.awaitTermination()
+}
+
+private fun exitCodeAfterTheCleanup(server: Server) {
+    exitOnShutdownRequest { if (server.saveSessions()) 0 else 3 }
+        .onError { println("shutdown requests are not handled: $it") }
 }
 
 private fun handlingEveryError(server: Server) {
@@ -57,6 +64,9 @@ private class WithExitCode(private val source: ShutdownSource, private val code:
         exitCode: Int?,
         handler: (ShutdownRequest) -> Unit,
     ): Result<Unit, ShutdownError> = source.onShutdownRequest(exitCode ?: code, handler)
+
+    override fun exitOnShutdownRequest(handler: (ShutdownRequest) -> Int): Result<Unit, ShutdownError> =
+        source.exitOnShutdownRequest(handler)
 
     override fun stopOnShutdownRequest(exitCode: Int?): Result<ShutdownStop, ShutdownError> =
         source.stopOnShutdownRequest(exitCode ?: code)

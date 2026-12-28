@@ -130,6 +130,32 @@ class InstallationTest {
         assertEquals(Err(ShutdownError.ExitCodeOutOfRange(256)), installation.stop(exitCode = 256))
     }
 
+    @Test
+    fun `a handler that returns the code gives it as it is`() {
+        for (code in listOf(0, 3, 300, -1)) {
+            assertEquals(code, exitCodeAfter(ShutdownRequest.Terminate) { it.installExiting { code } })
+        }
+    }
+
+    @Test
+    fun `a handler that returns the code but throws ends as the unhandled request would`() {
+        val reported = mutableListOf<Throwable>()
+        val thrown = IllegalStateException("handler")
+
+        assertNull(exitCodeAfter(ShutdownRequest.Terminate, reported::add) { it.installExiting { throw thrown } })
+
+        assertEquals(listOf<Throwable>(thrown), reported)
+    }
+
+    @Test
+    fun `a handler that returns the code shares the one install`() {
+        val installation = Installation(installHandler = { Ok(Unit) }, installStop = { fail("installed a stop") })
+
+        assertEquals<EmptyResult<ShutdownError>>(Ok(Unit), installation.installExiting { 0 })
+        assertEquals<EmptyResult<ShutdownError>>(Err(ShutdownError.AlreadyInstalled), installation.install(null) {})
+        assertEquals<EmptyResult<ShutdownError>>(Err(ShutdownError.AlreadyInstalled), installation.installExiting { 0 })
+    }
+
     private data class FixedStop(
         override val requested: Boolean = false,
         override val request: ShutdownRequest? = null,
@@ -140,6 +166,12 @@ class InstallationTest {
         request: ShutdownRequest,
         report: (Throwable) -> Unit = { fail("the handler threw", it) },
         handler: (ShutdownRequest) -> Unit = {},
+    ): Int? = exitCodeAfter(request, report) { it.install(exitCode, handler) }
+
+    private fun exitCodeAfter(
+        request: ShutdownRequest,
+        report: (Throwable) -> Unit = { fail("the handler threw", it) },
+        install: (Installation) -> EmptyResult<ShutdownError>,
     ): Int? {
         var onRequest: ((ShutdownRequest) -> Int?)? = null
         val installation = Installation(
@@ -150,7 +182,7 @@ class InstallationTest {
             },
             report = report,
         )
-        assertEquals<EmptyResult<ShutdownError>>(Ok(Unit), installation.install(exitCode, handler))
+        assertEquals<EmptyResult<ShutdownError>>(Ok(Unit), install(installation))
         return onRequest!!(request)
     }
 }

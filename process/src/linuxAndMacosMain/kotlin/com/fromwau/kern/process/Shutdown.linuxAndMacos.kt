@@ -42,7 +42,8 @@ private fun onSignal(signal: Int) {
     // Only reporting what the handler threw can throw here. Escaping this C callback would abort the process, so the
     // failure ends it by the request's signal instead, as a handler that throws does.
     val exitCode = try {
-        checkNotNull(handler.load())(request)
+        // The bits the system keeps, since a negative code tells the C side that there is none.
+        checkNotNull(handler.load())(request)?.and(0xFF)
     } catch (_: Throwable) {
         null
     }
