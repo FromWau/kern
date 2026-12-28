@@ -47,12 +47,14 @@ internal sealed interface Life {
 
         /**
          * Removed as the [removal]th removal of this handle: a write still failing past [deadline] gives up, and once
-         * no log call may send to the sink any more and the queue is empty, the worker closes it.
+         * no log call may send to the sink any more and the queue is empty, the worker closes it. Once one
+         * [hasGivenUp], every entry behind it is dropped without a call.
          */
         data class Draining(
             val removal: Long,
             val deadline: TimeMark,
             override val call: SinkCall?,
+            val hasGivenUp: Boolean = false,
         ) : Running
     }
 

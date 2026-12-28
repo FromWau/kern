@@ -218,7 +218,6 @@ public class InstalledSink internal constructor(
 
     // Touched by the worker alone, or by writeHere where that is on the same thread.
     private var droppingUntil: TimeMark? = null
-    private var gaveUpOn = -1L
     private var calledFrom: Set<InstalledSink> = emptySet()
     // When the last gap entry was written or rejected. One that failed otherwise goes first in the next write.
     private var lastGapSettled: TimeMark? = null
@@ -1579,7 +1578,7 @@ public class InstalledSink internal constructor(
 
     /** A removed sink still failing past its deadline: [batch] and everything queued behind it are dropped. */
     private fun giveUp(batch: Batch) {
-        gaveUpOn = lifeLock.withLock { (life as? Life.Running.Draining)?.removal ?: -1 }
+        val _ = lifeLock.withLock { (life as? Life.Running.Draining)?.let { moveTo(it.copy(hasGivenUp = true)) } }
         loseAll(batch, DropCause.CLOSED)
     }
 
@@ -1685,8 +1684,7 @@ public class InstalledSink internal constructor(
         return true
     }
 
-    private fun hasGivenUp(): Boolean =
-        gaveUpOn >= 0 && (currentLife as? Life.Running.Draining)?.removal == gaveUpOn
+    private fun hasGivenUp(): Boolean = (currentLife as? Life.Running.Draining)?.hasGivenUp == true
 
     private fun isDrainedAndRetired(): Boolean = lifeLock.withLock { isDrainedAndRetiredLocked() }
 
