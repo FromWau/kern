@@ -216,6 +216,10 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     **A2b: A** (owner, 2026-12-28). `configure` returns at once and the sink finishes on its own worker; when the
     timeout ends first, the logger lets go of it and reports once how many lines were lost. The same on every target.
   - [ ] A3 exact loss books (drops by cause, pending against lost per close, tables by name): 600 to 800 lines.
+    **A3: A** (owner, 2026-12-28). One count per sink and cause, the `Map<DropCause, Long>` that `health` already
+    shows, and the warning line, `flush` and `close` all read it. Gone: the split of a close into gave up and timed
+    out, the counts since the last report, and losses remembered for sinks removed earlier (reported once as they
+    close). Inside, one counter per cause that needs no memory to bump; the map is built when someone reads it.
   - [ ] A4 `SuspendingSink` out of the core: 500 to 600. A5 close extras (`idle`, closes from inside a sink, joined
     requests, `once`): 400 to 500. A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
     starts sends on JS: 300. A8 gap entries made simple: 600. A9 `fields` without waits across threads: 180.
