@@ -153,7 +153,9 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     their sum. Built.
   - [x] Q5. A filter that runs before the queue, so skipped entries take up no room (an audit sink kept 129 of 160).
     **C** (2026-12-28): no new API, as `level` and `tags` already filter there; the migration page says so.
-  - [ ] Q6. Standard error coloured on a JVM terminal under `AUTO`, at least on Linux.
+  - [x] Q6. Standard error coloured on a JVM terminal under `AUTO`. **A, and `isatty`** (2026-12-28): `kern:terminal`
+    asks each stream on its own on Linux by `/proc/self/fd`, and on macOS by `isatty` where native access is given.
+    Windows stays as it was. Built.
   - [ ] Q7. What goes out first when a web page closes, and how to hand it to `sendBeacon`.
   - [ ] Q8. Masking that keeps an exception's type and stack trace for Sentry.
   - [ ] Q9. Small: `fields` on `Logger`, a stable `entry.id`, a clock and dispatcher for virtual time, `entry.markers`,

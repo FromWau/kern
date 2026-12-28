@@ -12,8 +12,9 @@ the stream is a terminal, unless `NO_COLOR`, `FORCE_COLOR` and the rest say othe
 Each stream is asked on its own, so `app 2>err.log` stays plain while standard output is a terminal. `TEXT` is coloured,
 `JSON` is not, and [a format of your own](../README.md#a-format-of-your-own) is as you style it. A log file never is.
 
-**The JVM** can only ask whether stdin and stdout are both terminals, so there standard output is coloured only when
-stdin is a terminal too, and standard error only under `FORCE_COLOR`.
+**The JVM** asks each stream on its own on Linux, and on macOS with JDK 22 or newer and native access. Elsewhere it can
+only ask whether stdin and stdout are both terminals, so there standard output is coloured only when stdin is a terminal
+too, and standard error only under `FORCE_COLOR`.
 
 Console lines go to the process's own file descriptors, so `System.setOut` does not capture them. Test what you log with
 a [`TestSink`](../../logger-test/README.md).

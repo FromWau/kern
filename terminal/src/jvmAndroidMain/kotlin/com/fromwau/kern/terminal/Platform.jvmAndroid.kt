@@ -18,8 +18,7 @@ import kotlin.concurrent.getOrSet
 
 /**
  * Shared JVM/Android stdio; the platform actual supplies the probes for a terminal, which is all that differs per
- * platform. The JVM's one probe, [isTty], covers standard input too, and it has none for standard error. Standard input
- * is System.in, so a program that replaced it through System.setIn reads its replacement.
+ * platform. Standard input is System.in, so a program that replaced it through System.setIn reads its replacement.
  */
 internal fun jvmPlatformIo(
     isTty: () -> Boolean,

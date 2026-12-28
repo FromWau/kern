@@ -67,7 +67,14 @@ fun resolveColumns(env: (String) -> String?, detected: Int? = null): Int
 - **Your own escape codes.** An escape code you put inside a `String` piece yourself is written unchanged. That is
   the one way to write a code the palette does not have. `length` and padding count its characters like any other
   text.
-- **The JVM cannot ask about one stream.** The JDK's console probe is true only when stdin and stdout
-  are both terminals, so `app < input.txt` prints plain text on the JVM though stdout is a terminal. `errAnsi` is
-  on there only when forced. Set `FORCE_COLOR=1` where that matters.
-- **How Linux native and Android ask.** Each stream is asked with `isatty`.
+- **How each stream is asked.** Native and Android ask with `isatty`. The JVM depends on the system:
+
+  | JVM on  | how it asks                                                                                     |
+  |---------|-------------------------------------------------------------------------------------------------|
+  | Linux   | each stream on its own, by where `/proc/self/fd` says it goes                                   |
+  | macOS   | each stream on its own with `isatty`, on JDK 22 or newer with `--enable-native-access=ALL-UNNAMED` |
+  | Windows, and macOS otherwise | stdin and stdout together                                                  |
+
+- **Where the JVM asks stdin and stdout together**, `app < input.txt` prints plain text though stdout is a terminal,
+  and `errAnsi` is on only when forced. Set `FORCE_COLOR=1` where that matters. kern does not call `isatty` without
+  native access, since the JDK would print a warning.
