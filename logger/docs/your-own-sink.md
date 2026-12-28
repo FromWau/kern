@@ -146,7 +146,9 @@ val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.
 - The entries you name are lost and counted, in `dropped` and in `Lost`. The others count as written. Name the very
   entries your sink was given, not copies: one that was not in the call does not count.
 - When the connection fails halfway, the whole batch is tried again. The server then gets some entries twice, as it can
-  after a timeout.
+  after a timeout. To let the server tell, give each entry an id in
+  [the sink's function](sinks.md#a-function-for-a-sinks-entries). It runs once per entry, so a retry sends the same id:
+  `ConfiguredSink(remote) { it.copy(fields = it.fields + ("id" to Uuid.random())) }`.
 - All of it is one call, so it has to fit into the sink's `timeout`. Where that is too short, use `batch = 1`: each
   entry is then a call of its own.
 
