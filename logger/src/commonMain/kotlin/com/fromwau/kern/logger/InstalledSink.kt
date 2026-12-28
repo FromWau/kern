@@ -1459,18 +1459,17 @@ public class InstalledSink internal constructor(
             if (lost.size < batch.size) recovered()
             if (lost.isNotEmpty()) giveUpInSink(lost)
             return true
-        } else {
-            when (onFailure) {
-                is SinkFailure.Retry ->
-                    if (drainingDeadline()?.hasPassedNow() == true) {
-                        giveUp(batch)
-                    } else if (!beginRetryWait(batch)) {
-                        return false
-                    }
-                is SinkFailure.Drop -> {
-                    droppingUntil = TimeSource.Monotonic.markNow() + onFailure.backoff
-                    loseFailed(batch, batch.entries, DropCause.FAILED)
+        }
+        when (onFailure) {
+            is SinkFailure.Retry ->
+                if (drainingDeadline()?.hasPassedNow() == true) {
+                    giveUp(batch)
+                } else if (!beginRetryWait(batch)) {
+                    return false
                 }
+            is SinkFailure.Drop -> {
+                droppingUntil = TimeSource.Monotonic.markNow() + onFailure.backoff
+                loseFailed(batch, batch.entries, DropCause.FAILED)
             }
         }
         giveUpInSink(batch)
