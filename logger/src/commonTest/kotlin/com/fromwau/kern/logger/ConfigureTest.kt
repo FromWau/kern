@@ -262,34 +262,6 @@ class ConfigureTest {
     }
 
     @Test
-    fun `a sink added back while Draining is Active again on the same handle`() = runTest {
-        // Past its retire timeout a removed sink gives up and closes, and adding it back makes a new handle.
-        val logger = testLogger(retireTimeout = 10.seconds)
-        val failing = atomic(true)
-        val sink = Recorder(
-            name = "returning",
-            onFailure = SinkFailure.Retry(backoff = 5.milliseconds),
-            failWith = { _, _ -> if (failing.value) refused else null },
-        )
-        val first = logger.addOrFail(sink)
-        logger.tag("app").i { "queued" }
-        eventually { sink.attempts >= 1 }
-        logger.removeOrFail(sink)
-        assertEquals(SinkState.Draining, first.state.value)
-
-        val second = logger.addOrFail(sink)
-        assertSame(first, second)
-        assertEquals(SinkState.Active, second.state.value)
-
-        failing.value = false
-        // A write that read the flag before it flipped can still fail, and a flush waiting then gives up on it.
-        eventually { sink.messages == listOf("queued") }
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
-        assertEquals(SinkState.Active, second.state.value)
-        assertEquals(0, sink.closes)
-    }
-
-    @Test
     fun `a name is free in the same change that removes its sink`() = runTest {
         val old = Recorder("app")
         val new = Recorder("app")
@@ -378,21 +350,6 @@ class ConfigureTest {
         val installed = logger.addOrFail(Recorder("shown"))
 
         assertEquals("InstalledSink(name=shown, state=Active, queued=0)", installed.toString())
-    }
-
-    @Test
-    fun `a name whose sinks fail to close again and again keeps the first errors alone`() = runTest {
-        val errors = List(40) { SinkError.Dropped(Thrown(IllegalStateException("close $it"))) }
-        errors.forEach { error ->
-            val sink = object : LogSink by Recorder("file") {
-                override fun close(): EmptyResult<SinkError> = Err(error)
-            }
-            val installed = logger.addOrFail(sink)
-            logger.removeOrFail(sink)
-            eventually { installed.isDone && logger.draining.value.isEmpty() }
-        }
-
-        assertEquals(Err(CloseError(mapOf("file" to errors.take(16)))), logger.awaitClosed())
     }
 
     @Test

@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.terminal.Stream
@@ -49,6 +50,20 @@ class HandoverNodeTest {
         }
     }
 
+    /** How many dropped entries each warning written so far tells of. */
+    private val warnings = mutableListOf<Long>()
+
+    private fun noteWarning(entry: LogEntry) {
+        if (entry.tag == INTERNAL_TAG) warnings += entry.fields[DROPPED_FIELD] as Long
+    }
+
+    private inner class Noting(private val inner: LogSink) : LogSink by inner {
+        override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> {
+            noteWarning(entry)
+            return inner.write(entry, config)
+        }
+    }
+
     private fun held(name: String, count: Int) = Ok(Flushed.StillQueued(mapOf(name to Pending.TimedOut(count))))
 
     private val written = Ok(Flushed.FullyWritten)
@@ -89,26 +104,6 @@ class HandoverNodeTest {
         stdout.release()
 
         assertEquals<Any>(Ok(Unit), closed.await())
-    }
-
-    @Test
-    fun `a wait with an idle time goes on while Node answers for lines and ends once it does not`() = holding { stdout ->
-        val _ = logger.addOrFail(PlatformSink())
-        (1..8).forEach { log.i { "held $it" } }
-        val flushed = async {
-            measureTimedValue { logger.awaitFlushed(1.minutes, 600.milliseconds) }
-        }
-
-        repeat(6) {
-            realDelay(130.milliseconds)
-            // The line, and the empty write whose answer says that the line is out.
-            repeat(2) { stdout.releaseOne() }
-        }
-
-        (val left = value, val took = duration) = flushed.await()
-        assertEquals<Any>(held("platform", 2), left)
-        assertTrue(took > 1.seconds, "gave up after $took, while Node still answered")
-        assertTrue(took < 30.seconds, "waited $took")
     }
 
     @Test
@@ -167,11 +162,12 @@ class HandoverNodeTest {
 
         stdout.fail("EPIPE")
 
-        assertEquals<Any>(Err(FlushError.Lost(mapOf("platform" to 2), emptyMap())), logger.awaitFlushed())
+        val lost = SinkError.Lost(2, SinkError.Dropped(WriteError.BrokenPipe(Stream.Out)))
+        assertEquals<Any>(Err(FlushError.Lost(mapOf("platform" to lost), emptyMap())), logger.awaitFlushed())
         val health = installed.health.value
         assertEquals(2, health.dropped)
         assertEquals(SinkError.Dropped(WriteError.BrokenPipe(Stream.Out)), health.lastError)
-        assertEquals<Any>(installed.closeFailed(SinkError.Lost(2)), logger.awaitClosed())
+        assertEquals<Any>(installed.closeFailed(lost), logger.awaitClosed())
         assertEquals(
             listOf("kern.logger: sink \"platform\" lost lines it had taken: Dropped(error=BrokenPipe(stream=Out))"),
             reports,
@@ -188,24 +184,29 @@ class HandoverNodeTest {
 
         stdout.fail("EPIPE")
 
-        assertEquals<Any>(removed.closeFailed(SinkError.Lost(1)), logger.awaitClosed())
-        assertEquals<Any>(removed.closeFailed(SinkError.Lost(1)), logger.awaitClosed())
+        eventually { removed.health.value.dropped == 1L }
+        assertEquals(
+            listOf("kern.logger: sink \"platform\" lost lines it had taken: Dropped(error=BrokenPipe(stream=Out))"),
+            reports,
+        )
+        assertEquals<Any>(Ok(Unit), logger.awaitClosed())
     }
 
     @Test
     fun `a warning about dropped entries that Node could not write is no loss and comes again`() = holding { stdout ->
         val stderr = HeldStream(stdout = false)
         try {
-            val installed = logger.addOrFail(PlatformSink())
+            val installed = logger.addOrFail(Noting(PlatformSink()))
             installed.lose(4)
             log.i { "after" }
-            assertEquals<Any>(Err(FlushError.Lost(mapOf("platform" to 4), emptyMap())), logger.flush())
+            assertEquals<Any>(Err(FlushError.Lost(mapOf("platform" to SinkError.Lost(4)), emptyMap())), logger.flush())
 
             stdout.release()
             stderr.fail("EPIPE")
 
-            assertEquals<Any>(written, logger.awaitFlushed())
-            assertEquals(4, installed.pendingGap)
+            val _ = logger.awaitFlushed()
+            val _ = logger.awaitClosed()
+            assertEquals(listOf(4L, 4L), warnings)
         } finally {
             stderr.release()
         }
@@ -237,7 +238,10 @@ class HandoverNodeTest {
         log.i { "refused" }
         val _ = logger.flush()
 
-        assertEquals<Any>(installed.closeFailed(SinkError.TimedOut(2)), logger.awaitClosed(Duration.ZERO))
+        assertEquals<Any>(
+            installed.closeFailed(SinkError.TimedOut(2), SinkError.Lost(1, refused)),
+            logger.awaitClosed(Duration.ZERO),
+        )
         assertEquals(1, installed.health.value.dropped)
     }
 
@@ -245,22 +249,23 @@ class HandoverNodeTest {
     private fun throughPlatformSink(name: String, andThen: suspend () -> Unit = {}): LogSink {
         val inner = PlatformSink()
         return SuspendingSink(name, gather = 1.minutes) { entries, config ->
-            entries.forEach { val _ = inner.write(it, config) }
+            entries.forEach {
+                noteWarning(it)
+                val _ = inner.write(it, config)
+            }
             andThen()
             Ok(Unit)
         }
     }
 
     @Test
-    fun `a removed sink leaves draining once it is closed though Node holds its lines`() = holding { stdout ->
+    fun `a removed sink is closed though Node holds its lines`() = holding { stdout ->
         val removed = logger.addOrFail(PlatformSink())
         log.i { "held" }
         assertEquals(written, logger.flush())
         logger.removeOrFail(removed.sink)
 
         eventually { removed.state.value == SinkState.Done.Closed }
-        assertEquals(emptyList(), logger.draining.value)
-        assertEquals(emptyList(), logger.abandoned.value)
         assertEquals<Any>(held("platform", 1), logger.awaitFlushed(Duration.ZERO))
 
         stdout.release()
@@ -268,39 +273,19 @@ class HandoverNodeTest {
     }
 
     @Test
-    fun `an abandoned sink whose lines Node holds is listed as abandoned and only once`() = holding {
-        val mayEnd = CompletableDeferred<Unit>()
-        val logger = testLogger(retireTimeout = 50.milliseconds)
-        // Every call has taken an hour as it begins, so the removal finds this one hanging at once.
-        val anHourAgo = object : TimeSource {
-            override fun markNow(): TimeMark = TimeSource.Monotonic.markNow() - 1.hours
-        }
-        logger.callClock.store(anHourAgo)
-        val removed = logger.addOrFail(throughPlatformSink("stuck") { withContext(NonCancellable) { mayEnd.await() } })
-        logger.tag("app").i { "held" }
-        val _ = logger.flush()
-        logger.removeOrFail(removed.sink)
-        eventually { removed.state.value == SinkState.Done.Abandoned }
-
-        repeat(4) { val _ = logger.flush() }
-
-        assertEquals(listOf(removed), logger.abandoned.value)
-        assertEquals(emptyList(), logger.draining.value)
-        val _ = mayEnd.complete(Unit)
-        eventually { logger.abandoned.value.isEmpty() }
-    }
-
-    @Test
     fun `a warning Node could not write is no loss of a suspending sink either`() = holding(stdout = false) { stderr ->
         val installed = logger.addOrFail(throughPlatformSink("remote"))
         installed.lose(2)
         log.w { "after" }
-        assertEquals<Any>(Err(FlushError.Lost(mapOf("remote" to 2), emptyMap())), logger.flush())
+        val flushed = async { logger.awaitFlushed() }
+        eventually { warnings == listOf(2L) }
 
         stderr.fail("EPIPE")
 
+        val lost = SinkError.Lost(3, SinkError.Dropped(WriteError.BrokenPipe(Stream.Err)))
+        assertEquals<Any>(Err(FlushError.Lost(mapOf("remote" to lost), emptyMap())), flushed.await())
         assertEquals(3, installed.health.value.dropped)
-        assertEquals(3, installed.pendingGap)
-        assertEquals<Any>(Err(FlushError.Lost(mapOf("remote" to 1), emptyMap())), logger.awaitFlushed())
+        val _ = logger.awaitClosed()
+        assertEquals(listOf(2L, 3L), warnings)
     }
 }

@@ -171,14 +171,27 @@ class SinkCoreTest {
         assertEquals(Phase.Retrying(failing.batch, clock.markNow() + 1.seconds, failures = 1), sink.core.phase)
     }
 
+    /** The transform left nothing of it. */
+    private fun Call.Write.leftOut(): Call.Write = also { it.batch.transformedTo(emptyList()) }
+
+    @Test
+    fun `a batch whose warning took the time of a close is lost to it and the sink closed again`() {
+        val sink = Sink()
+        sink.closed()
+        val call = sink.writing()
+
+        assertEquals(lost(call, DropCause.CLOSED, then = Todo.Ask), sink.tell(Action.Skipped(call)))
+        assertEquals(SinkCore(), sink.core)
+    }
+
     @Test
     fun `a batch nothing of was written leaves an open sink open and a closed one closed`() {
         val sink = Sink()
-        assertEquals(Todo.Ask, sink.tell(Action.Skipped(sink.writing())))
+        assertEquals(Todo.Ask, sink.tell(Action.Skipped(sink.writing().leftOut())))
         assertEquals(SinkCore(), sink.core)
 
         sink.closed(offline)
-        assertEquals(Todo.Ask, sink.tell(Action.Skipped(sink.writing())))
+        assertEquals(Todo.Ask, sink.tell(Action.Skipped(sink.writing().leftOut())))
         assertEquals(closed(offline), sink.core)
         assertEquals(Todo.Done, sink.closeWithin(5.seconds))
     }
@@ -187,7 +200,7 @@ class SinkCoreTest {
     fun `a close that comes while a closed sink skips a batch makes no call`() {
         val sink = Sink()
         sink.closed(offline)
-        val call = sink.writing()
+        val call = sink.writing().leftOut()
         val _ = sink.closeWithin(5.seconds)
 
         val _ = sink.tell(Action.Skipped(call))

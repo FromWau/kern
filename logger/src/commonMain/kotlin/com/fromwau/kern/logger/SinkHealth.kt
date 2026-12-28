@@ -48,9 +48,8 @@ public enum class DropCause {
     NO_ROOM,
 
     /**
-     * Anything else: a [ConfiguredSink.transform] that threw, a log call that found the stack or the memory full, a
-     * worker that failed between two calls into the sink, or lines a `FileSink` could not put back after its file was
-     * deleted.
+     * Anything else: a [ConfiguredSink.transform] that threw, or lines a `FileSink` could not put back after its file
+     * was deleted.
      */
     OTHER,
 }

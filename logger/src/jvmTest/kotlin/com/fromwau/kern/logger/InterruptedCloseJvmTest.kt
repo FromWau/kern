@@ -202,7 +202,7 @@ class InterruptedCloseJvmTest {
         assertEquals(Ok(Unit), logger.close())
         assertEquals(Ok(Unit), installed.close())
 
-        assertEquals(3, threads.size)
+        assertEquals(2, threads.size)
         assertFalse(Thread.currentThread() in threads)
     }
 }

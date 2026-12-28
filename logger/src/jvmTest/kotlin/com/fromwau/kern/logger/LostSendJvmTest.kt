@@ -75,7 +75,7 @@ class LostSendJvmTest {
         assertEquals(queued, logger.awaitFlushed(timeout))
         val closed = logger.close(timeout)
 
-        assertEquals(Err(CloseError(mapOf(remote.sink.name to listOf(SinkError.TimedOut(2))))), closed)
+        assertEquals(installed.closeFailed(SinkError.TimedOut(2), SinkError.Lost(1)), closed)
         assertTrue(start.elapsedNow() < 5.seconds, "took ${start.elapsedNow()}")
         assertEquals(1, remote.sent.size)
         assertEquals(1, installed.queued)
@@ -95,6 +95,7 @@ class LostSendJvmTest {
 
         eventually { fresh.landed == listOf("after") }
         eventually { installed.state.value == SinkState.Done.Abandoned }
-        assertEquals(Err(FlushError.Lost(mapOf(fresh.sink.name to 1L), emptyMap())), logger.awaitFlushed())
+        assertEquals(1, installed.health.value.dropped)
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
     }
 }

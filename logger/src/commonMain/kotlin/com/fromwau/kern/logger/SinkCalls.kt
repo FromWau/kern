@@ -6,6 +6,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.errorOrNull
+import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.ContinuationInterceptor
@@ -15,10 +16,29 @@ import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * The most entries a [BatchSink] gets in one call: enough that a backlog costs a file one append per few hundred
+ * lines, few enough that a failed append retries or drops a bounded amount.
+ */
+internal const val MAX_BATCH = 256
+
+/**
+ * How many different throws one sink reports from each [ThrowSource], and one [FieldsBlock] from its runs; past that
+ * they only flood the others.
+ */
+internal const val MAX_THROW_REPORTS = 64
+
+/** What of a sink threw, each with reports of its own, so that no other's many throws keep one unsaid. */
+internal enum class ThrowSource { RENDERING, TRANSFORM, TRANSFORMED_FIELDS, GIVEN_UP }
+
+/** The entry written to stand for [gap]. */
+internal class GapEntry(val gap: Gap, val entry: LogEntry)
 
 /** How often a warning about dropped entries goes into a sink at most, but for the one before a close. */
 private val WARNING_INTERVAL = 1.seconds
@@ -42,6 +62,10 @@ internal class SinkCalls(
 
     /** The settings and the transform in force, which a call looks up as it begins and configure may replace then. */
     val configured = AtomicReference(configured)
+
+    // The warning in the write of a BatchSink that failed last, to go with the same batch again: a sink that wrote a
+    // part of them knows them by identity. Of the worker alone.
+    private var carried: Carried? = null
 
     // When a warning last went in or was rejected. Of the worker alone.
     private var warnedAt: ComparableTimeMark? = null
@@ -76,8 +100,14 @@ internal class SinkCalls(
     /** Tells a [BatchSink] what it is not handed again. Not to be called during another call into it. */
     fun tellGivenUp() {
         if (batches == null) return
-        tellGivenUp(books.takeGivenUp())
+        val entries = books.takeGivenUp()
+        val warning = carried?.takeUnless { books.isInHand(it.batch) } ?: return tellGivenUp(entries)
+        carried = null
+        tellGivenUp(entries)
+        tellGivenUp(listOf(warning.warning.entry))
     }
+
+    private class Carried(val batch: Batch, val warning: GapEntry)
 
     /** Reports what [source] threw, unless it threw one of that class before, for the same [key]. */
     fun threw(source: ThrowSource, message: String, thrown: Throwable, key: String = "") {
@@ -86,16 +116,21 @@ internal class SinkCalls(
 
     private inline fun writing(call: Call.Write, hand: (List<LogEntry>) -> SinkError?): Action {
         if (!call.batch.isTransformed && !transform(call) || call.batch.size == 0) return Action.Skipped(call)
-        return Action.Returned(call, resultOf(attempt(call, hand)), spread = Random.nextDouble())
+        return attempt(call, hand)
     }
 
+    private fun returned(call: Call.Write, error: SinkError?) =
+        Action.Returned(call, resultOf(error), spread = Random.nextDouble())
+
     /** Has [hand] write the batch of [call], and before it the warning if one is due, in the same call if it can. */
-    private inline fun attempt(call: Call.Write, hand: (List<LogEntry>) -> SinkError?): SinkError? {
+    private inline fun attempt(call: Call.Write, hand: (List<LogEntry>) -> SinkError?): Action {
         val entries = call.batch.entries
         val isDue = warnedAt?.let { it.elapsedNow() >= WARNING_INTERVAL } != false
-        val warning = (if (isDue) warning(call) else null) ?: return hand(entries)
+        val again = carried?.takeIf { it.batch === call.batch }?.warning
+        val warning = again ?: (if (isDue) warning(call) else null) ?: return returned(call, hand(entries))
         val isAlone = goesAlone(entries.size)
         val error = hand(if (isAlone) listOf(warning.entry) else listOf(warning.entry) + entries)
+        carried = if (isFailed(error) && batches != null) Carried(call.batch, warning) else null
         warned(warning, error)
         val goesOn = when (error) {
             null -> isAlone
@@ -103,7 +138,8 @@ internal class SinkCalls(
             is SinkError.Rejected -> isAlone || error.entries == null
             else -> false
         }
-        return if (goesOn) hand(entries) else error
+        if (goesOn && books.isOutOfTime) return Action.Skipped(call)
+        return returned(call, if (goesOn) hand(entries) else error)
     }
 
     /** Whether a warning before [count] entries takes a call of its own. */
@@ -124,13 +160,16 @@ internal class SinkCalls(
             // After any write, a failed one included, which may have opened something.
             failures += listOf(closeSink(call), late)
         }
-        val failure = failures.firstOrNull { it != null && it !is SinkError.Rejected }
-        return Action.Returned(call, resultOf(failure), spread = 0.0)
+        return Action.Returned(call, resultOf(failures.firstNotNullOfOrNull { it }), spread = 0.0)
     }
 
     private inline fun warnAtClose(call: Call.Close, hand: (LogEntry) -> SinkError?): SinkError? {
         val warning = warning(call) ?: return null
-        return hand(warning.entry).also { warned(warning, it) }
+        val error = hand(warning.entry)
+        warned(warning, error)
+        if (isFailed(error)) tellGivenUp(listOf(warning.entry))
+        // A sink that takes no warnings closes well without one.
+        return error.takeIf { it !is SinkError.Rejected }
     }
 
     private fun warning(call: Call): GapEntry? = books.toTell(call)?.let { GapEntry(it, gapEntry(it)) }
@@ -141,10 +180,12 @@ internal class SinkCalls(
         if (error == null || error is SinkError.Rejected) warnedAt = TimeSource.Monotonic.markNow()
         if (error == null || error is SinkError.Rejected && !isRejected) {
             books.told(warning.gap)
-        } else if (batches != null) {
+        } else if (isRejected) {
             tellGivenUp(listOf(warning.entry))
         }
     }
+
+    private fun isFailed(error: SinkError?): Boolean = error != null && error !is SinkError.Rejected
 
     private fun tellGivenUp(entries: List<LogEntry>) {
         if (batches == null || entries.isEmpty()) return
@@ -179,8 +220,11 @@ internal class SinkCalls(
         return answered(call, entries.size) {
             // Not what withTimeoutOrNull returns, which is null too for a call that ends by itself after the time.
             var error: SinkError? = SinkError.Dropped(SendTimedOut(sink.timeout))
-            withContext(InsideSink(worker)) {
-                withTimeoutOrNull(sink.timeout) {
+            val inside = InsideSink(worker) { block -> host.inside(block) }
+            // The time around the rest: where its timer cannot be had, a scope around it would wait for it for ever.
+            withTimeoutOrNull(sink.timeout) {
+                withContext(inside) {
+                    inside.around = coroutineContext[Job]
                     error = sink.send(entries, config).errorOrNull().answerTo(entries)
                 }
             }
@@ -252,15 +296,25 @@ internal class SinkCalls(
         }
         return if (fields === entry.fields) entry else entry.copy(fields = fields)
     }
+}
 
-    /**
-     * [worker] with this thread inside the sink for each piece it runs of a call that suspends. In between, other code
-     * runs on the thread, whose log calls this sink must still get.
-     */
-    private inner class InsideSink(private val worker: CoroutineDispatcher) : CoroutineDispatcher() {
-        override fun dispatch(context: CoroutineContext, block: Runnable) =
-            worker.dispatch(context, Runnable { host.inside { block.run() } })
-    }
+/**
+ * [worker] with this thread inside the sink, by [inside], for each piece it runs of a call that suspends. In between,
+ * other code runs on the thread, whose log calls this sink must still get.
+ */
+internal class InsideSink(
+    private val worker: CoroutineDispatcher,
+    private val inside: (() -> Unit) -> Unit,
+) : CoroutineDispatcher() {
+    /** The job of the worker's own scope around the sink's code; null until that runs. */
+    @Volatile
+    var around: Job? = null
+
+    /** Whether [job] is the worker's own, and not of a coroutine the sink started, which it may go on without. */
+    fun isAround(job: Job?): Boolean = around.let { it == null || it === job }
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) =
+        worker.dispatch(context, Runnable { inside { block.run() } })
 }
 
 private fun resultOf(error: SinkError?): EmptyResult<SinkError> = if (error == null) Ok(Unit) else Err(error)

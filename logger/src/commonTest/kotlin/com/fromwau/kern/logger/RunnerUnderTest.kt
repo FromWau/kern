@@ -18,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 internal class HostRecorder(private val onInside: () -> Unit = {}) : SinkHost {
     private val told = atomic(emptyList<String>())
     private val depth = atomic(0)
+    private val steps = atomic(0)
 
     /** Everything told, in order, but for writes that went well. */
     val events: List<String>
@@ -37,6 +38,19 @@ internal class HostRecorder(private val onInside: () -> Unit = {}) : SinkHost {
         }
     }
 
+    /** Whether some thread runs a step in which a flush or close is refused. */
+    val isStepping: Boolean
+        get() = steps.value > 0
+
+    override fun <T> stepping(step: () -> T): T {
+        val _ = steps.incrementAndGet()
+        try {
+            return step()
+        } finally {
+            val _ = steps.decrementAndGet()
+        }
+    }
+
     override fun wrote() = Unit
 
     override fun failed(error: SinkError, thrown: Throwable?) =
@@ -45,6 +59,8 @@ internal class HostRecorder(private val onInside: () -> Unit = {}) : SinkHost {
     override fun rejected(error: SinkError.Rejected) = tell("rejected: $error")
 
     override fun lost(loss: LossReport) = tell("lost: ${loss.says}")
+
+    override fun dropped() = Unit
 
     override fun threw(message: String, thrown: Throwable) = tell("$message: ${thrown.message}")
 

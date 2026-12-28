@@ -114,7 +114,10 @@ internal sealed interface Action {
         val spread: Double,
     ) : Action
 
-    /** [call] ended without a call into the sink, as its transform left nothing to write. */
+    /**
+     * [call] ended without a call into the sink: its transform left nothing to write, or the time to write was over,
+     * and then what its batch holds is lost.
+     */
     data class Skipped(val call: Call.Write) : Action
 
     /** A flush waits for the sink, so a retry is due at once. */
@@ -266,7 +269,10 @@ private fun SinkCore.returned(
 
 private fun SinkCore.skipped(call: Call.Write): Next =
     if (phase is Phase.Calling.Writing && phase.call === call) {
-        Next(copy(phase = phase.before), Todo.Ask)
+        val left = call.batch.entries
+        // With entries left it was late, after a warning that the sink wrote and that needs a close again.
+        Next(copy(phase = if (left.isEmpty()) phase.before else Phase.Between.Idle), Todo.Ask)
+            .losing(left, DropCause.CLOSED)
     } else {
         returnedLate(call)
     }

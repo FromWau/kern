@@ -2,18 +2,16 @@
 
 package com.fromwau.kern.logger
 
-import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
-import com.fromwau.kern.text.InternalKernApi
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
@@ -23,10 +21,12 @@ import kotlin.time.measureTime
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.update
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
@@ -35,35 +35,48 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** What reaches a sink late: log calls overtaken by a config change as they offer their entry, and late losses. */
-@OptIn(InternalKernApi::class)
+/** Log calls overtaken by a config change as they offer their entry. */
 class LateOfferThreadedTest {
-    private val logger = testLogger()
+    private val goOn = Gate()
+
+    // Null for no thread that is to stop. The dispatcher of a sink runs on the thread of the log call that wakes it.
+    private val stopped = atomic<CompletableDeferred<Unit>?>(null)
+    private val logger = testLogger(retireTimeout = 1.seconds, dispatchers = ::stoppingDispatcher)
     private val log = logger.tag("app")
     private val app = CoroutineScope(Dispatchers.IO)
-    private val goOn = Gate()
-    private val hangs = Gate()
+
+    private fun stoppingDispatcher(): CoroutineDispatcher {
+        val behind = sinkDispatcher()
+        return object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                stopped.getAndSet(null)?.let {
+                    val _ = it.complete(Unit)
+                    goOn.await(20.seconds)
+                }
+                behind.dispatch(context, block)
+            }
+        }
+    }
 
     @AfterTest
     fun cleanup() {
         goOn.open()
-        hangs.open()
         app.cancel()
     }
 
-    /** Logs [message] on a thread of its own, which stops right before it offers the entry until [goOn] opens. */
+    /** Logs [message] on a thread of its own, which stops as it wakes a sink before that of [addLate]. */
     private suspend fun logStopped(message: String): Job {
-        val stopped = CompletableDeferred<Unit>()
-        val isFirst = atomic(true)
-        logger.beforeOffer = {
-            if (isFirst.compareAndSet(expect = true, update = false)) {
-                stopped.complete(Unit)
-                goOn.await(20.seconds)
-            }
-        }
+        val hasStopped = CompletableDeferred<Unit>()
+        stopped.value = hasStopped
         val logging = app.launch { log.i { message } }
-        stopped.await()
+        hasStopped.await()
         return logging
+    }
+
+    /** Adds [sink] behind one that a log call wakes first. */
+    private fun addLate(sink: LogSink): InstalledSink {
+        val _ = logger.addOrFail(Recorder("woken first"))
+        return logger.addOrFail(sink)
     }
 
     /** Lets [logging] offer its entry, and checks that the removed [sink] still writes it. */
@@ -86,7 +99,7 @@ class LateOfferThreadedTest {
     @Test
     fun `an entry is written when its sink is re-levelled and then removed before it is offered`() = runTest {
         val sink = Recorder("removed")
-        val installed = logger.addOrFail(sink)
+        val installed = addLate(sink)
         val logging = logStopped("late")
 
         logger.configureOrFail(sink) { SinkConfig(level = LogLevel.WARN) }
@@ -96,129 +109,30 @@ class LateOfferThreadedTest {
     }
 
     @Test
-    fun `an entry is written when its sink is removed and added back and removed before it is offered`() = runTest {
-        val sink = Recorder("removed")
-        val installed = logger.addOrFail(sink)
-        val logging = logStopped("late")
-
-        logger.removeOrFail(sink)
-        assertEquals(installed, logger.addOrFail(sink))
-        logger.removeOrFail(sink)
-
-        assertWritten(logging, sink, installed)
-    }
-
-    @Test
-    fun `a call that stands still before it offers its entry holds its removed sink open only where none can end`() =
+    fun `a call that stands still before it offers its entry holds its removed sink open for its time at most`() =
         runTest {
-            logger.retireTimeout.store(50.milliseconds)
             val sink = Recorder("removed")
-            val installed = logger.addOrFail(sink)
+            val installed = addLate(sink)
             val logging = logStopped("late")
 
             logger.removeOrFail(sink)
 
-            if (!mayEndHalfway) return@runTest assertWritten(logging, sink, installed)
             eventually { installed.state.value == SinkState.Done.Closed }
             goOn.open()
             logging.join()
-            assertEquals(Err(FlushError.Lost(mapOf("removed" to 1L), emptyMap())), logger.awaitFlushed())
+            assertEquals(emptyList(), sink.messages)
+            assertEquals(1, installed.health.value.dropped)
         }
-
-    @Test
-    fun `a removed sink is closed though the first watch of its log calls got no thread`() = runTest {
-        // Elsewhere it waits for the call, and nothing watches it.
-        if (!mayEndHalfway) return@runTest
-        logger.retireTimeout.store(200.milliseconds)
-        val installed = logger.addOrFail(Recorder("removed"))
-        val logging = logStopped("late")
-        val isRefusing = atomic(true)
-        logger.waiter = Waiter { if (isRefusing.value) error("no thread") else sinkDispatcher() }
-        logger.failAt = { step ->
-            if (step == Logger.Step.WATCHED && isRefusing.value) {
-                val end = TimeSource.Monotonic.markNow() + 5.seconds
-                while (!logger.isMendDue && end.hasNotPassedNow()) continue
-                isRefusing.value = false
-            }
-        }
-
-        logger.removeOrFail(installed.sink)
-
-        eventually { installed.state.value == SinkState.Done.Closed }
-        goOn.open()
-        logging.join()
-    }
-
-    @Test
-    fun `an entry offered to a sink that was abandoned meanwhile is reported as lost`() = runTest {
-        val sink = Recorder("hangs", onWrite = { hangs.await(20.seconds) })
-        val _ = logger.addOrFail(sink)
-        log.i { "hangs" }
-        eventually { sink.attempts == 1 }
-        val logging = logStopped("late")
-        logger.removeOrFail(sink)
-        eventually { logger.abandoned.value.isNotEmpty() && logger.draining.value.isEmpty() }
-        assertEquals(Err(FlushError.Lost(mapOf("hangs" to 1L), emptyMap())), logger.awaitFlushed())
-
-        goOn.open()
-        logging.join()
-
-        assertEquals(Err(FlushError.Lost(mapOf("hangs" to 1L), emptyMap())), logger.awaitFlushed())
-        assertEquals(Err(CloseError(mapOf("hangs" to listOf(SinkError.Lost(2))))), logger.awaitClosed())
-    }
-
-    @Test
-    fun `what an abandoned sink loses in its own close later is reported as lost`() = runTest {
-        val sink = BatchRecorder(
-            "hangs",
-            onBatch = { hangs.await(20.seconds) },
-            onClose = { reportDroppedBySink(3, Clock.System.now(), Clock.System.now()) },
-        )
-        val installed = logger.addOrFail(sink)
-        log.i { "hangs" }
-        eventually { sink.calls == 1 }
-        logger.removeOrFail(sink)
-        eventually { logger.abandoned.value.isNotEmpty() && logger.draining.value.isEmpty() }
-        assertEquals(Err(FlushError.Lost(mapOf("hangs" to 1L), emptyMap())), logger.awaitFlushed())
-
-        hangs.open()
-        eventually { installed.callsReturned.isCompleted }
-
-        assertEquals(Err(FlushError.Lost(mapOf("hangs" to 3L), emptyMap())), logger.awaitFlushed())
-        assertEquals(Err(CloseError(mapOf("hangs" to listOf(SinkError.Lost(4))))), logger.awaitClosed())
-    }
-
-    @Test
-    fun `an entry offered to a sink closed for good is never kept but reported as lost once`() = runTest {
-        val sink = Recorder("closed")
-        val installed = logger.addOrFail(sink)
-        logger.removeOrFail(sink)
-        eventually { installed.isDone && logger.draining.value.isEmpty() }
-
-        repeat(2) {
-            val entry = LogEntry(Clock.System.now(), "app", LogLevel.INFO, "late")
-            assertNull(installed.offer(entry, waits = null, mayWait = true))
-        }
-
-        assertEquals(0, installed.queued)
-        assertEquals(Err(FlushError.Lost(mapOf("closed" to 2L), emptyMap())), logger.awaitFlushed())
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
-        assertEquals(Err(CloseError(mapOf("closed" to listOf(SinkError.Lost(2))))), logger.awaitClosed())
-    }
 
     @Test
     fun `no close flush or configure is held up while sinks come and go`() = runTest {
         // One held up by a busy machine for longer than the tests' short time would be abandoned.
-        logger.retireTimeout.store(20.seconds)
+        val logger = testLogger(retireTimeout = 20.seconds)
+        val log = logger.tag("app")
         val sinks = List(3) { Recorder("sink $it", capacity = Int.MAX_VALUE) }
         val handles = atomic(emptySet<InstalledSink>())
         val slowest = atomic(Duration.ZERO)
         val end = TimeSource.Monotonic.markNow() + 3.seconds
-        logger.beforeOffer = {
-            // Widens the moment a change may overtake the call in, and keeps the entries fewer than a sink writes.
-            val pause = TimeSource.Monotonic.markNow() + Random.nextInt(400).microseconds
-            while (pause.hasNotPassedNow()) continue
-        }
         fun repeating(call: () -> Unit): Job = app.launch {
             while (end.hasNotPassedNow()) {
                 val took = measureTime(call)
@@ -235,11 +149,18 @@ class LateOfferThreadedTest {
             }
         } + List(2) { repeating { val _ = logger.close() } } +
             List(2) { repeating { val _ = logger.flush() } } +
-            List(3) { repeating { log.i { "entry" } } }
+            List(3) {
+                repeating {
+                    log.i { "entry" }
+                    // Keeps the entries fewer than a sink writes.
+                    val pause = TimeSource.Monotonic.markNow() + Random.nextInt(400).microseconds
+                    while (pause.hasNotPassedNow()) continue
+                }
+            }
         running.joinAll()
 
         assertTrue(slowest.value < 4.seconds, "a call took ${slowest.value}")
-        eventually { logger.draining.value.isEmpty() }
+        eventually { handles.value.all { it.isDone } }
         assertEquals(emptyList(), handles.value.filter { it.queued > 0 })
         assertEquals(Ok(Unit), logger.awaitClosed())
     }

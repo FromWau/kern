@@ -27,8 +27,8 @@ internal class Mailbox<T : Any> {
      * fails with an IllegalStateException, and one that is cancelled gives up its place and takes nobody else's.
      *
      * One that has picked its letter up already takes it along as it is cancelled, so a `withTimeoutOrNull` around this
-     * that ends just then returns null and the letter is gone. That is harmless in `InstalledSink.gather`, after which
-     * the worker looks at the queue anyway.
+     * that ends just then returns null and the letter is gone. That is harmless for a sink's worker, which looks at the
+     * queue after each sleep anyway.
      */
     suspend fun take(): T {
         while (true) {

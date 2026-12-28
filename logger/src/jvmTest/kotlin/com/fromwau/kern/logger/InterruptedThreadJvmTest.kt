@@ -137,7 +137,7 @@ class InterruptedThreadJvmTest {
         (val closed = value, val took = duration) = measureTimedValue { logger.close(300.milliseconds) }
 
         assertTrue(Thread.interrupted(), "the thread's interrupt was cleared")
-        assertEquals(installed.closeFailed(SinkError.TimedOut(2)), closed)
+        assertEquals(installed.closeFailed(SinkError.TimedOut(2), SinkError.Lost(1)), closed)
         assertTrue(took >= 250.milliseconds, "the close took $took")
         release.countDown()
         eventually { installed.queued == 0 }

@@ -1,5 +1,7 @@
 package com.fromwau.kern.logger
 
+import kotlin.jvm.JvmField
+
 /**
  * How severe one entry is, and the threshold a sink's [SinkConfig.level] measures it against.
  *
@@ -7,7 +9,11 @@ package com.fromwau.kern.logger
  * [ERROR] and [WTF] and skips [DEBUG] and [VERBOSE]. [SinkConfig.tags] sets another level for the entries of a tag.
  * Declaration order is the ranking.
  */
-public enum class LogLevel(internal val severity: Int) {
+public enum class LogLevel(
+    // A field, as a log call that found the stack full reads it.
+    @JvmField
+    internal val severity: Int,
+) {
     /** Detail for tracing a run step by step. */
     VERBOSE(0),
 

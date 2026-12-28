@@ -3,12 +3,15 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.eventually
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -49,7 +52,14 @@ class RejectedTest {
     private fun List<LogEntry>.saidDropped(): Long =
         filter { it.tag == INTERNAL_TAG }.sumOf { it.fields["dropped"] as Long }
 
-    private fun lost(count: Long) = Err(FlushError.Lost(mapOf("server" to count), emptyMap()))
+    /** That a flush says [count] entries were lost, the last to a rejection that named some. */
+    private fun assertLostByName(count: Long, flushed: Result<Flushed, FlushError>) {
+        val lost = assertIs<FlushError.Lost>(flushed.errorOrNull()).lost.getValue("server")
+        assertEquals(count, lost.count)
+        assertEquals(BadRequest, assertIs<SinkError.Rejected>(lost.lastError).error)
+    }
+
+    private fun lost(count: Long) = Err(FlushError.Lost(mapOf("server" to SinkError.Lost(count, rejected)), emptyMap()))
 
     @Test
     fun `under Retry a rejected entry is lost and those behind it go out at once`() = runTest {
@@ -62,7 +72,7 @@ class RejectedTest {
         assertEquals(listOf("good 1", "good 2", "good 3"), sink.entries.ofTheApp())
         assertEquals(1, installed.health.value.dropped)
         assertEquals(lost(1), logger.awaitFlushed())
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.awaitClosed())
+        assertEquals(installed.closeFailed(SinkError.Lost(1, rejected)), logger.awaitClosed())
         assertEquals(1, sink.entries.saidDropped())
     }
 
@@ -82,7 +92,7 @@ class RejectedTest {
         eventually { remote.landed.count { it.startsWith("good") } == 3 }
         assertEquals(1, remote.sentMessages.count { "bad" in it })
         assertEquals(lost(1), logger.awaitFlushed())
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.awaitClosed())
+        assertEquals(installed.closeFailed(SinkError.Lost(1, rejected)), logger.awaitClosed())
     }
 
     @Test
@@ -93,7 +103,7 @@ class RejectedTest {
         listOf("good 1", "bad 1", "good 2").forEach { log.i { it } }
         assertEquals(lost(1), logger.flush())
         listOf("bad 2", "good 3").forEach { log.i { it } }
-        assertEquals(installed.closeFailed(SinkError.Lost(2)), logger.close())
+        assertEquals(installed.closeFailed(SinkError.Lost(2, rejected)), logger.close())
 
         assertEquals(listOf("good 1", "good 2", "good 3"), sink.entries.ofTheApp())
         assertEquals(2, sink.entries.saidDropped())
@@ -109,7 +119,7 @@ class RejectedTest {
         eventually { "good 5" in remote.landed }
         assertEquals(listOf("good 3", "good 4", "good 5"), remote.landed.filter { it.startsWith("good") })
         assertEquals(3, installed.health.value.dropped)
-        assertEquals(installed.closeFailed(SinkError.Lost(3)), logger.awaitClosed())
+        assertEquals(installed.closeFailed(SinkError.Lost(3, rejected)), logger.awaitClosed())
     }
 
     /** Rejects the entries [isRefused] says and takes the others of the call. */
@@ -130,11 +140,11 @@ class RejectedTest {
 
         listOf("good 1", "bad", "good 2", "good 3", "good 4", "good 5").forEach { log.i { it } }
 
-        assertEquals(lost(1), logger.awaitFlushed())
+        assertLostByName(1, logger.awaitFlushed())
         assertEquals(1, installed.health.value.dropped)
         val sentToServer = remote.sent.flatten().ofTheApp()
         assertEquals(listOf("good 1", "bad", "good 2", "good 3", "good 4", "good 5"), sentToServer)
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.awaitClosed())
+        assertEquals(installed.closeFailed(SinkError.Lost(1, installed.health.value.lastError)), logger.awaitClosed())
         assertEquals(1, remote.sent.flatten().saidDropped())
     }
 
@@ -151,11 +161,11 @@ class RejectedTest {
             installed.lose(3)
 
             listOf("good 1", "bad", "good 2").forEach { log.i { it } }
-            assertEquals(lost(4), logger.awaitFlushed())
+            assertLostByName(4, logger.awaitFlushed())
 
             assertEquals(listOf("good 1", "bad", "good 2"), remote.sent.flatten().ofTheApp())
             assertEquals(3, remote.sent.flatten().saidDropped())
-            assertEquals(1, installed.pendingGap)
+            assertEquals(4, installed.health.value.dropped)
         }
 
     @Test
@@ -172,13 +182,13 @@ class RejectedTest {
         installed.lose(3)
 
         log.i { "good" }
-        assertEquals(lost(3), logger.awaitFlushed())
-        assertEquals(3, installed.pendingGap)
+        assertLostByName(3, logger.awaitFlushed())
+        assertEquals(0, sink.batches.flatten().saidDropped())
         assertEquals(3, installed.health.value.dropped)
 
         takesWarnings.value = true
-        assertEquals(installed.closeFailed(SinkError.Lost(3)), logger.awaitClosed())
-        assertEquals(0, installed.pendingGap)
+        assertEquals(installed.closeFailed(SinkError.Lost(3, installed.health.value.lastError)), logger.awaitClosed())
+        assertEquals(3, sink.batches.flatten().saidDropped())
     }
 
     @Test
@@ -191,7 +201,7 @@ class RejectedTest {
         val _ = logger.addOrFail(sink)
 
         listOf("good 1", "bad", "good 2").forEach { log.i { it } }
-        assertEquals(lost(1), logger.awaitFlushed())
+        assertLostByName(1, logger.awaitFlushed())
 
         // The flush ends as the batch is settled, just before the sink is told.
         eventually { sink.givenUp.isNotEmpty() }
@@ -239,7 +249,8 @@ class RejectedTest {
             val _ = logger.awaitFlushed()
             log.i { "after" }
 
-            assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+            val flushed = logger.awaitFlushed()
+            assertEquals(3, assertIs<FlushError.Lost>(flushed.errorOrNull()).lost.getValue(sink.name).count)
             assertEquals(3, installed.health.value.dropped)
             logger.removeOrFail(sink)
         }
@@ -269,7 +280,9 @@ class RejectedTest {
         val installed = logger.addOrFail(BatchRecorder(failWith = { _, entries -> rejectInCleared(entries) }))
         log.i { "bad" }
 
-        assertEquals(Err(FlushError.Lost(mapOf("batches" to 1L), emptyMap())), logger.flush())
+        val flushed = logger.flush()
+
+        assertEquals(1, assertIs<FlushError.Lost>(flushed.errorOrNull()).lost.getValue("batches").count)
         assertEquals(1, installed.health.value.dropped)
     }
 
@@ -284,7 +297,7 @@ class RejectedTest {
         val installed = logger.addOrFail(remote.sink)
 
         listOf("good", "bad").forEach { log.i { it } }
-        assertEquals(lost(1), logger.awaitFlushed())
+        assertLostByName(1, logger.awaitFlushed())
 
         assertNull(installed.health.value.failingSince)
         assertEquals(1, installed.health.value.failures)
@@ -414,13 +427,14 @@ class RejectedTest {
         repeat(20) { log.i { "good $it" } }
         assertEquals(lost(1), logger.awaitFlushed())
         assertEquals(List(20) { "good $it" }, sink.entries.ofTheApp())
-        assertEquals(1, installed.pendingGap)
+        assertEquals(0, sink.entries.saidDropped())
 
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.awaitClosed())
-        assertEquals(1, installed.pendingGap)
+        assertEquals(installed.closeFailed(SinkError.Lost(1, rejected)), logger.awaitClosed())
+        assertEquals(0, sink.entries.saidDropped())
 
         takesWarnings.value = true
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.awaitClosed())
+        log.i { "opens it again" }
+        assertEquals(installed.closeFailed(SinkError.Lost(1, rejected)), logger.awaitClosed())
         assertEquals(1, sink.entries.saidDropped())
         assertEquals(1, installed.health.value.dropped)
     }
@@ -438,10 +452,9 @@ class RejectedTest {
         assertEquals(lost(1), logger.awaitFlushed())
 
         listOf("good 1", "good 2").forEach { log.i { it } }
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(lost(1), logger.awaitFlushed())
 
         assertEquals(listOf("good 1", "good 2"), remote.landed)
-        assertEquals(1, installed.pendingGap)
         assertEquals(1, installed.health.value.dropped)
     }
 
@@ -457,10 +470,10 @@ class RejectedTest {
         assertEquals(lost(1), logger.awaitFlushed())
 
         log.i { "good" }
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(lost(1), logger.awaitFlushed())
 
         assertEquals(listOf("good"), sink.batches.flatten().map { it.message })
-        assertEquals(1, installed.pendingGap)
+        assertEquals(1, installed.health.value.dropped)
         // The flush ends as the batch is settled, just before the sink is told.
         eventually { sink.givenUp.flatten().any { it.tag == INTERNAL_TAG } }
         assertEquals(listOf("bad"), sink.givenUp.flatten().ofTheApp())
@@ -475,9 +488,8 @@ class RejectedTest {
 
         log.i { "bad" }
         assertEquals(lost(4), logger.awaitFlushed())
-        assertEquals(4, installed.pendingGap)
         assertEquals(4, installed.health.value.dropped)
-        assertEquals(installed.closeFailed(SinkError.Lost(4)), logger.awaitClosed())
+        assertEquals(installed.closeFailed(SinkError.Lost(4, rejected)), logger.awaitClosed())
 
         assertEquals(listOf(2, 1), remote.sent.filter { call -> "bad" in call.ofTheApp() }.map { it.size })
         assertEquals(4, remote.sent.last().saidDropped())
@@ -505,7 +517,8 @@ class RejectedTest {
         assertEquals<SinkState>(SinkState.Done.Closed, installed.state.value)
         assertEquals(listOf("good 1", "good 2"), remote.landed.filter { it.startsWith("good") })
         assertEquals(2, installed.health.value.dropped)
-        assertEquals(installed.closeFailed(SinkError.Lost(2)), logger.awaitClosed())
+        val told = "kern.logger: sink \"server\" was removed and closed: 2 entries lost in all"
+        eventually { told in reports }
     }
 
     @Test
@@ -526,8 +539,8 @@ class RejectedTest {
         eventually { installed.queued == 0 }
 
         assertEquals(1, installed.health.value.dropped)
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.awaitClosed())
+        assertEquals(lost(1), logger.awaitFlushed())
+        assertEquals(installed.closeFailed(SinkError.Lost(1, rejected)), logger.awaitClosed())
     }
 
     @Test
@@ -563,12 +576,15 @@ class RejectedTest {
         val installed = logger.addOrFail(sink)
         installed.lose(2)
 
-        assertEquals(installed.closeFailed(refused, SinkError.Lost(2)), logger.awaitClosed())
+        assertEquals(installed.closeFailed(refused, SinkError.Lost(2, refused)), logger.awaitClosed())
         log.i { "good" }
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(
+            Err(FlushError.Lost(mapOf("server" to SinkError.Lost(2, rejected)), emptyMap())),
+            logger.awaitFlushed(),
+        )
 
         assertEquals(listOf("good"), sink.messages)
-        assertEquals(2, installed.pendingGap)
+        assertEquals(2, installed.health.value.dropped)
         assertTrue(calls.value == 2, "${calls.value} warnings")
         assertFalse(installed.queued > 0)
     }
@@ -604,24 +620,24 @@ class RejectedTest {
             assertEquals(List(20) { "good $it" }, taken().ofTheApp())
             assertEquals(1, installed.health.value.dropped)
             assertEquals(1, installed.health.value.failures)
-            assertEquals(1, installed.pendingGap)
+            assertEquals(0, taken().saidDropped())
             logger.removeAll()
         }
     }
 
     @Test
     fun `a warning rejected at a close is reported as any rejected call and is no error of the close`() = runTest {
-        for ((val sink = first) in ofEachKind(::rejectWarnings)) {
+        for ((val sink = first, val taken = second) in ofEachKind(::rejectWarnings)) {
             val reports = Reports()
             val logger = testLogger(reports)
             val installed = logger.addOrFail(sink)
             installed.lose(3)
 
-            assertEquals(installed.closeFailed(SinkError.Lost(3)), logger.awaitClosed())
+            assertEquals(installed.closeFailed(SinkError.Lost(3, rejected)), logger.awaitClosed())
 
             assertEquals(1, installed.health.value.failures)
             assertEquals(rejected, installed.health.value.lastError)
-            assertEquals(3, installed.pendingGap)
+            assertEquals(0, taken().saidDropped())
             val lines = listOf("lost 3 entries it had taken", "rejects entries: $rejected")
             assertEquals(lines.map { "kern.logger: sink \"server\" $it" }, reports)
             logger.removeAll()
@@ -635,24 +651,10 @@ class RejectedTest {
             val installed = logger.addOrFail(sink)
             installed.lose(3)
 
-            assertEquals(installed.closeFailed(refused, SinkError.Lost(3)), logger.awaitClosed())
+            assertEquals(installed.closeFailed(refused, SinkError.Lost(3, refused)), logger.awaitClosed())
 
             assertEquals(1, installed.health.value.failures)
             logger.removeAll()
-        }
-    }
-
-    @Test
-    fun `a removed sink of any kind that could not write its warning says so in every later close`() = runTest {
-        for ((val sink = first) in ofEachKind { refused }) {
-            val logger = testLogger()
-            val installed = logger.addOrFail(sink)
-            installed.lose(3)
-
-            logger.removeOrFail(sink)
-            eventually { installed.isDone }
-
-            assertEquals(installed.closeFailed(refused, SinkError.Lost(3)), logger.awaitClosed())
         }
     }
 

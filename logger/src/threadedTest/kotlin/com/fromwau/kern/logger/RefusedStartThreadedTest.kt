@@ -7,7 +7,6 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -25,35 +24,37 @@ import kotlinx.coroutines.withContext
 
 /** A task that cannot start, as where no thread can be had, holds up nothing while standard error blocks. */
 class RefusedStartThreadedTest {
+    // Before the logger, which asks for a dispatcher as it is made.
+    private val refusals = atomic(0)
+    private val isRefusing = atomic(false)
+
     private val reports = Reports()
-    private val logger = testLogger(reports)
+    private val logger = testLogger(reports, dispatchers = ::refusingDispatcher)
     private val sink = Recorder("kept")
     private val release = Gate()
 
     @AfterTest
     fun cleanup() {
         release.open()
-        logger.workerDispatcher = ::sinkDispatcher
+        isRefusing.value = false
         logger.removeAll()
     }
 
-    private val refusals = atomic(0)
-
-    private fun refuseToStart() {
-        logger.workerDispatcher = {
-            object : CoroutineDispatcher() {
-                override fun dispatch(context: CoroutineContext, block: Runnable) {
-                    refusals.incrementAndGet()
-                    error("no thread")
-                }
+    private fun refusingDispatcher(): CoroutineDispatcher {
+        val behind = sinkDispatcher()
+        return object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                if (!isRefusing.value) return behind.dispatch(context, block)
+                refusals.incrementAndGet()
+                error("no thread")
             }
         }
     }
 
     @OptIn(DelicateCoroutinesApi::class)
     private suspend fun assertEndsInTime(change: () -> Unit) {
-        refuseToStart()
-        logger.report.store { release.await(20.seconds) }
+        isRefusing.value = true
+        logger.reportFailuresTo { release.await(20.seconds) }
         val _ = GlobalScope.launch(Dispatchers.Default) {
             change()
         }
@@ -71,43 +72,16 @@ class RefusedStartThreadedTest {
     fun `flush and close end in time after the worker of an added sink could not start`() = runTest {
         val _ = logger.addOrFail(sink)
 
-        assertEndsInTime { val _ = logger.configure { it.copy(sinks = it.sinks + ConfiguredSink(Recorder("added"))) } }
+        assertEndsInTime {
+            val _ = logger.configure { it.copy(sinks = it.sinks + ConfiguredSink(Recorder("added"))) }
+            logger.tag("app").i { "starts the worker" }
+        }
     }
 
     @Test
-    fun `flush and close end in time after the stall watch of a removed sink could not start`() = runTest {
+    fun `flush and close end in time after the worker of a removed sink could not start`() = runTest {
         val _ = logger.addOrFail(sink)
 
         assertEndsInTime { logger.removeAll() }
-    }
-
-    @Test
-    fun `the next task to run reports one that could not start`() = runTest {
-        refuseToStart()
-        val _ = logger.addOrFail(sink)
-        assertEquals(emptyList(), reports)
-
-        logger.workerDispatcher = ::sinkDispatcher
-        logger.mend()
-
-        eventually { reports.any { "a task of the logger failed" in it && "no thread" in it } }
-    }
-
-    @Test
-    fun `a sink writes while the report of a task that could not start blocks`() = runTest {
-        refuseToStart()
-        val _ = logger.addOrFail(sink)
-        val isReporting = atomic(false)
-        logger.report.store {
-            isReporting.value = true
-            release.await(20.seconds)
-        }
-        logger.workerDispatcher = ::sinkDispatcher
-        logger.mend()
-        eventually { isReporting.value }
-
-        logger.tag("app").i { "written" }
-
-        eventually { sink.messages == listOf("written") }
     }
 }

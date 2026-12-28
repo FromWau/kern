@@ -1,9 +1,7 @@
 package com.fromwau.kern.logger
 
-import com.fromwau.kern.test.support.eventually
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,14 +9,12 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -140,7 +136,7 @@ class StackOverflowJvmTest {
             log.i { "held up" }
             runBlocking {
                 val flush = scope.async { logger.awaitFlushed(5.seconds) }
-                eventually { installed.isWaitedFor }
+                letItWait()
                 overflow(round) { log.i { "deep" } }
                 written.countDown()
 
@@ -149,41 +145,6 @@ class StackOverflowJvmTest {
             logger.removeAll()
         }
         scope.cancel()
-    }
-
-    @Test
-    fun `a collector sees later values after the stack overflowed as one was set`() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        repeat(ROUNDS) { round ->
-            val published = Published(0, scope)
-            val seen = AtomicInteger(-1)
-            val collecting = scope.launch { published.collect { seen.set(it) } }
-            eventually { seen.get() == 0 }
-
-            untilItFits(round) { published.update { it + 1 } }
-            published.value = -5
-
-            eventually { seen.get() == -5 }
-            collecting.cancel()
-        }
-        scope.cancel()
-    }
-
-    @Test
-    fun `a launch with too little room fails before it starts anything`() = runBlocking {
-        repeat(ROUNDS) { round ->
-            val job = SupervisorJob()
-            val failedStarts = AtomicInteger()
-            val counting = CoroutineExceptionHandler { _, _ -> val _ = failedStarts.incrementAndGet() }
-            val scope = CoroutineScope(job + counting)
-            val runs = AtomicInteger()
-
-            untilItFits(round) { val _ = scope.launchWithRoom { val _ = runs.incrementAndGet() } }
-
-            eventually { job.children.none() }
-            assertEquals(1, runs.get(), "runs in round $round")
-            assertEquals(0, failedStarts.get(), "coroutines that failed to start in round $round")
-        }
     }
 
     private companion object {

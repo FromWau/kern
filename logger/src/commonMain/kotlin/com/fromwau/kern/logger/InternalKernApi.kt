@@ -15,7 +15,7 @@ import kotlin.time.Instant
  */
 @InternalKernApi
 public fun reportDroppedBySink(count: Long, from: Instant, to: Instant) {
-    if (count > 0) currentWriter?.droppedBySink(Gap(count, from, to))
+    if (count > 0) currentWriter?.lostBySink(count, from, to)
 }
 
 /**
@@ -41,7 +41,7 @@ public fun reportRenderingThrew(what: String, thrown: Throwable) {
 public fun reportBySink(met: String, error: ResultError) {
     val writer = currentWriter
     if (writer != null) {
-        return writer.owner.reportFailure("sink \"${writer.name}\" $met") { text ->
+        return writer.owner.reporter.report("sink \"${writer.name}\" $met") { text ->
             LoggerReport.SinkTrouble(writer.name, error, text)
         }
     }
@@ -56,10 +56,10 @@ internal object UnownedReport {
     val to = AtomicReference<((String) -> Unit)?>(null)
 }
 
-/** Reports that text lines are stamped in UTC, as [message] says, for the sink that renders one, because of [thrown]. */
+/** Reports that lines are stamped in UTC, as [message] says, for the sink that renders one, because of [thrown]. */
 internal fun reportUnreadableZone(message: String, thrown: Throwable) {
     val writer = currentWriter ?: return reportUnowned("$INTERNAL_TAG: $message")
-    writer.owner.reportFailure(message) { LoggerReport.SinkTrouble(writer.name, Thrown(thrown), it) }
+    writer.owner.reporter.report(message) { LoggerReport.SinkTrouble(writer.name, Thrown(thrown), it) }
 }
 
 private fun reportUnowned(message: String) =
@@ -99,7 +99,6 @@ private fun renderer(
     format: LogFormat,
     isStyled: Boolean,
 ): (entry: LogEntry, timestamp: Timestamp) -> CharSequence {
-    if (!hasMadeLogger) makeRoomForLogger()
     val localClock by lazy(LazyThreadSafetyMode.PUBLICATION) { systemLocalClock() }
     return { entry, timestamp -> entry.orReducedLine { render(format, localClock, timestamp, isStyled) } }
 }
@@ -114,5 +113,5 @@ public fun LogLevel.reaches(threshold: LogLevel): Boolean = severity >= threshol
  */
 @InternalKernApi
 public fun Logger.reportFailuresTo(report: (String) -> Unit) {
-    this.report.store(report)
+    reporter.lines.store(report)
 }

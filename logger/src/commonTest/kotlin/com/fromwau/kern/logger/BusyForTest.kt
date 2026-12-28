@@ -3,22 +3,23 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.realDelay
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TestTimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 
 /** How long [InstalledSink.busyFor] says that a call into a sink has run. */
 class BusyForTest {
-    private val clock = TestTimeSource()
-    private val logger = testLogger().also { it.callClock.store(clock) }
+    private val logger = testLogger()
     private val log = logger.tag("app")
 
     @AfterTest
@@ -38,13 +39,14 @@ class BusyForTest {
 
         repeat(2) { log.i { "line $it" } }
         eventually { remote.sent.size == 1 }
-        clock += 12.seconds
-        assertEquals(12.seconds, installed.busyFor)
+        realDelay(100.milliseconds)
+        val longest = assertNotNull(installed.busyFor)
+        assertTrue(longest >= 100.milliseconds, "$longest")
         assertEquals(SinkHealth(), installed.health.value)
 
         answers[0].complete(Unit)
         eventually { remote.sent.size == 2 }
-        assertEquals(Duration.ZERO, installed.busyFor)
+        assertTrue(assertNotNull(installed.busyFor) < longest)
 
         answers[1].complete(Unit)
         eventually { installed.queued == 0 && installed.busyFor == null }

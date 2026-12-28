@@ -47,7 +47,7 @@ class HangingSinkExitJvmTest {
         val ended = runToEnd(javaCommand(HangingSinkProgram::class, ending))
 
         assertEquals(exitCode, ended.code, ended.output)
-        assertContains(ended.output, "CloseError(errors={never closes=[TimedOut(pending=0: ")
+        assertContains(ended.output, "Failed(errors={never closes=[TimedOut(pending=0: ")
     }
 
     @Test

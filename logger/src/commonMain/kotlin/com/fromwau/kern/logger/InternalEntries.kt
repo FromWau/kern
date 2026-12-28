@@ -13,7 +13,6 @@ internal const val INTERNAL_TAG = "kern.logger"
 internal fun now(): Instant = try {
     Clock.System.now()
 } catch (_: Throwable) {
-    requireStackRoom()
     Instant.fromEpochSeconds(0)
 }
 

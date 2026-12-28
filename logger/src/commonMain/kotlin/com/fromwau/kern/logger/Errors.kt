@@ -38,23 +38,19 @@ public sealed interface SinkError : ResultError {
     /**
      * The sink was closed and cannot take the entry. No built-in sink returns it, since each reopens what it needs on
      * the next entry; it is there for a sink of your own that cannot. [InstalledSink.close] also returns it for a
-     * handle that is [SinkState.Done].
+     * handle whose sink [Logger.configure] removed.
      */
     public data object ClosedAlready : SinkError
 
     /**
      * A close ran out of time with [pending] entries not yet written, a write still running then included. It drops
-     * them, each counted once in [SinkHealth.dropped], all but a write still running, which may yet land. The sink is
-     * closed once that write returns. In a process that gave the logger no thread in time to drop them, they stay
-     * queued and may yet land too. Every later close counts the dropped entries in [Lost]. With none pending,
+     * them, all but a write still running, which may yet land. The sink is closed once that write returns. In a process
+     * that gave the logger no thread in time to drop them, they stay queued and may yet land too. With none pending,
      * nothing is left in the queue but the sink's own close did not return in time, or could not start because an
      * earlier call into the same sink still hangs. It then prints as a sentence saying so.
      *
      * On Node.js, [Logger.awaitClosed] also counts console lines that Node has taken but not written yet. Like a write
      * still running they are not dropped, and may yet land.
-     *
-     * Called from inside the sink's own write, a close cannot wait for that sink. It reports what is queued, drops
-     * nothing and leaves the sink open. So does a close on a nearly full stack, for every sink, an idle one included.
      */
     public data class TimedOut(val pending: Int) : SinkError {
         override fun toString(): String =
@@ -66,12 +62,13 @@ public sealed interface SinkError : ResultError {
     }
 
     /**
-     * A close found that [count] entries were lost under the sink's name since it was first added, a sink removed and
-     * added back included, for any reason [SinkHealth.dropped] counts. Every close reports the whole count, a loss a
-     * flush already reported included, so the last close alone tells whether anything was lost. Entries a timed-out
-     * close drops are counted in its [TimedOut], and in [Lost] from the next close on.
+     * The sink lost [count] entries since it was added, for any reason [SinkHealth.dropped] counts, those that the
+     * close reporting this dropped included. Every flush and close reports the whole count, so the last one alone
+     * tells whether anything was lost.
+     *
+     * @param lastError what the sink failed with last, as [SinkHealth.lastError]; null if it never did.
      */
-    public data class Lost(val count: Long) : SinkError
+    public data class Lost(val count: Long, val lastError: SinkError? = null) : SinkError
 }
 
 /**
@@ -86,6 +83,13 @@ public sealed interface ConfigError : ResultError {
     public data class NameTaken(val name: String) : ConfigError
 
     /**
+     * The new sink [name] was removed from this logger before and is not done yet: it is still writing what it had
+     * queued, or a call into it has not returned. One sink object gets one call at a time, so add it again once its old
+     * handle is [SinkState.Done.Closed], or add another object.
+     */
+    public data class StillInUse(val name: String) : ConfigError
+
+    /**
      * The sink [name] asked for something impossible, such as a capacity below one, a negative backoff, an endless wait
      * or timeout, a level for a tag with an empty part or a `FileSink` that keeps no rolled file. Or it wraps a
      * [SuspendingSink] with `by`, which would lose every entry.
@@ -96,34 +100,56 @@ public sealed interface ConfigError : ResultError {
     ) : ConfigError
 }
 
-/** Why [Logger.flush] or [Logger.awaitFlushed] returned an error: entries were lost. */
+/** Why [Logger.flush] or [Logger.awaitFlushed] returned an error. */
 public sealed interface FlushError : ResultError {
     /**
-     * Entries were lost since the last flush or close.
+     * Entries were lost, now or before.
      *
-     * @param lost how many entries were lost under each name since the last flush or close, for any reason
-     *   [SinkHealth.dropped] counts. Only the names that lost something are listed; a sink removed by
-     *   [Logger.configure] adds into the entry of its name. A flush reports each loss once, so the next flush returns
-     *   `Ok` unless more were lost.
+     * @param lost what was lost under each name since its sink was added, for any reason [SinkHealth.dropped] counts,
+     *   with the sink's last error. Only the names that lost something are listed, and every flush lists them again. A
+     *   sink removed by [Logger.configure] adds into the entry of its name until it is done.
      * @param stillQueued the sinks that still hold entries queued before the flush, by name, as [Flushed.StillQueued]
      *   lists them; empty when every sink wrote everything.
      */
     public data class Lost(
-        val lost: Map<String, Long>,
+        val lost: Map<String, SinkError.Lost>,
         val stillQueued: Map<String, Pending>,
     ) : FlushError
+
+    /**
+     * It was asked for from inside a call into the sink [sink], or by a collector resumed in place by that sink's
+     * worker, where it would wait for itself. Nothing was flushed.
+     */
+    public data class CalledFromSink(val sink: String) : FlushError
+
+    /** The stack or the memory was full. What is queued stays queued, and a hold may have gone on. */
+    public data object NoRoom : FlushError
 }
 
-/**
- * What went wrong for each sink that did not close cleanly, by name: [SinkError.TimedOut] or the error its own close
- * returned first, then [SinkError.Lost] when entries were lost under that name.
- *
- * ```kotlin
- * Log.close().onError { failed -> failed.errors["file:app.log"]?.let { System.err.println("app.log: $it") } }
- * ```
- *
- * Each name is one entry: a sink removed while still draining, or one that lost entries before it was removed, adds
- * into the entry of its name, with one [SinkError.TimedOut] and one [SinkError.Lost], each summed. Every name not
- * listed wrote everything, never lost anything and closed cleanly.
- */
-public data class CloseError(val errors: Map<String, List<SinkError>>) : ResultError
+/** Why [Logger.close], [Logger.awaitClosed] or [InstalledSink.close] returned an error. */
+public sealed interface CloseError : ResultError {
+    /**
+     * What went wrong for each sink that did not close cleanly, by name: [SinkError.TimedOut] or the error its own
+     * close returned first, then [SinkError.Lost] when it lost entries.
+     *
+     * ```kotlin
+     * Log.close().onError { error ->
+     *     if (error is CloseError.Failed) error.errors["file:app.log"]?.let { System.err.println("app.log: $it") }
+     * }
+     * ```
+     *
+     * Each name is one entry: a sink removed while still draining adds into the entry of its name, with one
+     * [SinkError.TimedOut] and one [SinkError.Lost], each summed. Every name not listed wrote everything, never lost
+     * anything and closed cleanly.
+     */
+    public data class Failed(val errors: Map<String, List<SinkError>>) : CloseError
+
+    /**
+     * It was asked for from inside a call into the sink [sink], or by a collector resumed in place by that sink's
+     * worker, where it would wait for itself. Nothing was closed.
+     */
+    public data class CalledFromSink(val sink: String) : CloseError
+
+    /** The stack or the memory was full. Some sinks may have been closed, and what is queued may stay queued. */
+    public data object NoRoom : CloseError
+}

@@ -576,28 +576,31 @@ internal class EntryQueue(
 
 /** The full queues one log call waits for, all at once: at most the longest [DropPolicy.Wait.max] among them. */
 internal class WaitsForRoom {
-    private class Wait(val sink: InstalledSink, val caller: Offered.Waiting)
+    private class Wait(val runner: SinkRunner, val caller: Offered.Waiting)
 
     private val waits = mutableListOf<Wait>()
 
-    fun add(sink: InstalledSink, caller: Offered.Waiting) {
-        sink.beforeRoomWait()
-        waits += Wait(sink, caller)
+    fun add(runner: SinkRunner, caller: Offered.Waiting) {
+        try {
+            waits += Wait(runner, caller)
+        } catch (_: Throwable) {
+            // Nobody would wait for it, nor let a later entry of its thread behind it.
+            runner.leaveLine(caller)
+        }
     }
 
-    fun isWaitingFor(sink: InstalledSink): Boolean = waits.any { it.sink === sink }
+    fun isWaitingFor(runner: SinkRunner): Boolean = waits.any { it.runner === runner }
 
     /** Never throws. */
     fun await() {
         try {
-            waits.first().sink.beforeRoomWait()
             val start = TimeSource.Monotonic.markNow()
             // The shortest first, so none ends late behind a longer one. Those of one sink keep their order.
             waits.sortBy { it.caller.max }
-            waits.forEach { it.sink.awaitRoom(it.caller, start) }
+            waits.forEach { it.runner.awaitRoom(it.caller, start) }
         } catch (_: Throwable) {
             // By index, as an iterator is one more object on what may be a full heap.
-            for (index in waits.indices) waits[index].sink.leaveLine(waits[index].caller)
+            for (index in waits.indices) waits[index].runner.leaveLine(waits[index].caller)
         }
     }
 }

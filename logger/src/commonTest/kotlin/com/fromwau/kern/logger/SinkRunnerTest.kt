@@ -14,6 +14,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.update
@@ -208,6 +209,7 @@ class SinkRunnerTest {
             onFailure = dropAtOnce,
             batch = 1,
             tellsGivenUp,
+            sends = false,
             gather = Duration.ZERO,
             host = HostRecorder(),
             noRoom = { 0 },
@@ -605,7 +607,7 @@ class SinkRunnerTest {
         eventually { test.runner.state.value == SinkState.Done.Closed }
         assertEquals(listOf("1", "2"), sink.entries.logged.shown)
         assertEquals(1, sink.closes)
-        eventually { test.host.events == listOf("ended") }
+        eventually { test.host.events.lastOrNull() == "ended" }
         assertEquals(mapOf(DropCause.CLOSED to 1L), test.health.droppedBy)
         assertTrue(test.runner.isDead)
         assertEquals(FlushEnd.Settled, test.flush())
@@ -627,7 +629,8 @@ class SinkRunnerTest {
 
     @Test
     fun `a removed sink that goes on failing gives up in time and says so once`() = runTest {
-        val sink = Recorder(onFailure = SinkFailure.Retry(1.milliseconds), failWith = { _, _ -> refused })
+        // Longer than the removal has, which would let go of the sink if a write were running just then.
+        val sink = Recorder(onFailure = SinkFailure.Retry(1.minutes), failWith = { _, _ -> refused })
         val test = RunnerUnderTest(sink)
         test.log("1", "2", "3")
 
@@ -638,7 +641,7 @@ class SinkRunnerTest {
         assertEquals(mapOf(DropCause.CLOSED to 3L), test.health.droppedBy)
         assertEquals(1, sink.closes)
         val losses = test.host.events.filter { it.startsWith("lost") }
-        assertEquals(listOf("lost: dropped 3 entries: its removal ran out of time"), losses)
+        assertEquals(listOf("lost: was removed and closed: 3 entries lost in all"), losses)
     }
 
     // The worker
@@ -687,7 +690,15 @@ class SinkRunnerTest {
     fun `the call a worker died in is ended by the next worker itself`() = runTest {
         val dispatcher = HeldDispatcher()
         val calls = atomic(0)
-        val host = HostRecorder(onInside = { if (calls.incrementAndGet() == 1) throw IllegalStateException("died") })
+        val host = HostRecorder(
+            onInside = {
+                if (calls.incrementAndGet() == 1) {
+                    // The next worker is started at once, and gets no thread yet.
+                    dispatcher.hold()
+                    throw IllegalStateException("died")
+                }
+            },
+        )
         val test = RunnerUnderTest(
             Recorder(onFailure = dropAtOnce),
             transform = { it },
@@ -696,9 +707,7 @@ class SinkRunnerTest {
         )
         test.log("1")
         eventually { test.failures.isNotEmpty() }
-        dispatcher.hold()
 
-        // Starts the next worker, which gets no thread yet.
         test.log("2")
         val flush = test.runner.flush(within(5.seconds))
 

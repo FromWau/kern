@@ -1,24 +1,17 @@
 package com.fromwau.kern.logger
 
-import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.eventually
 import kotlin.coroutines.Continuation
-import kotlin.coroutines.ContinuationInterceptor
-import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.atomicfu.atomic
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -53,50 +46,6 @@ class SendScopeTest {
 
         eventually { "second" in remote.landed }
         eventually { installed.queued == 0 }
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
-    }
-
-    /** Fails the first piece of the first send with [fail]. */
-    private fun failFirstPiece(fail: (CoroutineContext) -> Unit) {
-        val isDue = atomic(true)
-        logger.workerDispatcher = {
-            val behind = sinkDispatcher()
-            object : CoroutineDispatcher() {
-                override fun dispatch(context: CoroutineContext, block: Runnable) {
-                    val isSend = context[ContinuationInterceptor] is SendDispatcher
-                    if (isSend && isDue.compareAndSet(expect = true, update = false)) {
-                        fail(context)
-                    } else {
-                        behind.dispatch(context, block)
-                    }
-                }
-            }
-        }
-    }
-
-    @Test
-    fun `a sink goes on after a send that stopped before it began`() = runTest {
-        failFirstPiece { it[CoroutineExceptionHandler]!!.handleException(it, Error("stopped for a test")) }
-        val remote = SendRecorder(batch = 1, gather = Duration.ZERO)
-        val installed = logger.addOrFail(remote.sink)
-
-        log.i { "lost" }
-        eventually { installed.health.value.dropped == 1L }
-        log.i { "after" }
-
-        eventually { "after" in remote.landed && installed.queued == 0 }
-        assertFalse("lost" in remote.landed)
-    }
-
-    @Test
-    fun `a send that cannot be started is tried again`() = runTest {
-        failFirstPiece { error("for a test") }
-        val remote = SendRecorder(onFailure = SinkFailure.Retry(1.milliseconds), batch = 1, gather = Duration.ZERO)
-        val installed = logger.addOrFail(remote.sink)
-
-        log.i { "retried" }
-
-        eventually { "retried" in remote.landed && installed.queued == 0 }
-        assertEquals(0, installed.health.value.dropped)
+        assertEquals(1, assertIs<FlushError.Lost>(logger.awaitFlushed().errorOrNull()).lost["remote"]?.count)
     }
 }

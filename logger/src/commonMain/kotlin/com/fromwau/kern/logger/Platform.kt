@@ -1,6 +1,7 @@
 package com.fromwau.kern.logger
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 
@@ -19,10 +20,15 @@ internal fun reportToStandardErrorOrDrop(message: String) {
 }
 
 /**
- * Where one sink's calls run, one at a time. On JVM and native, on threads that may block and do not count against
- * the limit of `Dispatchers.IO`; on JS and Wasm, on the single thread.
+ * Where one sink's calls run, one at a time. On JVM and native, on threads that may block and hold up no other
+ * dispatcher; on JS and Wasm, on the single thread.
  */
 internal expect fun sinkDispatcher(): CoroutineDispatcher
+
+/** A task that a [sinkDispatcher] tells when the thread running it ended, with none of its `catch` blocks run. */
+internal interface WatchedTask : Runnable {
+    fun died()
+}
 
 /** Whether a sink runs on another thread than its caller, which can then wait for it: not on JS and Wasm. */
 internal expect val hasThreads: Boolean
@@ -39,20 +45,14 @@ internal expect fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: (
  */
 internal expect suspend fun withinLimit(limit: Duration, wait: suspend () -> Unit)
 
-/**
- * Adds one to the entries this sink lost on a stack with no room for a call, so it makes none. On the JVM and Android
- * it holds a monitor, which is entered by an instruction, or adds to a field without one where the monitor has no room
- * either. On JS it uses a field of JavaScript's own, as a Kotlin
- * property is read and written by calls outside its class. Elsewhere it is a plain field that no full stack gets to:
- * one ends a Kotlin/Native process and passes every `catch` on Wasm.
- */
-internal expect inline fun InstalledSink.addWithoutRoom()
-
-/** How many times [addWithoutRoom] added one. */
-internal expect inline fun InstalledSink.addedWithoutRoom(): Int
-
 /** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
 internal expect var currentWriter: InstalledSink?
+
+/**
+ * The sink whose runner this thread runs a step of, a call into the sink or anything around it: a flush or close asked
+ * for here would wait for that step, and is refused.
+ */
+internal expect var steppingSink: InstalledSink?
 
 /** Whether this thread runs an app's [LoggerConfig.onReport]. */
 internal expect var isReporting: Boolean

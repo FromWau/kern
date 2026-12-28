@@ -66,25 +66,24 @@ class CloseWithoutTimeTest {
         return installed
     }
 
-    private suspend fun InstalledSink.awaitIdle() = eventually { queued == 0 && !isCloseAsked && isAsleep }
-
     private fun List<LogEntry>.ofTheApp() = filter { it.tag != INTERNAL_TAG }.map { it.message }
 
     private suspend fun assertDropsAll(kind: Kind, close: suspend (InstalledSink) -> EmptyResult<CloseError>) {
         val installed = addWaiting(kind)
 
-        assertEquals(installed.closeFailed(SinkError.TimedOut(3)), close(installed), kind.sink.name)
+        val droppedAll = SinkError.Lost(3, refused)
+        assertEquals(installed.closeFailed(SinkError.TimedOut(3), droppedAll), close(installed), kind.sink.name)
 
         installed.awaitIdle()
         assertEquals(emptyList(), kind.taken().ofTheApp(), kind.sink.name)
         assertEquals(3, installed.health.value.dropped, kind.sink.name)
         kind.closes?.let { assertEquals(1, it(), kind.sink.name) }
-        assertEquals(installed.closeFailed(SinkError.Lost(3)), logger.awaitClosed(), kind.sink.name)
+        assertEquals(installed.closeFailed(droppedAll), logger.awaitClosed(), kind.sink.name)
         assertEquals(emptyList(), kind.taken().ofTheApp(), kind.sink.name)
         startAnew()
     }
 
-    /** The kinds whose blocking close drops at once: on JS and Wasm that of a suspending sink starts one send. */
+    /** The kinds whose blocking close drops at once: on JS and Wasm that of a suspending sink starts none. */
     private fun droppedByBlockingClose() = listOfNotNull(plain(), batching(), if (hasThreads) suspending() else null)
 
     @Test
@@ -126,7 +125,8 @@ class CloseWithoutTimeTest {
             val _ = logger.awaitClosed(Duration.ZERO)
             log.i { "later" }
 
-            assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed(), kind.sink.name)
+            val droppedBefore = mapOf(kind.sink.name to SinkError.Lost(3, refused))
+            assertEquals(Err(FlushError.Lost(droppedBefore, emptyMap())), logger.awaitFlushed(), kind.sink.name)
             assertEquals(listOf("later"), kind.taken().ofTheApp(), kind.sink.name)
             startAnew()
         }
@@ -147,14 +147,18 @@ class CloseWithoutTimeTest {
         repeat(3) { log.i { "line $it" } }
         isUnderWay.await()
         val flush = async { logger.awaitFlushed(1.minutes) }
-        eventually { installed.isWaitedFor }
+        letItWait()
 
-        assertEquals(installed.closeFailed(SinkError.TimedOut(3)), logger.awaitClosed(Duration.ZERO))
+        assertEquals(
+            installed.closeFailed(SinkError.TimedOut(3), SinkError.Lost(2)),
+            logger.awaitClosed(Duration.ZERO),
+        )
         val _ = mayEnd.complete(Unit)
 
-        assertEquals(Err(FlushError.Lost(mapOf("remote" to 2L), emptyMap())), flush.await())
+        val lost = Err(FlushError.Lost(mapOf("remote" to SinkError.Lost(2)), emptyMap()))
+        assertEquals(lost, flush.await())
         assertEquals(listOf("line 0"), remote.landed.filter { it.startsWith("line") })
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
+        assertEquals(lost, logger.awaitFlushed())
     }
 
     @Test

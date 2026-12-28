@@ -133,7 +133,8 @@ class SuspendingSinkTest {
         val installed = logger.addOrFail(remote.sink)
 
         log.i { "hangs" }
-        assertEquals(Err(FlushError.Lost(mapOf("remote" to 1L), emptyMap())), logger.awaitFlushed())
+        val lost = SinkError.Lost(1, SinkError.Dropped(SendTimedOut(100.milliseconds)))
+        assertEquals(Err(FlushError.Lost(mapOf("remote" to lost), emptyMap())), logger.awaitFlushed())
         assertTrue(wasCancelled.value)
         assertEquals<SinkError?>(
             SinkError.Dropped(SendTimedOut(100.milliseconds)),
@@ -249,7 +250,7 @@ class SuspendingSinkTest {
     }
 
     @Test
-    fun `a flush from inside a call does not wait for that call`() = runTest {
+    fun `a flush from inside a call is refused and does not wait for that call`() = runTest {
         val results = atomic(emptyList<Any>())
         val remote = SendRecorder(onSend = { _, _ ->
             results.value += logger.awaitFlushed(5.seconds)
@@ -263,7 +264,7 @@ class SuspendingSinkTest {
 
         assertTrue(started.elapsedNow() < 4.seconds)
         assertEquals(
-            listOf<Any>(Ok(Flushed.StillQueued(mapOf("remote" to Pending.TimedOut(1))))),
+            listOf<Any>(Err(FlushError.CalledFromSink("remote"))),
             results.value,
         )
     }
@@ -289,7 +290,8 @@ class SuspendingSinkTest {
         val _ = logger.addOrFail(remote.sink)
         log.i { "lost" }
 
-        assertEquals(Err(CloseError(mapOf("remote" to listOf(SinkError.Lost(1))))), logger.awaitClosed())
+        val lost = CloseError.Failed(mapOf("remote" to listOf(SinkError.Lost(1, refused))))
+        assertEquals(Err(lost), logger.awaitClosed())
 
         assertTrue(remote.landed.single().startsWith("dropped 1 entry"), "${remote.landed}")
     }

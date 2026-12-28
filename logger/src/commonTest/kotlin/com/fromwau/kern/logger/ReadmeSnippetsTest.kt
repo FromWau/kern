@@ -176,14 +176,14 @@ class ReadmeSnippetsTest {
         // From here on the sink would take every entry it is called with.
         eventually { installed.health.value.failures == 1L && installed.isAsleep }
 
-        val _ = installed.close(Duration.ZERO)
+        val closed = installed.close(Duration.ZERO)
         Log.removeOrFail(remote)
-        val closed = Log.awaitClosed()
+        eventually { installed.isDone }
 
         // The logger's own warning about them may still go out.
         assertEquals(emptyList(), remote.entries.filter { it.tag != INTERNAL_TAG })
         val errors = closed.errorOrNull()?.errors.orEmpty()
-        assertEquals(SinkError.Lost(3), errors["remote"]?.last())
+        assertEquals(SinkError.Lost(3, SinkError.Dropped(UploadError.Refused)), errors["remote"]?.last())
     }
 
     /** An HTTP client whose server is [busy] until told otherwise, and then refuses every body with "bad" in it. */
@@ -232,10 +232,12 @@ class ReadmeSnippetsTest {
         assertTrue(Log.awaitFlushed() is Ok)
         show(installed.health.value)
         client.busy.store(false)
-        assertEquals(Err(FlushError.Lost(mapOf("remote" to 1L), emptyMap())), Log.awaitFlushed())
+        val flushed = Log.awaitFlushed()
+        val lost = SinkError.Lost(1, installed.health.value.lastError)
+        assertEquals(Err(FlushError.Lost(mapOf("remote" to lost), emptyMap())), flushed)
         show(installed.health.value)
         log.i { "good" }
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), Log.awaitClosed())
+        assertEquals(installed.closeFailed(lost), Log.awaitClosed())
 
         assertEquals(listOf(listOf("bad"), listOf("bad")), client.bodies.take(2))
         assertEquals("good", client.stored.last())
@@ -275,8 +277,10 @@ class ReadmeSnippetsTest {
         // Busy, so the entries wait to be tried again.
         assertTrue(Log.awaitFlushed() is Ok)
         client.busy.store(false)
-        assertEquals(Err(FlushError.Lost(mapOf("remote" to 1L), emptyMap())), Log.awaitFlushed())
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), Log.awaitClosed())
+        val flushed = Log.awaitFlushed()
+        val lost = SinkError.Lost(1, installed.health.value.lastError)
+        assertEquals(Err(FlushError.Lost(mapOf("remote" to lost), emptyMap())), flushed)
+        assertEquals(installed.closeFailed(lost), Log.awaitClosed())
 
         assertEquals(listOf("good 1", "good 2"), client.stored.take(2))
         assertEquals(1, installed.health.value.dropped)

@@ -138,8 +138,7 @@ public enum class Timestamp {
 }
 
 /**
- * What a sink's worker does with an entry the sink failed to write. One made without a backoff before the first logger
- * loads what a logger needs, as a [PlatformSink] does.
+ * What a sink's worker does with an entry the sink failed to write.
  */
 public sealed interface SinkFailure {
     /**
@@ -148,7 +147,7 @@ public sealed interface SinkFailure {
      * preceded by a warning saying how many were dropped, at most one such warning a second; a close writes one still
      * pending. [SinkError.Rejected] starts no backoff, as the sink still takes other entries.
      */
-    public data class Drop(val backoff: Duration = defaultBackoff()) : SinkFailure
+    public data class Drop(val backoff: Duration = 1.seconds) : SinkFailure
 
     /**
      * The entry stays first in line and the worker tries it again after [backoff], one second by default, by itself,
@@ -171,7 +170,7 @@ public sealed interface SinkFailure {
      *   refuses the sink.
      */
     public data class Retry(
-        val backoff: Duration = defaultBackoff(),
+        val backoff: Duration = 1.seconds,
         val atMost: Duration? = null,
     ) : SinkFailure
 }
@@ -217,8 +216,3 @@ public sealed interface DropPolicy {
     public data class Wait(val max: Duration) : DropPolicy
 }
 
-/** One second. As the default of every sink, it is what a sink made on a full stack loads first. */
-private fun defaultBackoff(): Duration {
-    if (!hasMadeLogger) makeRoomForLogger()
-    return 1.seconds
-}

@@ -5,8 +5,10 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,6 +16,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
@@ -39,18 +43,32 @@ internal object DeadDelayProgram {
 
     /** Removes a sink while a log call that never goes on is about to offer it an entry. */
     private fun endOfRemovedSink(): String {
-        val logger = Logger()
-        val sink = LogSink("removed") { _, _ -> Ok(Unit) }
-        logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
-        logger.retireTimeout.store(200.milliseconds)
         val isInside = CountDownLatch(1)
-        logger.beforeOffer = {
-            isInside.countDown()
-            Thread.sleep(Long.MAX_VALUE)
+        val caller = AtomicReference<Thread?>(null)
+        val logger = Logger(
+            retireTimeout = 200.milliseconds,
+            dispatchers = {
+                val behind = sinkDispatcher()
+                object : CoroutineDispatcher() {
+                    // Runs on the thread of the log call that wakes the first sink.
+                    override fun dispatch(context: CoroutineContext, block: Runnable) {
+                        if (Thread.currentThread() === caller.get()) {
+                            isInside.countDown()
+                            Thread.sleep(Long.MAX_VALUE)
+                        }
+                        behind.dispatch(context, block)
+                    }
+                }
+            },
+        )
+        val sinks = listOf("first", "removed").map { name -> LogSink(name) { _, _ -> Ok(Unit) } }
+        logger.configure { LoggerConfig(sinks.map { ConfiguredSink(it) }) }.assertSuccess()
+        val _ = thread(isDaemon = true) {
+            caller.set(Thread.currentThread())
+            logger.tag("app").i { "never offered" }
         }
-        val _ = thread(isDaemon = true) { logger.tag("app").i { "never offered" } }
         isInside.await()
-        val removed = logger.sinks.value.single()
+        val removed = logger.sinks.value.last()
         logger.configure { LoggerConfig(emptyList()) }.assertSuccess()
         val end = TimeSource.Monotonic.markNow() + 5.seconds
         while (removed.state.value != SinkState.Done.Closed && end.hasNotPassedNow()) Thread.sleep(10)

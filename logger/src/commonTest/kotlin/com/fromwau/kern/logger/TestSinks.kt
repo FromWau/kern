@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalAtomicApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.logger.test.TestSink
@@ -7,14 +5,15 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.realDelay
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
-import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -136,11 +135,12 @@ internal class BatchRecorder(
 internal fun testLogger(
     reports: MutableList<String> = Reports(),
     retireTimeout: Duration = 500.milliseconds,
-): Logger = Logger().also { logger ->
+    dropReportQuiet: Duration = 1.minutes,
+    dispatchers: () -> CoroutineDispatcher = ::sinkDispatcher,
+): Logger = Logger(retireTimeout, dropReportQuiet, dispatchers).also { logger ->
     // Sinks fail on their own workers, so two reports can arrive at once.
     val lock = reentrantLock()
     logger.reportFailuresTo { lock.withLock { reports += it } }
-    logger.retireTimeout.store(retireTimeout)
     val initial = logger.sinks.value
     logger.removeAll()
     // A close that finds a removed sink still being closed by its worker reports it TimedOut(0), as any slow close.
@@ -185,7 +185,29 @@ internal fun Logger.configureOrFail(sink: LogSink, transform: (SinkConfig) -> Si
 
 /** What [InstalledSink.close] returns when this sink failed with [errors]. */
 internal fun InstalledSink.closeFailed(vararg errors: SinkError): EmptyResult<CloseError> =
-    Err(CloseError(mapOf(name to errors.toList())))
+    Err(CloseError.Failed(mapOf(name to errors.toList())))
+
+/** What went wrong at each sink, by name, for a close that ran at all. */
+internal val CloseError.errors: Map<String, List<SinkError>>
+    get() = (this as CloseError.Failed).errors
+
+/** Whether no call into the sink runs, as while its worker waits for an entry or for its next try. */
+internal val InstalledSink.isAsleep: Boolean
+    get() = busyFor == null
+
+/** Whether the sink was removed and is closed for good or let go of. */
+internal val InstalledSink.isDone: Boolean
+    get() = state.value is SinkState.Done
+
+/** Waits until nothing is queued and no call into the sink runs, nor follows right after the last. */
+internal suspend fun InstalledSink.awaitIdle() {
+    eventually { queued == 0 && isAsleep }
+    realDelay(20.milliseconds)
+    eventually { queued == 0 && isAsleep }
+}
+
+/** Gives a call that was just started elsewhere the time to get to where it waits. */
+internal suspend fun letItWait() = realDelay(100.milliseconds)
 
 /** The settings a test sink gets unless a test says otherwise: every level. */
 internal val allLevels = SinkConfig(LogLevel.VERBOSE)
@@ -210,14 +232,5 @@ internal fun unreadableFields(fail: () -> Nothing): Map<String, Any?> = object :
 /** Counts [count] entries as lost by this sink itself, which leaves it a warning to write. */
 internal fun InstalledSink.lose(count: Long) {
     val now = now()
-    droppedBySink(Gap(count, now, now))
-}
-
-/**
- * Says that the worker's coroutine this runs in stopped for good, with an Error, as the coroutine library does where it
- * finds the heap full while it handles a failure.
- */
-internal suspend fun sayStopped() {
-    val context = currentCoroutineContext()
-    context[CoroutineExceptionHandler]!!.handleException(context, Error("stopped for a test"))
+    lostBySink(count, now, now)
 }

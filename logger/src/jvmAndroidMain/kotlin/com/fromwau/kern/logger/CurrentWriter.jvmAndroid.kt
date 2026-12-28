@@ -18,16 +18,8 @@ internal actual var fieldsRun: FieldsRun?
     get() = runOfFields.get()
     set(value) = runOfFields.set(value)
 
-@Suppress("NOTHING_TO_INLINE")
-internal actual inline fun InstalledSink.addWithoutRoom() {
-    try {
-        synchronized(withoutRoom) { failedWithoutRoom += 1 }
-    } catch (_: Throwable) {
-        // From JDK 22 on, a thread's first full stack may have no room even to enter the monitor.
-        failedWithoutLock += 1
-    }
-}
+private val stepping = ThreadLocal<InstalledSink?>()
 
-@Suppress("NOTHING_TO_INLINE")
-internal actual inline fun InstalledSink.addedWithoutRoom(): Int =
-    synchronized(withoutRoom) { failedWithoutRoom } + failedWithoutLock
+internal actual var steppingSink: InstalledSink?
+    get() = stepping.get()
+    set(value) = stepping.set(value)

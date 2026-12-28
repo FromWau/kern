@@ -6,7 +6,6 @@ import com.fromwau.kern.test.support.realDelay
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -68,7 +67,6 @@ class WaitingWorkerTest {
     private fun assertLeftAlone(installed: InstalledSink) {
         assertEquals(0, installed.health.value.dropped)
         assertEquals(emptyList(), reports.filter { "worker failed" in it })
-        assertFalse(logger.isMendDue)
     }
 
     @Test
@@ -224,7 +222,6 @@ class WaitingWorkerTest {
         eventually { remote.sent.size == 1 }
 
         realDelay(300.milliseconds)
-        logger.mend()
         val _ = logger.awaitFlushed(20.milliseconds)
         assertEquals(1, installed.queued)
         isOpen.complete(Unit)
@@ -247,29 +244,6 @@ class WaitingWorkerTest {
         eventually { remote.landed == listOf("gathered") && installed.queued == 0 }
         assertEquals(2, remote.sent.size)
         assertLeftAlone(installed)
-    }
-
-    @Test
-    fun `a wait for the handle before it is left alone`() = runTest {
-        val isOpen = CompletableDeferred<Unit>()
-        val remote = SendRecorder(batch = 1, gather = Duration.ZERO, timeout = 10.milliseconds) { call, _ ->
-            if (call == 1) withContext(NonCancellable) { isOpen.await() }
-            null
-        }
-        val first = logger.addOrFail(remote.sink)
-        log.i { "first" }
-        eventually { remote.sent.size == 1 }
-        logger.removeOrFail(remote.sink)
-        eventually { first.state.value is SinkState.Done }
-        val second = logger.addOrFail(remote.sink)
-        log.i { "second" }
-
-        realDelay(100.milliseconds)
-        assertEquals(1, remote.sent.size)
-        isOpen.complete(Unit)
-
-        eventually { remote.landed.lastOrNull() == "second" }
-        assertLeftAlone(second)
     }
 
     @Test

@@ -45,7 +45,6 @@ internal object TextFormat : LogFormat {
     private val localClock by lazy(LazyThreadSafetyMode.PUBLICATION) { systemLocalClock() }
 
     override fun render(entry: LogEntry): Styled {
-        if (!hasRendered) renderSample()
         return entry.level.style(entry.toTextLine(localClock))
     }
 
@@ -54,7 +53,6 @@ internal object TextFormat : LogFormat {
 
 internal object JsonFormat : LogFormat {
     override fun render(entry: LogEntry): String {
-        if (!hasRendered) renderSample()
         return entry.toJsonLine()
     }
 

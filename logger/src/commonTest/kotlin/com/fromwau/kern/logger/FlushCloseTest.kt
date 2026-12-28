@@ -1,7 +1,6 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.logger.test.TestSink
-import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
@@ -85,7 +84,7 @@ class FlushCloseTest {
         (val closed = value, val took = duration) =
             TimeSource.Monotonic.measureTimedValue { logger.awaitClosed(300.milliseconds) }
 
-        assertEquals(installed.closeFailed(SinkError.TimedOut(pending = 2)), closed)
+        assertEquals(installed.closeFailed(SinkError.TimedOut(pending = 2), SinkError.Lost(2, refused)), closed)
         // Node's timers can fire up to a millisecond before their delay.
         assertTrue(took >= 295.milliseconds, "close gave up after $took, before its deadline")
         assertTrue(sink.attempts > 3, "close stopped retrying after ${sink.attempts} attempts")
@@ -97,7 +96,7 @@ class FlushCloseTest {
         assertEquals(attempts, sink.attempts, "the dropped entries were retried after close")
         assertEquals(listOf(installed), logger.sinks.value)
         val flushed = logger.awaitFlushed(Duration.ZERO)
-        assertEquals(Ok(Flushed.FullyWritten), flushed, "the entries close dropped were reported again")
+        assertEquals(Err(FlushError.Lost(mapOf("stuck" to SinkError.Lost(2, refused)), emptyMap())), flushed)
     }
 
     @Test
@@ -111,12 +110,17 @@ class FlushCloseTest {
         val installed = logger.addOrFail(sink)
         repeat(2) { logger.tag("app").i { "dropped $it" } }
         eventually { installed.health.value.failingSince != null }
-        assertEquals(installed.closeFailed(SinkError.TimedOut(pending = 2)), logger.awaitClosed(300.milliseconds))
+        assertEquals(
+            installed.closeFailed(SinkError.TimedOut(pending = 2), SinkError.Lost(2, refused)),
+            logger.awaitClosed(300.milliseconds),
+        )
         failing.value = false
 
-        assertEquals(installed.closeFailed(SinkError.Lost(2)), logger.awaitClosed())
-        assertEquals(installed.closeFailed(SinkError.Lost(2)), logger.close())
-        assertEquals(installed.closeFailed(SinkError.Lost(2)), installed.close())
+        // The first of the two is from the warning about the drop, which that close could not write.
+        val closed = installed.closeFailed(refused, SinkError.Lost(2, refused))
+        assertEquals(closed, logger.awaitClosed())
+        assertEquals(closed, logger.close())
+        assertEquals(closed, installed.close())
     }
 
     /** A sink that loses every entry whose message is "lost", and writes every other. */
@@ -125,16 +129,6 @@ class FlushCloseTest {
         onFailure = SinkFailure.Drop(backoff = Duration.ZERO),
         failWith = { _, entry -> if (entry.message == "lost") refused else null },
     )
-
-    @Test
-    fun `a flush reports a loss once and the next flush with nothing more lost returns Ok`() = runTest {
-        val installed = logger.addOrFail(losingSink())
-        logger.tag("app").i { "lost" }
-        eventually { installed.health.value.dropped == 1L }
-
-        assertEquals(Err(FlushError.Lost(mapOf(installed.name to 1), stillQueued = emptyMap())), logger.awaitFlushed())
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
-    }
 
     @Test
     fun `a flush that finds a loss also names each sink still holding entries`() = runTest {
@@ -146,35 +140,8 @@ class FlushCloseTest {
         val flushed = logger.awaitFlushed(5.seconds)
 
         val stillQueued = mapOf(failing.name to Pending.GaveUp(1, refused))
-        assertEquals(Err(FlushError.Lost(mapOf(losing.name to 1), stillQueued)), flushed)
+        assertEquals(Err(FlushError.Lost(mapOf(losing.name to SinkError.Lost(1, refused)), stillQueued)), flushed)
         assertEquals(1, failing.queued)
-    }
-
-    @Test
-    fun `close reports every entry a sink lost since it was added and a flush only what is new`() = runTest {
-        val installed = logger.addOrFail(losingSink())
-        logger.tag("app").i { "lost" }
-        eventually { installed.health.value.dropped == 1L }
-        assertEquals(Err(FlushError.Lost(mapOf(installed.name to 1), emptyMap())), logger.awaitFlushed())
-
-        logger.tag("app").i { "lost" }
-        eventually { installed.health.value.dropped == 2L }
-        assertEquals(Err(FlushError.Lost(mapOf(installed.name to 1), emptyMap())), logger.awaitFlushed())
-
-        assertEquals(installed.closeFailed(SinkError.Lost(2)), logger.awaitClosed())
-    }
-
-    @Test
-    fun `a flush after a close reports only what was lost since that close`() = runTest {
-        val installed = logger.addOrFail(losingSink())
-        logger.tag("app").i { "lost" }
-        eventually { installed.health.value.dropped == 1L }
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.awaitClosed())
-
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
-        logger.tag("app").i { "lost" }
-        eventually { installed.health.value.dropped == 2L }
-        assertEquals(Err(FlushError.Lost(mapOf(installed.name to 1), emptyMap())), logger.awaitFlushed())
     }
 
     @Test
@@ -183,7 +150,7 @@ class FlushCloseTest {
         logger.tag("app").i { "lost" }
         eventually { installed.health.value.dropped == 1L }
 
-        val lost = installed.closeFailed(SinkError.Lost(1))
+        val lost = installed.closeFailed(SinkError.Lost(1, refused))
         assertEquals(lost, logger.awaitClosed())
         assertEquals(lost, installed.close())
         assertEquals(lost, logger.close())
@@ -211,8 +178,8 @@ class FlushCloseTest {
 
         val closed = logger.awaitClosed()
 
-        val lost = listOf(SinkError.Lost(1))
-        assertEquals(Err(CloseError(mapOf(first.name to lost, second.name to lost))), closed)
+        val lost = listOf(SinkError.Lost(1, refused))
+        assertEquals(Err(CloseError.Failed(mapOf(first.name to lost, second.name to lost))), closed)
     }
 
     @Test
@@ -226,7 +193,7 @@ class FlushCloseTest {
         (val closed = value, val took = duration) =
             TimeSource.Monotonic.measureTimedValue { logger.awaitClosed(300.milliseconds) }
 
-        assertEquals(installed.closeFailed(SinkError.TimedOut(pending = 1)), closed)
+        assertEquals(installed.closeFailed(SinkError.TimedOut(pending = 1), SinkError.Lost(1, refused)), closed)
         assertTrue(took < 2.seconds, "close waited $took past its deadline")
         assertEquals(1, fine.closes)
         assertEquals(1, stuck.closes)
@@ -248,8 +215,8 @@ class FlushCloseTest {
     }
 
     @Test
-    fun `close reports a removed sink still failing and counts what it dropped`() = runTest {
-        val logger = testLogger(retireTimeout = 10.seconds)
+    fun `close reports a removed sink still failing and it drops what it holds in its own time`() = runTest {
+        val logger = testLogger(retireTimeout = 1.seconds)
         (val sink, val installed) = failingSink("stuck", logger = logger)
         repeat(2) { logger.tag("app").i { "never written $it" } }
         eventually { installed.health.value.failingSince != null }
@@ -260,13 +227,13 @@ class FlushCloseTest {
 
         assertEquals(installed.closeFailed(SinkError.TimedOut(pending = 2)), closed)
         assertTrue(took < 2.seconds, "close waited $took past its deadline")
-        assertEquals(2, installed.health.value.dropped)
         eventually { sink.closes == 1 }
+        assertEquals(2, installed.health.value.dropped)
     }
 
     @Test
     fun `the blocking close reports a removed sink still failing too`() = runTest {
-        val logger = testLogger(retireTimeout = 10.seconds)
+        val logger = testLogger(retireTimeout = 1.seconds)
         (val sink, val installed) = failingSink("stuck", logger = logger)
         logger.tag("app").i { "never written" }
         eventually { installed.health.value.failingSince != null }
@@ -276,88 +243,6 @@ class FlushCloseTest {
 
         assertEquals(installed.closeFailed(SinkError.TimedOut(pending = 1)), closed)
         eventually { installed.health.value.dropped == 1L }
-    }
-
-    @Test
-    fun `close reports what a removed sink lost after that sink finished closing`() = runTest {
-        val sink = losingSink()
-        val installed = logger.addOrFail(sink)
-        logger.tag("app").i { "lost" }
-        eventually { installed.health.value.dropped == 1L }
-        logger.removeOrFail(sink)
-        eventually { installed.isDone }
-
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.awaitClosed())
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.close())
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed(), "a close reported the loss already")
-    }
-
-    @Test
-    fun `every close after the close of a removed sink failed reports that failure and its loss`() = runTest {
-        val unclosable = SinkError.Dropped(Thrown(IllegalStateException("close refused")))
-        val sink = object : LogSink {
-            override val name = "unclosable"
-            override val onFailure = SinkFailure.Drop(backoff = Duration.ZERO)
-
-            override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> =
-                if (entry.message == "lost") Err(refused) else Ok(Unit)
-
-            override fun close(): EmptyResult<SinkError> = Err(unclosable)
-        }
-        val installed = logger.addOrFail(sink)
-        logger.tag("app").i { "lost" }
-        eventually { installed.health.value.dropped == 1L }
-        logger.removeOrFail(sink)
-
-        val closed = logger.awaitClosed()
-        eventually { installed.state.value == SinkState.Done.Closed }
-        val closedAgain = logger.awaitClosed()
-
-        assertEquals(installed.closeFailed(unclosable, SinkError.Lost(1)), closed)
-        assertEquals(installed.closeFailed(unclosable, SinkError.Lost(1)), closedAgain)
-    }
-
-    @Test
-    fun `close reports what a removed sink dropped when it gave up retrying`() = runTest {
-        val logger = testLogger(retireTimeout = 200.milliseconds)
-        (val sink, val installed) = failingSink("stuck", backoff = 20.milliseconds, logger = logger)
-        repeat(2) { logger.tag("app").i { "never written $it" } }
-        eventually { installed.health.value.failingSince != null }
-        logger.removeOrFail(sink)
-        eventually { installed.isDone }
-
-        assertEquals(installed.closeFailed(refused, SinkError.Lost(2)), logger.awaitClosed())
-    }
-
-    @Test
-    fun `a flush reports what a removed sink lost after it finished closing once`() = runTest {
-        val sink = losingSink()
-        val installed = logger.addOrFail(sink)
-        logger.tag("app").i { "lost" }
-        eventually { installed.health.value.dropped == 1L }
-        logger.removeOrFail(sink)
-        eventually { installed.isDone }
-
-        assertEquals(Err(FlushError.Lost(mapOf(installed.name to 1), emptyMap())), logger.awaitFlushed())
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
-    }
-
-    @Test
-    fun `every sink of a name added and removed again reports its loss in one entry of that name`() = runTest {
-        val handles = List(200) {
-            val sink = losingSink("debug")
-            val installed = logger.addOrFail(sink)
-            logger.tag("app").i { "lost" }
-            eventually { installed.health.value.dropped == 1L }
-            logger.removeOrFail(sink)
-            installed
-        }
-        eventually { handles.all { it.isDone } }
-
-        assertEquals(Err(FlushError.Lost(mapOf("debug" to 200L), emptyMap())), logger.awaitFlushed())
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
-        assertEquals(Err(CloseError(mapOf("debug" to listOf(SinkError.Lost(200))))), logger.awaitClosed())
-        assertEquals(Err(CloseError(mapOf("debug" to listOf(SinkError.Lost(200))))), logger.close())
     }
 
     @Test
@@ -415,7 +300,7 @@ class FlushCloseTest {
 
         val closed = logger.awaitClosed(100.milliseconds)
 
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), closed)
+        assertEquals(installed.closeFailed(SinkError.Lost(1, refused)), closed)
 
         val gap = sink.entries.single()
         assertEquals(INTERNAL_TAG, gap.tag)
@@ -431,9 +316,8 @@ class FlushCloseTest {
         assertEquals(Ok(Unit), logger.close((-10).seconds))
         assertEquals(1, sink.closes)
         assertEquals(Ok(Unit), logger.awaitClosed((-10).seconds))
-        assertEquals(2, sink.closes)
         assertEquals(Ok(Unit), installed.close((-10).seconds))
-        assertEquals(3, sink.closes)
+        assertEquals(1, sink.closes)
     }
 
     @Test

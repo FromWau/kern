@@ -18,11 +18,8 @@ import kotlin.time.TimeSource
 import kotlin.time.TimedValue
 import kotlin.time.measureTimedValue
 import kotlinx.atomicfu.atomic
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -91,7 +88,7 @@ class HangingSinkThreadedTest {
     }
 
     private fun hanging(pending: Int): EmptyResult<CloseError> =
-        Err(CloseError(mapOf("hangs" to listOf(SinkError.TimedOut(pending)))))
+        Err(CloseError.Failed(mapOf("hangs" to listOf(SinkError.TimedOut(pending)))))
 
     @Test
     fun `close returns by its timeout when a sink's close waits forever`() = runTest {
@@ -218,49 +215,8 @@ class HangingSinkThreadedTest {
         eventually { installed.state.value == SinkState.Done.Abandoned }
         assertEquals(Ok(Unit), inTime { logger.close(timeout) })
         letGo()
-        eventually { logger.abandoned.value.isEmpty() }
+        eventually { installed.runner.isOver }
         assertEquals(1, sink.closes.value)
-    }
-
-    @Test
-    fun `a close from a collector of a failing sink's health ends like any other`() = runTest {
-        val other = Recorder("other")
-        val failing = Recorder("failing", failWith = { attempt, _ -> if (attempt == 1) refused else null })
-        val installed = logger.addOrFail(failing)
-        val _ = logger.addOrFail(other)
-        val closed = atomic<TimedValue<EmptyResult<CloseError>>?>(null)
-        val collecting = launch(Dispatchers.Unconfined) {
-            val _ = installed.health.first { it.failures > 0 }
-            closed.value = measureTimedValue { logger.close(20.seconds) }
-        }
-
-        log.i { "fails" }
-        collecting.join()
-
-        (val result = value, val took = duration) = closed.value!!
-        assertTrue(took < 10.seconds, "the close took $took")
-        assertEquals(Err(CloseError(mapOf("failing" to listOf(SinkError.Lost(1))))), result)
-        assertEquals(1, other.closes)
-    }
-
-    @Test
-    fun `a close reaches a Retry sink that fails on an entry logged after the close began`() = runTest {
-        val sink = Recorder(
-            "retrying",
-            onFailure = SinkFailure.Retry(backoff = 60.seconds),
-            failWith = { _, _ -> refused },
-        )
-        val installed = logger.addOrFail(sink)
-        // Between the close's wait for the queue and its call, so the new entry is not one the close covers.
-        installed.beforeCloseCall = {
-            log.i { "newer" }
-            val _ = runBlockingOrNull { eventually { installed.health.value.failures > 0 } }
-        }
-
-        assertEquals(Ok(Unit), inTime { logger.close(8.seconds) })
-
-        assertEquals(1, sink.closes)
-        assertEquals(1, installed.queued)
     }
 
     /** Runs [call] in a runBlocking that has a coroutine of the app's still to run, and checks that it stayed so. */
@@ -288,70 +244,6 @@ class HangingSinkThreadedTest {
         assertEquals(Ok(Flushed.StillQueued(mapOf("hangs" to Pending.TimedOut(1)))), flushed)
         assertEquals(hanging(1), besideAnotherCoroutine { logger.close(timeout) })
         assertEquals(hanging(1), besideAnotherCoroutine { installed.close(timeout) })
-    }
-
-    /** A sink that lost three entries, and whose close is held up until [letGo] before the sink is even asked. */
-    private suspend fun addLossy(): InstalledSink {
-        val installed = logger.addOrFail(Recorder("lossy", failWith = { _, _ -> refused }))
-        repeat(3) { log.i { "lost $it" } }
-        eventually { installed.health.value.dropped == 3L }
-        installed.beforeCloseCall = ::waitForGate
-        return installed
-    }
-
-    @Test
-    fun `a close that stops waiting for a sink reports what it lost and the next flush does not`() = runTest {
-        val installed = addLossy()
-
-        val closed = inTime { logger.close(timeout) }
-
-        assertEquals(mapOf("lossy" to listOf(SinkError.TimedOut(0), SinkError.Lost(3))), closed.errorOrNull()?.errors)
-        installed.beforeCloseCall = {}
-        letGo()
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
-    }
-
-    @Test
-    fun `what a cancelled awaitClosed never returned is reported by the next flush`() = runTest {
-        val failing = Recorder("removed", failWith = { _, _ -> refused })
-        val removed = logger.addOrFail(failing)
-        log.i { "lost" }
-        eventually { removed.health.value.dropped == 1L }
-        logger.removeOrFail(failing)
-        eventually { removed.isDone && logger.draining.value.isEmpty() }
-        val installed = addLossy()
-        val asked = CompletableDeferred<Unit>()
-        installed.beforeCloseCall = {
-            asked.complete(Unit)
-            waitForGate()
-        }
-        val closing = launch(Dispatchers.Default) { val _ = logger.awaitClosed(20.seconds) }
-        asked.await()
-
-        closing.cancelAndJoin()
-        letGo()
-        // Past the end of the close that nobody waits for any more, which must leave the loss alone.
-        eventually { (installed.sink as Recorder).closes == 1 }
-        realDelay(100.milliseconds)
-
-        assertEquals(Err(FlushError.Lost(mapOf("lossy" to 3L, "removed" to 1L), emptyMap())), logger.awaitFlushed())
-    }
-
-    @Test
-    fun `a loss of a sink removed while a close waits for it is reported once`() = runTest {
-        val sink = Recorder("removed", failWith = { attempt, _ -> if (attempt == 1) refused else null })
-        val installed = logger.addOrFail(sink)
-        log.i { "lost" }
-        eventually { installed.health.value.dropped == 1L }
-        installed.beforeCloseCall = {
-            logger.removeOrFail(sink)
-            val _ = runBlockingOrNull { eventually { installed.isDone && logger.draining.value.isEmpty() } }
-        }
-
-        val closed = inTime { logger.close(5.seconds) }
-
-        assertEquals(mapOf("removed" to listOf<SinkError>(SinkError.Lost(1))), closed.errorOrNull()?.errors)
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed())
     }
 
     @Test

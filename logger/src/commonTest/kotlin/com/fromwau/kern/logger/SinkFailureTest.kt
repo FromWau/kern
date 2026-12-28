@@ -183,7 +183,8 @@ class SinkFailureTest {
         open()
         val _ = logger.awaitFlushed()
 
-        assertEquals(2L, sink.droppedInGaps() + installed.pendingGap)
+        val _ = logger.awaitClosed()
+        assertEquals(2L, sink.droppedInGaps())
         assertEquals(listOf("a", "d", "e"), sink.entries.filter { it.tag != INTERNAL_TAG }.map { it.message })
     }
 
@@ -196,7 +197,8 @@ class SinkFailureTest {
         open()
         val _ = logger.awaitFlushed()
 
-        assertEquals(2L, sink.droppedInGaps() + installed.pendingGap)
+        val _ = logger.awaitClosed()
+        assertEquals(2L, sink.droppedInGaps())
         assertEquals(listOf("a", "b", "c"), sink.entries.filter { it.tag != INTERNAL_TAG }.map { it.message })
     }
 
@@ -263,6 +265,9 @@ class SinkFailureTest {
         assertEquals("kern.logger: sink \"flaky\" failed: $refused", reports.single())
     }
 
+    /** Whether [line] is the last word on a sink that a reload removed. */
+    private fun isOfRemoval(line: String): Boolean = "was removed and closed: 1 entry lost in all" in line
+
     @Test
     fun `a failing sink reloaded under one name many times is reported once`() = runTest {
         repeat(50) {
@@ -271,7 +276,7 @@ class SinkFailureTest {
             val _ = logger.awaitFlushed()
         }
 
-        assertEquals(listOf("kern.logger: sink \"flaky\" failed: $refused"), reports)
+        assertEquals(listOf("kern.logger: sink \"flaky\" failed: $refused"), reports.filterNot(::isOfRemoval))
     }
 
     @Test
@@ -307,7 +312,8 @@ class SinkFailureTest {
             val _ = logger.awaitFlushed()
         }
 
-        assertEquals(listOf("first", "second").map { "kern.logger: sink \"$it\" failed: $refused" }, reports.sorted())
+        val failures = reports.filterNot(::isOfRemoval)
+        assertEquals(listOf("first", "second").map { "kern.logger: sink \"$it\" failed: $refused" }, failures.sorted())
     }
 
     @Test
@@ -322,7 +328,11 @@ class SinkFailureTest {
         logger.tag("app").i { "first" }
         logger.tag("app").i { "second" }
 
-        assertEquals(Err(FlushError.Lost(mapOf(installed.name to 1L), emptyMap())), logger.awaitFlushed(2.seconds))
+        val lost = SinkError.Lost(1, SinkError.Dropped(Thrown(thrown)))
+        assertEquals(
+            Err(FlushError.Lost(mapOf(installed.name to lost), emptyMap())),
+            logger.awaitFlushed(2.seconds),
+        )
         assertEquals(SinkError.Dropped(Thrown(thrown)), installed.health.value.lastError)
         assertEquals(listOf("second"), sink.entries.filter { it.tag != INTERNAL_TAG }.map { it.message })
     }
@@ -402,7 +412,7 @@ class SinkFailureTest {
         val sink = LosingOnClose(lostOnClose = 3, failGaps = true)
         val installed = logger.addOrFail(sink)
 
-        assertEquals(installed.closeFailed(refused, SinkError.Lost(3)), logger.close())
+        assertEquals(installed.closeFailed(refused, SinkError.Lost(3, refused)), logger.close())
     }
 
     @Test
@@ -455,7 +465,7 @@ class SinkFailureTest {
         val retried = sink.batches[1].first()
         assertSame(handed[1].first(), retried, "a sink that kept part of the gap entry would not know it again")
         assertEquals(mapOf("dropped" to 2L), retried.fields)
-        assertEquals(1L, installed.pendingGap)
+        assertEquals(3L, installed.health.value.dropped)
     }
 
     @Test

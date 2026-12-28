@@ -88,58 +88,21 @@ class DropPolicyThreadedTest {
         TimeSource.Monotonic.measureTime(call)
     }
 
-    /** Logs "a", whose wait for room fails at the [failing]th step of it, and then "b", which waits in vain. */
-    private suspend fun assertNotPassed(failing: Int) {
-        (val sink, val installed) = fullSink(drop = DropPolicy.Wait(20.milliseconds))
-        val steps = atomic(0)
-        logger.failAt = { if (it == Logger.Step.WAITING && steps.incrementAndGet() == failing) error("full") }
-        withContext(Dispatchers.Default) { log.i { "a" } }
-        assertEquals(0, installed.waitingCalls)
-        withContext(Dispatchers.Default) { log.i { "b" } }
-        release.open()
-        val _ = logger.awaitFlushed()
-
-        assertEquals(listOf("first", "b"), sink.logged())
-        assertEquals(2, installed.health.value.dropped)
-    }
-
-    @Test
-    fun `a line that can neither wait for room nor take another's counts as dropped`() = runTest {
-        (val sink, val installed) = fullSink(drop = DropPolicy.Wait(20.seconds))
-        logger.failAt = { if (it == Logger.Step.WAITING || it == Logger.Step.COUNTING) error("full") }
-        withContext(Dispatchers.Default) { log.i { "a" } }
-        logger.failAt = null
-        release.open()
-        val _ = logger.awaitFlushed()
-
-        assertEquals(listOf("first", "queued"), sink.logged())
-        assertEquals(1, installed.health.value.dropped)
-    }
-
-    @Test
-    fun `a line whose wait for room cannot be prepared is not passed by the next of its thread`() = runTest {
-        assertNotPassed(failing = 1)
-    }
-
-    @Test
-    fun `a line whose wait for room fails as it begins is not passed by the next of its thread`() = runTest {
-        assertNotPassed(failing = 2)
-    }
-
     @Test
     fun `a flush is not over before what was queued ahead of it is written however much is dropped meanwhile`() =
         runTest {
             (val sink, val installed) = fullSink(drop = DropPolicy.Newest)
             withContext(Dispatchers.Default) {
                 val flushing = async { logger.flush(10.seconds) }
-                eventually { installed.isWaitedFor }
+                letItWait()
                 repeat(5) { log.i { "dropped $it" } }
                 delay(100.milliseconds)
                 assertFalse(flushing.isCompleted, "the flush returned with two entries unwritten")
 
                 release.open()
 
-                assertEquals(Err(FlushError.Lost(mapOf(installed.name to 5L), emptyMap())), flushing.await())
+                val lost = FlushError.Lost(mapOf(installed.name to SinkError.Lost(5)), emptyMap())
+                assertEquals(Err(lost), flushing.await())
                 assertEquals(listOf("first", "queued"), sink.logged())
             }
         }
@@ -149,7 +112,7 @@ class DropPolicyThreadedTest {
         (val sink, val installed) = fullSink(drop = DropPolicy.LeastSevere)
         withContext(Dispatchers.Default) {
             val closing = async { installed.close(10.seconds) }
-            eventually { installed.isWaitedFor }
+            letItWait()
             repeat(5) { log.d { "dropped $it" } }
             delay(100.milliseconds)
             assertFalse(closing.isCompleted, "the close returned with two entries unwritten")
@@ -216,7 +179,7 @@ class DropPolicyThreadedTest {
         (val sink, val installed) = fullSink(drop = DropPolicy.Wait(20.seconds))
         withContext(Dispatchers.Default) {
             val waiting = launch { log.i { "waited" } }
-            eventually { installed.waitingCalls == 1 }
+            letItWait()
 
             release.open()
             waiting.join()
@@ -246,7 +209,7 @@ class DropPolicyThreadedTest {
 
         val entry = LogEntry(Clock.System.now(), "app", LogLevel.INFO, "does not wait")
         withContext(Dispatchers.Default) {
-            repeat(20) { assertNull(installed.offer(entry, waits = null, mayWait = true), "call $it waits") }
+            repeat(20) { assertNull(installed.runner.offer(entry, mayWait = true), "call $it waits") }
         }
 
         release.open()
@@ -303,7 +266,7 @@ class DropPolicyThreadedTest {
 
         logger.removeOrFail(removed)
 
-        eventually { full.waitingCalls == 1 }
+        letItWait()
         assertFalse(collecting.isCompleted, "the collector did not wait")
         release.open()
         collecting.join()
@@ -315,7 +278,7 @@ class DropPolicyThreadedTest {
         (val sink, val installed) = fullSink(drop = DropPolicy.Wait(15.seconds), logger = logger)
         withContext(Dispatchers.Default) {
             val waiting = async { TimeSource.Monotonic.measureTime { logger.tag("app").i { "waiting" } } }
-            eventually { installed.waitingCalls == 1 }
+            letItWait()
             logger.removeOrFail(sink)
             assertTrue(waiting.await() < 10.seconds, "the call waited for an abandoned sink")
         }
@@ -331,7 +294,7 @@ class DropPolicyThreadedTest {
         (val sink, val installed) = fullSink(drop = DropPolicy.Wait(15.seconds), logger = logger)
         withContext(Dispatchers.Default) {
             val waiting = launch { logger.tag("app").i { "waiting" } }
-            eventually { installed.waitingCalls == 1 }
+            letItWait()
             logger.removeOrFail(sink)
             release.open()
             waiting.join()
@@ -360,8 +323,7 @@ class DropPolicyThreadedTest {
     @Test
     fun `the quiet time of a drop report counts from the last drop and not from the first`() = runTest {
         val reports = Reports()
-        val logger = testLogger(reports)
-        logger.dropReportQuiet.store(1500.milliseconds)
+        val logger = testLogger(reports, dropReportQuiet = 1500.milliseconds)
         (val installed) = fullSink(drop = DropPolicy.LeastSevere, logger = logger)
         logger.tag("app").i { "drops and is reported" }
         realDelay(1600.milliseconds)
@@ -369,7 +331,7 @@ class DropPolicyThreadedTest {
         release.open()
         eventually { installed.queued == 0 }
 
-        logger.reportFirstDrop(installed.name) { LossReport(LoggerReport.Loss.QueueFull(1), "again") }
+        assertFalse(logger.reporter.isFirstDrop(installed.name))
 
         assertEquals(1, reports.size, "$reports")
     }
@@ -388,7 +350,7 @@ class DropPolicyThreadedTest {
         logger.removeAll()
 
         val line = "kern.logger: sink \"hung\" was let go of in a write that does not return: 2 entries lost"
-        eventually { logger.draining.value.isEmpty() && reports.toList().contains(line) }
+        eventually { reports.toList().contains(line) }
     }
 
     @Test
@@ -422,7 +384,7 @@ class DropPolicyThreadedTest {
         (val sink, val installed) = fullSink(drop = DropPolicy.Wait(20.seconds))
         withContext(Dispatchers.Default) {
             val waiting = launch { log.i { error("no message") } }
-            eventually { installed.waitingCalls == 2 }
+            letItWait()
             release.open()
             waiting.join()
         }
@@ -455,94 +417,13 @@ class DropPolicyThreadedTest {
     }
 
     @Test
-    fun `entries dropped while a flush waits start one signal for it at a time`() = runTest {
-        (val full = installed) = fullSink(drop = DropPolicy.Newest)
-        val signals = atomic(0)
-        val signalling = Gate()
-        logger.failAt = { step ->
-            if (step == Logger.Step.SIGNALLING) {
-                val _ = signals.incrementAndGet()
-                signalling.await(20.seconds)
-            }
-        }
-        withContext(Dispatchers.Default) {
-            val flushing = async { logger.awaitFlushed(20.seconds) }
-            eventually { full.isWaitedFor }
-
-            repeat(100) { log.i { "dropped" } }
-            eventually { signals.value > 0 }
-            delay(100.milliseconds)
-
-            assertEquals(1, signals.value)
-            signalling.open()
-            release.open()
-            assertEquals(Err(FlushError.Lost(mapOf("full" to 100L), emptyMap())), flushing.await())
-        }
-    }
-
-    @Test
-    fun `entries dropped without end while a flush waits signal it at most once a millisecond`() = runTest {
-        (val full = installed) = fullSink(drop = DropPolicy.Newest)
-        val signals = atomic(0)
-        logger.failAt = { if (it == Logger.Step.SIGNALLING) signals.incrementAndGet() }
-        withContext(Dispatchers.Default) {
-            val flushing = async { logger.awaitFlushed(20.seconds) }
-            eventually { full.isWaitedFor }
-
-            val start = TimeSource.Monotonic.markNow()
-            while (start.elapsedNow() < 200.milliseconds) log.i { "dropped" }
-            val seen = signals.value
-            val most = start.elapsedNow() / 1.milliseconds + 1
-
-            assertTrue(seen in 1..most.toInt(), "$seen signals, at most $most are due")
-            release.open()
-            val _ = flushing.await()
-        }
-    }
-
-    @Test
-    fun `a signal that fails is reported and the next one starts`() = runTest {
-        (val full = installed) = fullSink(drop = DropPolicy.Newest)
-        val signals = atomic(0)
-        logger.failAt = { if (it == Logger.Step.SIGNALLING && signals.incrementAndGet() == 1) error("no room") }
-        withContext(Dispatchers.Default) {
-            val flushing = async { logger.awaitFlushed(20.seconds) }
-            eventually { full.isWaitedFor }
-
-            eventually {
-                log.i { "dropped" }
-                signals.value >= 2
-            }
-
-            eventually { reported.any { "no room" in it } }
-            release.open()
-            val _ = flushing.await()
-        }
-    }
-
-    @Test
-    fun `an entry that waited for room in vain is counted when dropping one for it fails`() = runTest {
-        (val sink, val full = installed) = fullSink(drop = DropPolicy.Wait(50.milliseconds))
-        val isDue = atomic(true)
-        logger.failAt = { step ->
-            if (step == Logger.Step.COUNTING && isDue.getAndSet(false)) error("ran out")
-        }
-
-        withContext(Dispatchers.Default) { log.i { "waits" } }
-
-        assertEquals(1, full.health.value.dropped)
-        release.open()
-        eventually { "queued" in sink.messages }
-    }
-
-    @Test
     fun `an idle removed sink is closed while a log call waits for another sink`() = runTest {
         val idle = Recorder("idle")
         val installed = logger.addOrFail(idle)
         (val full = installed) = fullSink(drop = DropPolicy.Wait(20.seconds))
         withContext(Dispatchers.Default) {
             val waiting = launch { log.i { "waits" } }
-            eventually { full.waitingCalls == 1 }
+            letItWait()
             logger.removeOrFail(idle)
 
             eventually { installed.state.value == SinkState.Done.Closed }
@@ -562,7 +443,7 @@ class DropPolicyThreadedTest {
             (val sink, val installed) = fullSink("hung $round", DropPolicy.Wait(15.seconds), logger)
             withContext(Dispatchers.Default) {
                 val waiting = launch { logger.tag("app").i { "waiting" } }
-                eventually { installed.waitingCalls == 1 }
+                letItWait()
                 logger.removeOrFail(sink)
                 waiting.join()
             }

@@ -10,21 +10,29 @@ import com.fromwau.kern.result.isError
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
 import kotlin.jvm.JvmField
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
+
+/** How long a worker may take to wake. One that is only late is replaced as well, with no harm but a new coroutine. */
+// Worked out at each use, as a full heap can break an initializer for good.
+private inline val OVERDUE: Duration get() = 1.seconds
 
 /**
  * Runs one sink: queues what is logged to it and has a worker of its own write that, retry it, close the sink and, once
@@ -32,7 +40,7 @@ import kotlinx.coroutines.yield
  *
  * No function here throws, but creating a runner does where reading the sink's own `batch` or `gather` does. A [flush]
  * or [close] must not be asked for from inside a call into a sink, which would wait for itself: the caller looks at
- * the mark that [SinkHost.inside] sets.
+ * the mark that [SinkHost.stepping] and [SinkHost.inside] set.
  *
  * @param scope what the worker runs in, for as long as the program does. Its handler gets what a worker died of.
  * @param dispatchers makes a dispatcher that runs one task at a time and may be blocked: one is the worker's, and each
@@ -69,17 +77,22 @@ internal class SinkRunner(
         onFailure,
         batch,
         tellsGivenUp = configured.sink is BatchSink,
+        sends = configured.sink is SuspendingSink,
         gather = (configured.sink as? SuspendingSink)?.gather ?: Duration.ZERO,
         host,
         noRoom = { noRoom },
     )
+    private val waiter = Waiter(dispatchers)
     private val calls = SinkCalls(configured, name, batch, books, host)
 
-    private val dispatcher = dispatchers()
-    private val wakes = Channel<Unit>(Channel.CONFLATED)
+    // The worker started last, awake or asleep; null before the first. Whoever changes this first goes on: a worker
+    // that wakes, or the call that finds it ended or its wake lost and puts another in its place.
+    private val place = AtomicReference<Place?>(null)
 
-    // The worker started last; null before the first. Replaced by whichever call finds it ended first.
-    private val worker = AtomicReference<Job?>(null)
+    // Whether the stack or heap was too full to wake the worker, which may then sleep for good: a dispatch that ends
+    // halfway is lost. A plain field, as whoever finds that has no room for a call.
+    @Volatile
+    private var isWakeLost = false
 
     /**
      * Whether a step is on the stack, from before it asks until what came of it is published, which may run code of the
@@ -99,6 +112,14 @@ internal class SinkRunner(
     val healthNow: SinkHealth
         get() = books.healthNow
 
+    /** The settings in force. */
+    val config: SinkConfig
+        get() = calls.configured.load().config
+
+    /** What [state] shows a moment later, for the logger itself. */
+    val stateNow: SinkState
+        get() = books.stateNow
+
     /** How many entries wait, those being written included. */
     val queued: Int
         get() = queue.size
@@ -110,6 +131,10 @@ internal class SinkRunner(
     /** Whether the sink was removed and is closed for good or let go of. */
     val isDead: Boolean
         get() = books.isDead
+
+    /** Whether no call into the sink runs any more and none will: only then may another runner have the same sink. */
+    val isOver: Boolean
+        get() = books.isDead && !(books.isLetGo && hasWorker)
 
     /** Has the calls from the next one on use the settings and the transform of [configured], for the same sink. */
     fun configure(configured: ConfiguredSink) = calls.configured.store(configured)
@@ -130,7 +155,12 @@ internal class SinkRunner(
             noRoom++
             return null
         }
-        follow(offered)
+        try {
+            follow(offered)
+        } catch (_: Throwable) {
+            // The entry is in the books, and the next call wakes.
+            isWakeLost = true
+        }
         return offered as? Offered.Waiting
     }
 
@@ -175,9 +205,20 @@ internal class SinkRunner(
     fun remove(by: TimeSource.Monotonic.ValueTimeMark) {
         try {
             startAgainIfDied()
-            val _ = follow(books.remove(by))
+            val step = books.remove(by)
+            if (books.hasCollectors) announceLater(step) else books.announce(step)
+            val _ = follow(step.todo)
         } catch (_: Throwable) {
             // Removed all the same. Without a worker or a watch it ends with the next flush.
+        }
+    }
+
+    /** Tells of [step] in a task, as a collector resumed in place must not hold up the change of the config. */
+    private fun announceLater(step: SinkBooks.Step) {
+        try {
+            val _ = scope.launch(dispatchers()) { books.announce(step) }
+        } catch (_: Throwable) {
+            books.announce(step)
         }
     }
 
@@ -194,6 +235,16 @@ internal class SinkRunner(
     fun threw(source: ThrowSource, message: String, thrown: Throwable, key: String = "") =
         calls.threw(source, message, thrown, key)
 
+    /** Waits until [by] for a sink that is removed to be closed for good, with the same answers as [close]. */
+    fun awaitRemoved(by: TimeSource.Monotonic.ValueTimeMark): Asked<EmptyResult<SinkError>> = try {
+        startAgainIfDied()
+        val begun = books.removal()
+        val _ = follow(begun.step.todo)
+        asked(begun.wait, until = by) { closeHere(begun) }
+    } catch (e: Throwable) {
+        answered(Err(SinkError.Dropped(Thrown(e))))
+    }
+
     private inline fun leavingLine(caller: Offered.Waiting, leave: () -> Offered.Outcome?) {
         val outcome = try {
             leave()
@@ -201,7 +252,16 @@ internal class SinkRunner(
             // Out of line now, so that no later entry of its thread passes it.
             leaveLineOrNull(caller)
         }
-        if (outcome != null) follow(outcome) else if (caller.isLost) noRoom++
+        if (outcome == null) {
+            if (caller.isLost) noRoom++
+            return
+        }
+        try {
+            follow(outcome)
+        } catch (_: Throwable) {
+            // As in offer.
+            isWakeLost = true
+        }
     }
 
     private fun leaveLineOrNull(caller: Offered.Waiting): Offered.Outcome? = try {
@@ -211,25 +271,21 @@ internal class SinkRunner(
         null
     }
 
-    /** Does what became of an entry asks for. Where that fails, the entry is in the books and the next one wakes. */
+    /** Does what became of an entry asks for. */
     private fun follow(offered: Offered) {
-        try {
-            when (offered) {
-                Offered.Outcome.DroppedAtEnd -> Unit
-                Offered.Outcome.ForIdleWorker, is Offered.Waiting -> wake()
-                Offered.Outcome.Queued, Offered.Outcome.Dropped -> if (!hasWorker) wake()
-                Offered.Outcome.DroppedFirst -> {
-                    if (!hasWorker) wake()
-                    host.lost(
-                        LossReport(
-                            LoggerReport.Loss.QueueFull(capacity),
-                            "drops entries: its queue of $capacity is full",
-                        ),
-                    )
-                }
+        when (offered) {
+            Offered.Outcome.DroppedAtEnd -> Unit
+            Offered.Outcome.ForIdleWorker, is Offered.Waiting -> wake()
+            Offered.Outcome.Queued, Offered.Outcome.Dropped -> wakeIfStopped()
+            Offered.Outcome.DroppedFirst -> {
+                wakeIfStopped()
+                host.lost(
+                    LossReport(
+                        LoggerReport.Loss.QueueFull(capacity),
+                        "drops entries: its queue of $capacity is full",
+                    ),
+                )
             }
-        } catch (_: Throwable) {
-            // As above.
         }
     }
 
@@ -246,7 +302,7 @@ internal class SinkRunner(
     private fun watch(mark: ComparableTimeMark) {
         val wait = books.watch(mark)
         val _ = scope.launch(dispatchers()) {
-            withinLimit(-mark.elapsedNow()) { wait.over.join() }
+            waitInTask(wait.over, mark)
             books.end(wait)
             if (!wait.over.isCompleted) {
                 val _ = tell(Action.DeadlinePassed)
@@ -256,46 +312,181 @@ internal class SinkRunner(
 
     // The worker.
 
+    /** A coroutine that makes the calls into the sink, and what wakes it. */
+    private inner class Worker {
+        private val wakes = Mailbox<Unit>()
+
+        /** In [place] from before it is started and while it sleeps. It may be replaced then, being in no call. */
+        val asleep = Place(this, isAsleep = true)
+        val awake = Place(this, isAsleep = false)
+
+        // When it was first asked to wake from this sleep; null before that.
+        @Volatile
+        private var askedAt: TimeMark? = null
+
+        // Whether the coroutine library failed to run it on, as on a full heap, which its job may never hear of.
+        @Volatile
+        private var isBroken = false
+
+        // Whether it ever ran. One whose start was refused is not replaced at once, as the next would be refused too.
+        @Volatile
+        private var hasRun = false
+
+        // Lazy, so that of two threads that make one only one starts it.
+        val job: Job = scope.launch(
+            Watched(dispatchers()) + noting(scope.coroutineContext[CoroutineExceptionHandler]),
+            CoroutineStart.LAZY,
+        ) { if (wakeUp()) work(this@Worker) }
+
+        /** Whether nothing of it runs any more, or will. It is cancelled only once another has its place. */
+        val isStopped: Boolean
+            get() = job.isCompleted || job.isCancelled || isBroken || isOverdue && place.load() === asleep
+
+        /** Whether no other has taken its place. */
+        val hasPlace: Boolean
+            get() = place.load()?.worker === this
+
+        /** Whether it was asked to wake so long ago that the task for it is lost, as on a heap that was full. */
+        private val isOverdue: Boolean
+            get() = askedAt?.let { it.elapsedNow() > OVERDUE } == true
+
+        fun wake() {
+            if (askedAt == null) askedAt = TimeSource.Monotonic.markNow()
+            // One whose starter failed right before; any other goes on as it is.
+            val _ = job.start()
+            wakes.put(Unit)
+        }
+
+        /** Sleeps until [wake] or [mark], where there is one. False where another took its place meanwhile. */
+        suspend fun sleep(mark: ComparableTimeMark?): Boolean {
+            askedAt = null
+            place.store(asleep)
+            when {
+                mark == null -> wakes.take()
+                books.isGathering || books.isAwaited -> {
+                    val _ = withTimeoutOrNull(-mark.elapsedNow()) { wakes.take() }
+                }
+                // The backoff of a sink that fails for ever must not keep a program on Node running.
+                else -> withinLimit(-mark.elapsedNow()) { wakes.take() }
+            }
+            return wakeUp()
+        }
+
+        /** Ends the wait it may still be in, which could keep a program on Node running, once another has its place. */
+        fun end() {
+            try {
+                job.cancel()
+            } catch (_: Throwable) {
+                // Then it ends as it wakes.
+            }
+        }
+
+        /** Has another take its place now if there is room for one, or else from the next call on. */
+        private fun broke() {
+            isBroken = true
+            if (hasRun) startAgainIfDied()
+        }
+
+        private fun wakeUp(): Boolean {
+            hasRun = true
+            return place.compareAndSet(asleep, awake)
+        }
+
+        private fun noting(next: CoroutineExceptionHandler?) = CoroutineExceptionHandler { context, thrown ->
+            // What a handler of the sink's throws comes here too, in an Exception, and the coroutine goes on.
+            if ((thrown is Error || job.isCancelled) && isOwn(context)) broke()
+            // Told once, as every log call tries again where no thread can be had.
+            if (hasRun || !books.isStartFailing) next?.handleException(context, thrown)
+        }
+
+        /** Whether [context] is of this coroutine, and not of one that the sink started in a send. */
+        private fun isOwn(context: CoroutineContext): Boolean = when (val runsOn = context[ContinuationInterceptor]) {
+            is Watched -> true
+            is InsideSink -> runsOn.isAround(context[Job])
+            else -> false
+        }
+
+        private inner class Watched(private val behind: CoroutineDispatcher) : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                try {
+                    behind.dispatch(context, Piece(context, block))
+                } catch (e: Throwable) {
+                    // A send that cannot begin throws into the worker, which goes on.
+                    val hasNotBegun = (context[ContinuationInterceptor] as? InsideSink)?.around == null
+                    if (context[ContinuationInterceptor] is Watched || !hasNotBegun && isOwn(context)) isBroken = true
+                    throw e
+                }
+            }
+        }
+
+        private inner class Piece(private val context: CoroutineContext, private val block: Runnable) : WatchedTask {
+            override fun run() {
+                try {
+                    block.run()
+                } catch (_: Throwable) {
+                    // The library's own failure, as what the coroutine throws ends its job. Thrown on, it would end an
+                    // app on Android.
+                    died()
+                }
+            }
+
+            override fun died() {
+                if (isOwn(context)) broke()
+            }
+        }
+    }
+
+    private class Place(val worker: Worker, val isAsleep: Boolean)
+
     private val hasWorker: Boolean
-        get() = worker.load()?.isCompleted == false
+        get() = place.load()?.worker?.job?.isCompleted == false
+
+    private fun wakeIfStopped() {
+        if (isWakeLost || place.load()?.worker?.isStopped != false) wake()
+    }
 
     private fun wake() {
-        if (hasWorker) {
-            // One that was never started, as its starter failed right before; any other goes on as it is.
-            val _ = worker.load()?.start()
-        } else {
-            startWorker()
+        val wasLost = isWakeLost
+        // First, so that a wake lost from here on is seen.
+        isWakeLost = false
+        try {
+            startWorker(wasLost)
+            place.load()?.worker?.wake()
+        } catch (e: Throwable) {
+            isWakeLost = true
+            throw e
         }
-        val _ = wakes.trySend(Unit)
     }
 
     /** For a call that finds the state waiting for a worker that is no more. */
     private fun startAgainIfDied() {
         try {
-            if (worker.load()?.isCompleted == true) startWorker()
+            if (place.load() != null) wakeIfStopped()
         } catch (_: Throwable) {
             // The state is told what the call wants all the same, and the next call tries again.
         }
     }
 
-    private fun startWorker() {
-        val last = worker.load()
-        if (last?.isCompleted == false || books.isDead) return
-        // Lazy, so that of two threads here only one starts a worker.
-        val next = scope.launch(dispatcher, CoroutineStart.LAZY) { work() }
-        if (!worker.compareAndSet(last, next)) return next.cancel()
+    /** Starts a worker where there is none, or where one sleeps whose wake [isLost]. */
+    private fun startWorker(isLost: Boolean) {
+        val last = place.load()
+        val goesOn = last != null && !last.worker.isStopped && !(isLost && last.isAsleep)
+        if (goesOn || books.isDead) return
+        val next = Worker()
+        if (!place.compareAndSet(last, next.asleep)) return next.job.cancel()
         try {
-            val _ = next.start()
+            val _ = next.job.start()
         } catch (e: Throwable) {
-            next.cancel()
+            next.job.cancel()
             books.startFailed(e)
         }
+        last?.worker?.end()
     }
 
-    private suspend fun work() {
+    private suspend fun work(worker: Worker) {
         // By this worker and before it asks: any other thread could end a call this one has begun meanwhile.
         var todo = stepping { endBrokenCall().also { books.started() } }
-        while (true) {
+        while (worker.hasPlace) {
             stepping { calls.tellGivenUp() }
             todo = when (val now = todo) {
                 is Todo.Write -> {
@@ -310,8 +501,8 @@ internal class SinkRunner(
                     next
                 }
                 is Todo.Close -> stepping { tell(calls.closeOrSend(now.call)) }
-                Todo.Sleep -> Todo.Ask.also { wakes.receive() }
-                is Todo.SleepUntil -> Todo.Ask.also { sleepUntil(now.mark) }
+                Todo.Sleep -> if (worker.sleep(mark = null)) Todo.Ask else return
+                is Todo.SleepUntil -> if (worker.sleep(now.mark)) Todo.Ask else return
                 Todo.CloseAndEnd -> return stepping { calls.closeLetGo() }
                 Todo.End -> return
                 Todo.Ask, Todo.Done, Todo.WakeWorker, Todo.Take, is Todo.Watch, is Todo.Lose, is Todo.LoseQueued ->
@@ -326,16 +517,6 @@ internal class SinkRunner(
             return step()
         } finally {
             isStepping = false
-        }
-    }
-
-    private suspend fun sleepUntil(mark: ComparableTimeMark) {
-        val limit = -mark.elapsedNow()
-        if (books.isGathering) {
-            val _ = withTimeoutOrNull(limit) { wakes.receive() }
-        } else {
-            // The backoff of a sink that fails for ever must not keep a program on Node running.
-            withinLimit(limit) { wakes.receive() }
         }
     }
 
@@ -428,11 +609,11 @@ internal class SinkRunner(
     }
 
     private fun <T : Any> asked(wait: SinkWait<T>, until: ComparableTimeMark, runHere: () -> T) =
-        Asked(wait, until, dispatchers, runHere, end = { books.end(wait) })
+        Asked(wait, until, waiter, runHere, end = { books.end(wait) })
 
     private fun <T : Any> answered(answer: T): Asked<T> {
         val wait = SinkWait(look = { _ -> answer }, soFar = { answer })
         val _ = wait.over.complete()
-        return Asked(wait, TimeSource.Monotonic.markNow(), dispatchers, runHere = { answer }, end = { answer })
+        return Asked(wait, TimeSource.Monotonic.markNow(), waiter, runHere = { answer }, end = { answer })
     }
 }

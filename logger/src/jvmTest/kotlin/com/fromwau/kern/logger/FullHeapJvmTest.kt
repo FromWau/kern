@@ -71,6 +71,9 @@ internal object FullHeapProgram {
         log.i { "before" }
         val _ = Log.flush(5.seconds)
 
+        // What the last line needs is loaded here: a class that fails to load on the full heap fails for good.
+        println("started")
+
         val until = System.nanoTime() + MILLIS * 1_000_000
         // None fills the heap before the last has started, which takes memory on this thread.
         val haveStarted = CountDownLatch(1)

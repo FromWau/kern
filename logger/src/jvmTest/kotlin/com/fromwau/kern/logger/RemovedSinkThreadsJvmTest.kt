@@ -56,6 +56,5 @@ class RemovedSinkThreadsJvmTest {
         assertTrue(held <= 1, "$held threads held by ${removed.size} closed sinks")
         configureMayReturn.countDown()
         configure.join(5_000)
-        eventually { logger.draining.value.isEmpty() }
     }
 }

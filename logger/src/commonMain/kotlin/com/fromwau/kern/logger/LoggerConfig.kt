@@ -16,7 +16,7 @@ package com.fromwau.kern.logger
  *   It runs where the trouble is met, on a sink's worker or in a log call, and possibly on several threads at once, so
  *   keep it short, and do not flush or close the logger in it. It may log: what its own log calls cause is written to
  *   standard error. When it throws, the logger writes both the report and the throw there. It hears of every sink of
- *   the logger, those removed and still draining included.
+ *   the logger, those removed and not yet closed included.
  */
 public data class LoggerConfig(
     val sinks: List<ConfiguredSink> = listOf(ConfiguredSink(PlatformSink())),

@@ -54,9 +54,9 @@ public interface SuspendingSink : LogSink {
  * ```
  *
  * A flush, a close and the sink's removal send what is queued at once, without gathering more. On JS and Wasm
- * [Logger.flush] and [Logger.close] cannot wait for a call that suspends. They start it on your thread, unless one is
- * under way already, and return once it first suspends. Both report what is not sent by then as not yet written, and
- * it still goes out while the program runs. [Logger.awaitFlushed] and [Logger.awaitClosed] wait for it there too.
+ * [Logger.flush] and [Logger.close] cannot wait for a call that suspends, so they start none: both report what is
+ * queued as not yet written, and it still goes out while the program runs. [Logger.awaitFlushed] and
+ * [Logger.awaitClosed] wait for it there too.
  *
  * Do not wrap it in a [LogSink] of your own, which cannot suspend: [Logger.configure] refuses one made with `by`, and
  * in any other every write fails. To change its entries, give its [ConfiguredSink] a function.
@@ -73,13 +73,12 @@ public interface SuspendingSink : LogSink {
  *   cannot be cancelled. A removed sink is let go of when one call takes five seconds, or a second longer than this if
  *   that is more.
  * @param send sends the entries it is given, the oldest first, with the sink's current settings. One call at a time, on
- *   the sink's own worker, so it may also block. On JS and Wasm a flush or close may begin it on the thread and stack
- *   of its caller. It is also handed the logger's warnings about entries this sink dropped, whatever its level and
- *   tags. Return an error, or throw, and [onFailure] decides what happens to all of them; [SinkError.Rejected] loses
- *   them all, or those it names, and tries none again. A throw from this block is caught and logged with its stack
- *   trace; the logger never throws. An entry it logs goes to every other sink, never back to this one, unless it is
- *   logged on another dispatcher, as an HTTP client that logs from threads of its own does: give this sink no level for
- *   that client's tag, or each call causes the next.
+ *   the sink's own worker, so it may also block. It is also handed the logger's warnings about entries this sink
+ *   dropped, whatever its level and tags. Return an error, or throw, and [onFailure] decides what happens to all of
+ *   them; [SinkError.Rejected] loses them all, or those it names, and tries none again. A throw from this block is
+ *   caught and logged with its stack trace; the logger never throws. An entry it logs goes to every other sink, never
+ *   back to this one, unless it is logged on another dispatcher, as an HTTP client that logs from threads of its own
+ *   does: give this sink no level for that client's tag, or each call causes the next.
  */
 public fun SuspendingSink(
     name: String,

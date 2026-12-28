@@ -59,7 +59,7 @@ class TransformTest {
         log.i { "bad one" }
         log.i { "bad two" }
 
-        assertEquals(Err(FlushError.Lost(mapOf("strict" to 2L), emptyMap())), logger.awaitFlushed())
+        assertEquals(Err(FlushError.Lost(mapOf("strict" to SinkError.Lost(2)), emptyMap())), logger.awaitFlushed())
         assertEquals(2, installed.health.value.dropped)
         assertEquals(0, installed.health.value.failures)
         assertEquals(0, sink.attempts)
@@ -110,7 +110,7 @@ class TransformTest {
         // The flush ends as the batch is settled, just before the sink is told.
         eventually { listOf("new 1", "new 4") == sink.givenUp.flatten().map { it.message }.filter { it.startsWith("new") } }
         assertEquals(3, installed.health.value.dropped)
-        assertEquals(Err(FlushError.Lost(mapOf("batches" to 3L), emptyMap())), flushed)
+        assertEquals(Err(FlushError.Lost(mapOf("batches" to SinkError.Lost(3, refused)), emptyMap())), flushed)
     }
 
     @Test

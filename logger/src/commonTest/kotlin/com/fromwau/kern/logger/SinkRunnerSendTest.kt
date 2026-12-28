@@ -140,7 +140,7 @@ class SinkRunnerSendTest {
         assertEquals(SinkState.Done.Abandoned, test.runner.state.value)
         assertEquals(mapOf(DropCause.CLOSED to 2L), test.health.droppedBy)
         assertEquals(
-            listOf("lost: was let go of in a write that does not return: 2 entries lost", "ended"),
+            listOf("lost: was let go of in a send that does not return: 2 entries lost", "ended"),
             test.host.events,
         )
         val _ = goOn.complete(Unit)

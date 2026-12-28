@@ -66,14 +66,14 @@ public sealed interface LoggerReport {
         /** A close ran out of time with [count] entries still queued. */
         public data class CloseTimedOut(val count: Long) : Loss
 
-        /** The sink was removed and a call into it does not return, so the logger let go of it and [count] entries. */
+        /**
+         * The sink was removed and a call into it does not return, so the logger let go of it. It lost [count] entries
+         * in all while it was the logger's, those it still held included.
+         */
         public data class Abandoned(val count: Long) : Loss
 
-        /** The log calls of [count] entries failed, the last with [throwable] where it is known: a full stack or heap. */
-        public data class LogCallFailed(
-            val count: Long,
-            val throwable: Throwable?,
-        ) : Loss
+        /** The sink was removed and is closed now, and lost [count] entries in all while it was the logger's. */
+        public data class Removed(val count: Long) : Loss
 
         /** The sink lost [count] entries it had taken, such as the lines of a log file that was deleted. */
         public data class LostBySink(val count: Long) : Loss

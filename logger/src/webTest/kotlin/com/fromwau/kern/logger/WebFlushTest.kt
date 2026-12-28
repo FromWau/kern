@@ -65,7 +65,7 @@ class WebFlushTest {
         log.i { "one" }
         assertEquals(Ok(Flushed.StillQueued(mapOf("remote" to Pending.TimedOut(1)))), logger.flush())
         log.i { "two" }
-        assertEquals(Err(CloseError(mapOf("remote" to listOf(SinkError.TimedOut(2))))), logger.close())
+        assertEquals(Err(CloseError.Failed(mapOf("remote" to listOf(SinkError.TimedOut(2))))), logger.close())
         eventually { remote.landed == listOf("one", "two") }
 
         assertEquals(0, installed.health.value.dropped)
@@ -87,12 +87,13 @@ class WebFlushTest {
         val attempts = remote.sent.count { call -> call.any { it.message == "one" } }
         assertTrue(attempts > 1, "$attempts attempts in the close's time")
         // The warning about the drop goes out once more with the close, and nothing after that keeps Node running.
-        eventually { logger.openTasks == 1 && installed.isAsleep }
+        eventually { installed.isAsleep }
         val calls = remote.sent.size
         realDelay(150.milliseconds)
         assertEquals(calls, remote.sent.size)
-        assertEquals(Err(FlushError.Lost(mapOf("remote" to 1L), emptyMap())), logger.flush())
-        assertEquals(installed.closeFailed(SinkError.Lost(1)), logger.close())
+        val lost = SinkError.Lost(1, refused)
+        assertEquals(Err(FlushError.Lost(mapOf("remote" to lost), emptyMap())), logger.flush())
+        assertEquals(installed.closeFailed(lost), logger.close())
     }
 
     private data object BadRequest : ResultError
@@ -116,28 +117,13 @@ class WebFlushTest {
         val installed = logger.addOrFail(sink)
 
         listOf("bad 1", "good 1").forEach { log.i { it } }
-        assertEquals(Err(FlushError.Lost(mapOf("server" to 1L), emptyMap())), logger.flush())
+        val rejected = SinkError.Rejected(BadRequest)
+        assertEquals(Err(FlushError.Lost(mapOf("server" to SinkError.Lost(1, rejected)), emptyMap())), logger.flush())
         listOf("bad 2", "good 2").forEach { log.i { it } }
-        assertEquals(installed.closeFailed(SinkError.Lost(2)), logger.close())
+        assertEquals(installed.closeFailed(SinkError.Lost(2, rejected)), logger.close())
 
         assertEquals(listOf("good 1", "good 2"), sink.messages.filter { it.startsWith("good") })
         assertEquals(mapOf("bad 1" to 2, "bad 2" to 2), attempts.filterKeys { it.startsWith("bad") })
-    }
-
-    @Test
-    fun `flush goes on behind a call of a suspending sink that is rejected without waiting`() {
-        val remote = SendRecorder(
-            "server",
-            SinkFailure.Retry(1.minutes),
-            batch = 1,
-            onSend = { _, entries -> SinkError.Rejected(BadRequest).takeIf { entries.any { it.message == "bad" } } },
-        )
-        val _ = logger.addOrFail(remote.sink)
-
-        listOf("bad", "good").forEach { log.i { it } }
-
-        assertEquals(Err(FlushError.Lost(mapOf("server" to 1L), emptyMap())), logger.flush())
-        assertEquals("good", remote.landed.last())
     }
 
     @Test
@@ -158,7 +144,7 @@ class WebFlushTest {
         log.i { "one" }
 
         assertEquals(
-            Err(CloseError(mapOf("remote" to listOf(SinkError.TimedOut(1))))),
+            Err(CloseError.Failed(mapOf("remote" to listOf(SinkError.TimedOut(1))))),
             logger.awaitClosed(200.milliseconds),
         )
     }
@@ -210,7 +196,7 @@ class WebFlushTest {
 
         assertEquals(List(3) { "entry $it" }, sink.messages)
         assertEquals(List(3) { "entry $it" }, removed.messages)
-        eventually { logger.draining.value.isEmpty() }
+        eventually { removed.closes == 1 }
         assertEquals(1, sink.closes)
         assertEquals(1, removed.closes)
     }
@@ -268,7 +254,7 @@ class WebFlushTest {
         val installed = logger.addOrFail(sink)
         repeat(3) { log.i { "entry $it" } }
 
-        assertEquals(installed.closeFailed(SinkError.TimedOut(3)), logger.close())
+        assertEquals(installed.closeFailed(SinkError.TimedOut(3), SinkError.Lost(3, refused)), logger.close())
 
         assertEquals(3L, installed.health.value.dropped)
         assertEquals(0, installed.queued)
@@ -299,7 +285,7 @@ class WebFlushTest {
     }
 
     @Test
-    fun `a flush from inside a write writes the other sinks and calls none that is in a call`() = runTest {
+    fun `a flush from inside a write is refused and calls no sink`() = runTest {
         val inside = mutableListOf<String>()
         var overlaps = 0
         val flushes = mutableListOf<Any>()
@@ -324,10 +310,8 @@ class WebFlushTest {
         assertEquals(0, overlaps)
         assertEquals(listOf("start", "after"), outer.messages)
         assertEquals(listOf("start", "after"), inner.messages)
-        assertEquals(
-            Ok(Flushed.StillQueued(mapOf("outer" to Pending.TimedOut(2), "inner" to Pending.TimedOut(2)))),
-            flushes.first(),
-        )
+        val refusals = listOf<Any>(Err(FlushError.CalledFromSink("outer")), Err(FlushError.CalledFromSink("inner")))
+        assertEquals(refusals, flushes)
     }
 
     @Test
@@ -349,33 +333,9 @@ class WebFlushTest {
 
         assertEquals(Ok(Flushed.FullyWritten), logger.flush())
 
-        val timedOut = listOf(SinkError.TimedOut(1))
-        assertEquals(Err(CloseError(mapOf("outer" to timedOut, "inner" to timedOut))), closed.single())
+        assertEquals(Err(CloseError.CalledFromSink("inner")), closed.single())
         assertEquals(listOf(0), closesDuring)
         assertEquals(listOf("entry"), outer.messages)
-    }
-
-    @Test
-    fun `a flush from a collector of a failing sink tries that sink once more`() = runTest {
-        var failing = true
-        val sink = Recorder(
-            onFailure = SinkFailure.Retry(backoff = 5.milliseconds),
-            failWith = { _, _ -> refused.takeIf { failing } },
-        )
-        val installed = logger.addOrFail(sink)
-        val flushes = mutableListOf<Any>()
-        val collecting = launch(Dispatchers.Unconfined) {
-            val _ = installed.health.first { it.failures == 1L }
-            flushes += logger.flush()
-        }
-        repeat(3) { log.i { "entry $it" } }
-        eventually { sink.attempts >= 1 }
-        collecting.join()
-        failing = false
-
-        eventually { installed.queued == 0 }
-        assertEquals(List<Any>(1) { Ok(Flushed.StillQueued(mapOf(sink.name to Pending.GaveUp(3, refused)))) }, flushes)
-        assertEquals(List(3) { "entry $it" }, sink.messages)
     }
 
     @Test
@@ -391,30 +351,12 @@ class WebFlushTest {
 
         val error = assertIs<Err<CloseError>>(logger.close(100.milliseconds)).error
 
-        val timedOut = assertIs<SinkError.TimedOut>(error.errors.getValue(sink.name).single())
+        val errors = assertIs<CloseError.Failed>(error).errors.getValue(sink.name)
+        val timedOut = assertIs<SinkError.TimedOut>(errors.first())
+        assertEquals(listOf<SinkError>(timedOut, SinkError.Lost(timedOut.pending.toLong())), errors)
         assertTrue(timedOut.pending in 1..19, "$timedOut")
         assertEquals(20, timedOut.pending + sink.messages.count { it.startsWith("entry") })
         assertEquals(timedOut.pending.toLong(), installed.health.value.dropped)
-    }
-
-    @Test
-    fun `awaitClosed closes every sink even when their writes take longer than its timeout`() = runTest {
-        val sinks = List(3) {
-            Recorder(
-                "slow $it",
-                onWrite = {
-                    val until = TimeSource.Monotonic.markNow() + 250.milliseconds
-                    while (until.hasNotPassedNow()) continue
-                },
-            )
-        }
-        sinks.forEach { val _ = logger.addOrFail(it) }
-        log.i { "entry" }
-
-        assertEquals(Ok(Unit), logger.awaitClosed(100.milliseconds))
-
-        assertEquals(List(3) { listOf("entry") }, sinks.map { it.messages })
-        assertEquals(List(3) { 1 }, sinks.map { it.closes })
     }
 
     @Test
@@ -425,7 +367,7 @@ class WebFlushTest {
         repeat(5) { log.i { "entry $it" } }
 
         assertEquals(3L, installed.health.value.dropped)
-        assertEquals(Err(FlushError.Lost(mapOf(sink.name to 3L), emptyMap())), logger.flush())
+        assertEquals(Err(FlushError.Lost(mapOf(sink.name to SinkError.Lost(3)), emptyMap())), logger.flush())
         assertEquals(listOf("entry 3", "entry 4"), sink.messages.filter { it.startsWith("entry") })
     }
 }

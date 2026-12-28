@@ -62,59 +62,8 @@ class SuspendingSinkThreadedTest {
 
         val closed = logger.close(300.milliseconds)
 
-        assertEquals(Err(CloseError(mapOf("remote" to listOf(SinkError.TimedOut(1))))), closed)
+        assertEquals(Err(CloseError.Failed(mapOf("remote" to listOf(SinkError.TimedOut(1))))), closed)
         assertTrue(started.elapsedNow() < 3.seconds, "close took ${started.elapsedNow()}")
-    }
-
-    /** [sink] whose [batch] runs [onRead] first, which its worker reads as it gathers and as it takes. */
-    private class HookedBatch(sink: SuspendingSink, private val onRead: () -> Unit) : SuspendingSink by sink {
-        override val batch: Int
-            get() {
-                onRead()
-                return 256
-            }
-    }
-
-    @Test
-    fun `an entry that comes just as the worker finds nothing to send is gathered too`() {
-        val readsWhileIdle = atomic(-1)
-        val recorder = SendRecorder()
-        val remote = HookedBatch(recorder.sink as SuspendingSink) {
-            // The first read is for the look that finds nothing, the second for the take after it.
-            if (readsWhileIdle.value >= 0 && readsWhileIdle.incrementAndGet() == 2) log.i { "between" }
-        }
-        val _ = logger.addOrFail(remote)
-        val _ = logger.flush()
-        release.await(100.milliseconds)
-        readsWhileIdle.value = 0
-        // Has the worker look again, with nothing to send.
-        val _ = logger.flush()
-        release.await(100.milliseconds)
-
-        log.i { "after" }
-        assertEquals(Ok(Flushed.FullyWritten), logger.flush())
-
-        assertEquals(1, recorder.sent.size, "${recorder.sentMessages}")
-    }
-
-    @Test
-    fun `a close asked for as the worker begins to gather does not wait for that`() {
-        val isAsking = atomic(false)
-        val isAboutToGather = Gate()
-        val remote = HookedBatch(SendRecorder().sink as SuspendingSink) {
-            if (isAsking.value) {
-                isAboutToGather.open()
-                release.await(200.milliseconds)
-            }
-        }
-        val installed = logger.addOrFail(remote)
-        installed.beforeCloseCall = {
-            isAsking.value = true
-            log.i { "late" }
-            isAboutToGather.await(20.seconds)
-        }
-
-        assertEquals(Ok(Unit), logger.close())
     }
 
     @Test
@@ -134,31 +83,6 @@ class SuspendingSinkThreadedTest {
 
         assertEquals<SinkState>(SinkState.Done.Abandoned, done)
         assertEquals(1, installed.health.value.dropped)
-    }
-
-    @Test
-    fun `a removed sink gets the whole time for the warning and for the full batch after it`() = runTest {
-        val clock = HandClock()
-        val logger = testLogger(retireTimeout = 1.seconds)
-        logger.callClock.store(clock)
-        // Its own timeout and a second is the longer time here, which the two calls together exceed.
-        val remote = SendRecorder(batch = 1, timeout = 1.milliseconds, onSend = { call, _ ->
-            if (call == 1) return@SendRecorder refused
-            clock.advance(600.milliseconds)
-            // Time for the stall watch to look, which it does every second at most.
-            release.await(1200.milliseconds)
-            null
-        })
-        val installed = logger.addOrFail(remote.sink)
-        logger.tag("app").i { "lost" }
-        val _ = logger.awaitFlushed()
-        logger.tag("app").i { "kept" }
-
-        logger.removeOrFail(remote.sink)
-
-        assertEquals<SinkState>(SinkState.Done.Closed, installed.state.first { it is SinkState.Done })
-        assertTrue(remote.landed.first().startsWith("dropped 1 entry"), "${remote.landed}")
-        assertEquals("kept", remote.landed.last())
     }
 
     @Test

@@ -40,17 +40,17 @@ class ResultsByNameTest {
 
     @Test
     fun `the losses of every sink of a name add up and other names stay apart in the order they came`() {
-        val lost = sumByName(
+        val lost = lostByName(
             listOf(
-                Named("debug", 2L),
-                Named("file", 1L),
-                Named("debug", 3L),
-                Named("file", 4L),
-                Named("debug", 5L),
+                Named("debug", SinkError.Lost(2)),
+                Named("file", SinkError.Lost(1)),
+                Named("debug", SinkError.Lost(3, refused)),
+                Named("file", SinkError.Lost(4)),
+                Named("debug", SinkError.Lost(5, full)),
             ),
         )
 
-        assertEquals(mapOf("debug" to 10L, "file" to 5L), lost)
+        assertEquals(mapOf("debug" to SinkError.Lost(10, refused), "file" to SinkError.Lost(5)), lost)
         assertEquals(listOf("debug", "file"), lost.keys.toList())
     }
 
@@ -67,7 +67,7 @@ class ResultsByNameTest {
         )
 
         val file = listOf(SinkError.TimedOut(3), full, SinkError.ClosedAlready, SinkError.Lost(7))
-        assertEquals(Err(CloseError(mapOf("file" to file))), closed)
+        assertEquals(Err(CloseError.Failed(mapOf("file" to file))), closed)
     }
 
     @Test
@@ -92,7 +92,7 @@ class ResultsByNameTest {
         )
 
         val expected = mapOf("file" to listOf(SinkError.Lost(4)), "debug" to listOf(SinkError.Lost(2)))
-        assertEquals(Err(CloseError(expected)), closed)
+        assertEquals(Err(CloseError.Failed(expected)), closed)
         assertEquals(listOf("file", "debug"), closed.assertError<CloseError>().errors.keys.toList())
     }
 

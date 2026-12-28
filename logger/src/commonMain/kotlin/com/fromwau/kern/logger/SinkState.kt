@@ -6,17 +6,20 @@ public sealed interface SinkState {
     public data object Active : SinkState
 
     /**
-     * Removed from the config, still writing what it had queued. Added back now, it is Active again, unless its last
-     * close has begun: then the sink gets a new handle.
+     * Removed from the config, still writing what it had queued, and then closing. Until it is done, [Logger.configure]
+     * refuses to add the same sink again.
      */
     public data object Draining : SinkState
 
-    /** Removed for good: adding the sink back gives it a new handle. */
+    /** Removed for good. The same sink added again gets a new handle. */
     public sealed interface Done : SinkState {
         /** Done writing and closed. */
         public data object Closed : Done
 
-        /** One call into it ran for five seconds or more, so the logger let go of it; what it held is lost. */
+        /**
+         * A call into it did not return in the time a removed sink has, so the logger let go of it, and what it held is
+         * lost. Once the call returns, the sink is closed.
+         */
         public data object Abandoned : Done
     }
 }
