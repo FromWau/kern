@@ -240,6 +240,10 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     **Not asked, as earlier decisions cover them:** A7 the waiting for Node's pipes stays (W2, 2026-12-23); its
     other half went with A4b. A8 follows from A3: the warning reads the counters. A10 `Rejected(entries)` stays (W3b,
     2026-12-24). A11 `holdUntilConfigured` stays, cheap on a simple core.
+    **A9: A** (owner, 2026-12-28): a `fields { }` block runs on each thread that logs, at the same time; no log call
+    waits for another, and a block that is not thread safe is the caller's bug. The 100 ms, the list of waiters and
+    the rule for a block that hangs go.
+    **All eleven are decided. Nothing of it is built yet.**
     A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
     starts sends on JS: 300. A8 gap entries made simple: 600. A9 `fields` without waits across threads: 180.
     A10 `Rejected(entries)`: 150. A11 `holdUntilConfigured`: 200.
