@@ -12,7 +12,6 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
-import kotlin.jvm.JvmField
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -59,14 +58,8 @@ internal class SinkRunner(
     private val scope: CoroutineScope,
     private val dispatchers: () -> CoroutineDispatcher = ::sinkDispatcher,
 ) {
-    /**
-     * How many log calls had no room to queue their entry, for a log call to add to where it catches that itself. A
-     * plain field, as a full stack has no room for a call: two threads that add at the same moment may count as one,
-     * which is accepted.
-     */
-    @Volatile
-    @JvmField
-    var noRoom: Int = 0
+    /** One number: how many log calls had no room to queue their entry. Log calls add to it, see [NoRoomCounts]. */
+    val noRoom = IntArray(1)
 
     // The books count what the queue dropped when they next look.
     private val queue = EntryQueue(capacity, drop, onDropped = {})
@@ -78,7 +71,7 @@ internal class SinkRunner(
         sends = configured.sink is SuspendingSink,
         gather,
         host,
-        noRoom = { noRoom },
+        noRoom = { noRoom[0] },
     )
     private val waiter = Waiter(dispatchers)
     private val calls = SinkCalls(configured, name, batch, books, host)
@@ -95,6 +88,13 @@ internal class SinkRunner(
     // When a watch that could not begin is to end; null for none. Without one, a sink that hangs is never given up on.
     @Volatile
     private var owedWatch: ComparableTimeMark? = null
+
+    // When the removal is over that the state could not be told of; null for none.
+    @Volatile
+    private var owedRemoval: ComparableTimeMark? = null
+
+    /** What came of the removal, where no task that tells of it could start; null for nothing. */
+    private val owedNews = AtomicReference<SinkBooks.Step?>(null)
 
     /**
      * Whether a step is on the stack, from before it asks until what came of it is published, which may run code of the
@@ -126,11 +126,11 @@ internal class SinkRunner(
     val queued: Int
         get() = queue.size
 
-    /** How many log calls wait for room. */
+    /** How many log calls stand still now, each until its entry has a place in the full queue or its time is over. */
     val waitingCalls: Int
         get() = queue.waitingCalls
 
-    /** Whether a flush, a close or a deadline waits for the sink. */
+    /** Whether a flush or a close has no answer yet, or a removal or a close has a deadline that still counts. */
     val isWaitedFor: Boolean
         get() = books.isWaitedFor
 
@@ -157,12 +157,12 @@ internal class SinkRunner(
         entry: LogEntry,
         behindOwn: Boolean = false,
         mayWait: Boolean = true,
-        sent: Sent? = null,
+        next: IntArray? = null,
     ): Offered.Waiting? {
         val offered = try {
-            queue.offer(entry, behindOwn, mayWait, sent)
+            queue.offer(entry, behindOwn, mayWait, next)
         } catch (_: Throwable) {
-            noRoom++
+            noRoom[0]++
             return null
         }
         try {
@@ -190,6 +190,7 @@ internal class SinkRunner(
         val _ = follow(begun.step.todo)
         asked(begun.wait, until = by) { flushHere(begun, by) }
     } catch (_: Throwable) {
+        isWakeLost = true
         null
     }
 
@@ -206,6 +207,7 @@ internal class SinkRunner(
         val _ = follow(begun.step.todo)
         asked(begun.wait, until = by + CLOSE_GRACE) { closeHere(begun) }
     } catch (_: Throwable) {
+        isWakeLost = true
         null
     }
 
@@ -214,45 +216,60 @@ internal class SinkRunner(
      * is left is lost, and the sink let go of where a call into it still runs.
      */
     fun remove(by: TimeSource.Monotonic.ValueTimeMark) {
-        // First, as whatever fails below is made up for by the next catchUp.
-        owedWatch = by
-        isWakeLost = true
         try {
-            val step = books.remove(by)
-            announceLater(step)
-            val _ = follow(step.todo)
-            if (isWakeLost) wake()
+            removeNow(by)
         } catch (_: Throwable) {
-            // Where no task could start, whoever removed it sees that in isBehind.
+            // Owed only now, as any other thread that catches up would remove it at the same time.
+            owedRemoval = by
+        }
+        try {
+            catchUp()
+        } catch (_: Throwable) {
+            // What is left is owed, as isBehind says.
         }
     }
 
-    /** Whether a wake or a watch could not start, for which [catchUp] is to be called later. */
+    /** Whether a removal, its watch, the word of it or a wake found no room, for [catchUp] to be called later. */
     val isBehind: Boolean
-        get() = !books.isDead && (isWakeLost || owedWatch != null || place.load()?.worker?.isStopped != false)
+        get() = owedRemoval != null || owedNews.load() != null ||
+            !books.isDead && (isWakeLost || owedWatch != null || place.load()?.worker?.isStopped != false)
 
-    /** Starts the worker or the watch that could not start before. */
+    /** Does what is left of a removal and starts the worker or the watch that could not start before. */
     fun catchUp() {
+        orLater { owedRemoval?.let(::removeNow) }
+        orLater { owedNews.exchange(null)?.let(::tellLater) }
+        // Until the state knows of the removal, its watch is over at once and the worker finds nothing to do.
+        if (owedRemoval != null) return
+        orLater { if (isWakeLost || place.load() != null) wakeIfStopped() }
+        orLater { owedWatch?.let(::watch) }
+    }
+
+    private inline fun orLater(step: () -> Unit) {
         try {
-            if (isWakeLost || place.load() != null) wakeIfStopped()
+            step()
         } catch (_: Throwable) {
             // The next call tries again.
         }
-        try {
-            owedWatch?.let(::watch)
-        } catch (_: Throwable) {
-            // As above.
-        }
     }
 
-    /** Tells of [step] in a task, as a collector resumed in place must not hold up the change of the config. */
-    private fun announceLater(step: SinkBooks.Step) {
+    /** Has the state know of the removal. The watch and the wake that follow are owed until [catchUp] has done them. */
+    private fun removeNow(by: ComparableTimeMark) {
+        val step = books.remove(by)
+        // After that, as another thread may do both at once, which is of no use before the state knows.
+        owedWatch = by
+        isWakeLost = true
+        owedRemoval = null
+        tellLater(step)
+    }
+
+    /** Tells of [step] in a task, as a collector resumed in place must not hold up or undo the change of the config. */
+    private fun tellLater(step: SinkBooks.Step) {
         val hasStarted = try {
             !scope.launch(dispatchers()) { books.announce(step) }.isCancelled
         } catch (_: Throwable) {
             false
         }
-        if (!hasStarted) books.announce(step)
+        if (!hasStarted) owedNews.store(step)
     }
 
     /** Counts [count] entries logged between [from] and [to] that the sink took and then lost by itself. */
@@ -276,7 +293,7 @@ internal class SinkRunner(
             leaveLineOrNull(caller)
         }
         if (outcome == null) {
-            if (caller.isLost) noRoom++
+            if (caller.isLost) noRoom[0]++
             return
         }
         try {
@@ -548,9 +565,9 @@ internal class SinkRunner(
     }
 
     /** Ends the call that the last worker died in, if it did, and returns what is left to do. */
-    private fun endBrokenCall(): Todo = books.endBrokenCall(
-        SinkError.Dropped(Thrown(IllegalStateException("the sink's worker stopped during the call"))),
-    )
+    private fun endBrokenCall(): Todo = books.endBrokenCall {
+        SinkError.Dropped(Thrown(IllegalStateException("the sink's worker stopped during the call")))
+    }
 
     // A flush or close on the calling thread, where no thread can wait.
 
@@ -584,7 +601,7 @@ internal class SinkRunner(
     /** Ends [call], which [thrown] ended outside of all that is caught in it, as failed, and returns its report. */
     private fun diedHere(call: Call, thrown: Throwable): Action {
         val error = SinkError.Dropped(Thrown(thrown))
-        if (books.endBrokenCall(error) == Todo.CloseAndEnd) calls.closeLetGo()
+        if (books.endBrokenCall { error } == Todo.CloseAndEnd) calls.closeLetGo()
         host.inside { host.failed(error, thrown) }
         return Action.Returned(call, Err(error), spread = 0.0)
     }
@@ -602,8 +619,11 @@ internal class SinkRunner(
                 if (hasFailed) tryAgainNow()
             }
             return FlushEnd.Settled
+        } catch (e: Throwable) {
+            isWakeLost = true
+            throw e
         } finally {
-            wake()
+            wakeAfterSteps()
         }
     }
 
@@ -626,8 +646,23 @@ internal class SinkRunner(
                 }
             }
             return books.end(begun.wait)
+        } catch (e: Throwable) {
+            isWakeLost = true
+            throw e
         } finally {
+            wakeAfterSteps()
+        }
+    }
+
+    /**
+     * Has the worker look at what the steps on the calling thread left. Where one of them broke off, [isWakeLost] has a
+     * new worker take over, which first ends the call that one was in.
+     */
+    private fun wakeAfterSteps() {
+        try {
             wake()
+        } catch (_: Throwable) {
+            isWakeLost = true
         }
     }
 

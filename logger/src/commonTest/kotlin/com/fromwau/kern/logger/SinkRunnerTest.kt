@@ -3,6 +3,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.test.support.becomesTrue
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
 import kotlin.coroutines.CoroutineContext
@@ -215,7 +216,7 @@ class SinkRunnerTest {
             host = HostRecorder(),
             noRoom = { 0 },
         )
-        val _ = queue.offer(testEntry("1"), behindOwn = false, mayWait = false, sent = null)
+        val _ = queue.offer(testEntry("1"), behindOwn = false, mayWait = false, next = null)
         val write = assertIs<Todo.Write>(books.tell(Action.Ask))
         assertTrue(books.transformed(write.call, write.call.batch.entries, lost = emptyList()))
 
@@ -403,7 +404,7 @@ class SinkRunnerTest {
     fun `log calls without room are counted and told of in the next write`() = runTest {
         val sink = Recorder()
         val test = RunnerUnderTest(sink)
-        test.runner.noRoom += 3
+        test.runner.noRoom[0] += 3
 
         assertEquals(mapOf(DropCause.NO_ROOM to 3L), test.runner.healthNow.droppedBy)
         assertEquals(mapOf(DropCause.NO_ROOM to 3L), test.health.droppedBy)
@@ -418,11 +419,11 @@ class SinkRunnerTest {
     fun `a count of log calls without room that goes back takes nothing back`() = runTest {
         val sink = Recorder()
         val test = RunnerUnderTest(sink)
-        test.runner.noRoom = 7
+        test.runner.noRoom[0] = 7
         assertEquals(mapOf(DropCause.NO_ROOM to 7L), test.health.droppedBy)
 
         // As from a thread that was stopped between its read and its write.
-        test.runner.noRoom = 6
+        test.runner.noRoom[0] = 6
 
         assertEquals(mapOf(DropCause.NO_ROOM to 7L), test.health.droppedBy)
         test.log("1")
@@ -430,7 +431,7 @@ class SinkRunnerTest {
         assertEquals(Ok(Unit), test.close())
         assertEquals(listOf("warning of 7", "1"), sink.entries.shown)
 
-        test.runner.noRoom = 8
+        test.runner.noRoom[0] = 8
         assertEquals(mapOf(DropCause.NO_ROOM to 9L), test.health.droppedBy)
     }
 
@@ -452,7 +453,7 @@ class SinkRunnerTest {
     fun `a line lost after its write counts and a warning lost so is told again`() = runTest {
         val sink = Recorder()
         val test = RunnerUnderTest(sink)
-        test.runner.noRoom += 1
+        test.runner.noRoom[0] += 1
         test.log("1")
         val _ = test.flush()
         assertEquals(listOf("warning of 1", "1"), sink.entries.shown)
@@ -654,6 +655,17 @@ class SinkRunnerTest {
         // Each block belongs to a dispatcher of its own, and the last to be woken is the worker.
         held.getAndSet(null)?.forEach { sinkDispatcher().dispatch(EmptyCoroutineContext, it) }
         eventually { test.runner.state.value == SinkState.Done.Closed }
+    }
+
+    @Test
+    fun `nothing waits for the deadline of a removed sink once it is closed`() = runTest {
+        val test = RunnerUnderTest(Recorder())
+        test.log("one")
+
+        test.remove(20.seconds)
+        eventually { test.runner.isDead }
+
+        assertTrue(becomesTrue(1.seconds) { !test.runner.isWaitedFor }, "its watch goes on")
     }
 
     @Test

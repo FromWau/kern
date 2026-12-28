@@ -48,7 +48,7 @@ public class InstalledSink internal constructor(
     /** The sink as it was configured. */
     public val sink: LogSink = configured.sink
 
-    /** Does all the work. A field, as a log call that found the stack full counts its entry there without a call. */
+    /** Does all the work. */
     @JvmField
     internal val runner: SinkRunner =
         SinkRunner(configured, name, onFailure, capacity, drop, batch, gather, Host(), scope, terms.dispatchers)
@@ -56,6 +56,9 @@ public class InstalledSink internal constructor(
     // Not asked of the runner, which hears of a removal only once no log call under way sends to the sink any more.
     private val isRemoved = AtomicBoolean(false)
     private val nodeLines = NodeLines()
+
+    // Made ahead, as there is no memory for it when it is needed.
+    private val noRoomToClose: EmptyResult<CloseError> = Err(CloseError.NoRoom)
     private val publishedConfig = MutableStateFlow(configured.config)
 
     /**
@@ -135,14 +138,24 @@ public class InstalledSink internal constructor(
      *   [Logger.configure] removed the sink. Then [SinkError.Lost] with how many entries it lost since it was added.
      *   Or [CloseError.CalledFromSink] or [CloseError.NoRoom].
      */
-    public fun close(timeout: Duration = 5.seconds): EmptyResult<CloseError> = owner.closing {
-        val result = if (isRemoved.load()) {
-            Err(SinkError.ClosedAlready)
-        } else {
-            runner.close(TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO))?.block()
-        }
-        if (result == null) Err(CloseError.NoRoom) else closeResult(listOf(closeErrors(result)))
-    }
+    public fun close(timeout: Duration): EmptyResult<CloseError> = orWithoutRoom(
+        call = {
+            owner.closing {
+                val result = if (isRemoved.load()) {
+                    Err(SinkError.ClosedAlready)
+                } else {
+                    runner.close(TimeSource.Monotonic.markNow() + timeout.coerceAtLeast(Duration.ZERO))?.block()
+                }
+                if (result == null) noRoomToClose else closeResult(listOf(closeErrors(result)))
+            }
+        },
+        failed = { noRoomToClose },
+    )
+
+    /** [close] for up to five seconds. */
+    // A function of its own, as the default of a parameter is worked out before a full stack can be caught.
+    public fun close(): EmptyResult<CloseError> =
+        orWithoutRoom(call = { close(5.seconds) }, failed = { noRoomToClose })
 
     override fun toString(): String = "InstalledSink(name=$name, state=${runner.stateNow}, queued=$queued)"
 

@@ -82,6 +82,14 @@ public class Logger {
             CoroutineExceptionHandler { context, thrown -> taskFailed(context, thrown) },
     )
 
+    /** One element: what an entry counts in that found no room before anything was known of it but its level. */
+    @JvmField
+    internal val noRoomInForce: Array<NoRoomCounts> = arrayOf(inForce.allLevels.noRoom)
+
+    /** Each level at the place of its severity, for a log call with no room for a call to ask for either. */
+    @JvmField
+    internal val levels: Array<LogLevel> = LogLevel.entries.toTypedArray()
+
     // Held by configure alone, around the code of the app's it runs, so nothing but another configure waits for that.
     private val configuring = Lock()
 
@@ -224,17 +232,20 @@ public class Logger {
             retiring = retiring.filterNot { it.isOver } + removed
             removed.forEach { it.markRemoved() }
             inForce = following
+            // After that, whose write has the counters seen whole by a log call that reads this without a lock.
+            noRoomInForce[0] = following.allLevels.noRoom
         }
         // The new config is in force, so nothing from here on may reach the app, which would take it for one that was
         // refused.
         orGoOn { following.follow(current) }
         orGoOn { current.retire(endBy, remove) }
-        if (current.isFirstOfWaiting) endLater(current)
+        if (current.isFirstOfWaiting || current.isUnfinished) endLater(current)
         installed.forEachIndexed { index, sink -> orGoOn { sink.runner.configure(next.sinks[index]) } }
         // Each looks again, as a collector resumed in place may have configured the logger meanwhile.
         installed.forEach { orGoOn(it::showConfig) }
         orGoOn { publishedConfig.update { inForce.config } }
         orGoOn { publishedSinks.update { inForce.sinks } }
+        if (isAnyBehind) orGoOn { catchUp() }
         orGoOn { forgetOver() }
         return Ok(Unit)
     }
@@ -255,6 +266,7 @@ public class Logger {
                     val by = list.endBy ?: return@launch
                     waitInTask(list.ended, by)
                     list.end()
+                    list.finish()
                     list = list.next
                 }
             }
@@ -347,13 +359,19 @@ public class Logger {
      *   anything since it was added, with how many entries each did and the sinks still holding entries. Or
      *   [FlushError.CalledFromSink] or [FlushError.NoRoom].
      */
-    public fun flush(timeout: Duration = 5.seconds): Result<Flushed, FlushError> = try {
-        steppingSink?.let { return Err(FlushError.CalledFromSink(it.name)) }
-        val ends = beginFlush(timeout.fromNow()).map { Ended(it.sink, it.asked?.block()) }
-        if (ends.any { it.answer == null }) noRoomToFlush else flushResult(ends)
-    } catch (_: Throwable) {
-        noRoomToFlush
-    }
+    public fun flush(timeout: Duration): Result<Flushed, FlushError> = orWithoutRoom(
+        call = {
+            steppingSink?.let { return Err(FlushError.CalledFromSink(it.name)) }
+            val ends = beginFlush(timeout.fromNow()).map { Ended(it.sink, it.asked?.block()) }
+            if (ends.any { it.answer == null }) noRoomToFlush else flushResult(ends)
+        },
+        failed = { noRoomToFlush },
+    )
+
+    /** [flush] for up to five seconds. */
+    // A function of its own, as the default of a parameter is worked out before a full stack can be caught.
+    public fun flush(): Result<Flushed, FlushError> =
+        orWithoutRoom(call = { flush(5.seconds) }, failed = { noRoomToFlush })
 
     /**
      * [flush] without blocking a thread, on every platform: ends a hold, if any, and suspends until every sink has
@@ -416,9 +434,17 @@ public class Logger {
      *   own close returned. Then [SinkError.Lost] with every entry the sink lost since it was added. Or
      *   [CloseError.CalledFromSink] or [CloseError.NoRoom].
      */
-    public fun close(timeout: Duration = 5.seconds): EmptyResult<CloseError> = closing {
-        closeResultOf(beginClose(timeout.fromNow()).map { Ended(it.sink, it.asked?.block()) })
-    }
+    public fun close(timeout: Duration): EmptyResult<CloseError> = orWithoutRoom(
+        call = {
+            closing { closeResultOf(beginClose(timeout.fromNow()).map { Ended(it.sink, it.asked?.block()) }) }
+        },
+        failed = { noRoomToClose },
+    )
+
+    /** [close] for up to five seconds. */
+    // As flush().
+    public fun close(): EmptyResult<CloseError> =
+        orWithoutRoom(call = { close(5.seconds) }, failed = { noRoomToClose })
 
     /**
      * [close] without blocking a thread, on every platform: ends a hold, if any, suspends until every sink's queue
@@ -539,25 +565,15 @@ public class Logger {
         at: Instant? = null,
         message: () -> String,
     ) {
-        orCount(level) { logEntry(tag, level, throwable, error, fields, copyFields = true, bound = null, at, message) }
-    }
-
-    /**
-     * Runs [call], which logs an entry of [level], for the function the app calls. What it throws is that it could not
-     * even begin, for want of stack or memory, so its entry counts for every sink that takes that level for some tag.
-     */
-    internal inline fun orCount(level: LogLevel, call: () -> Unit) {
-        try {
-            call()
-        } catch (_: Throwable) {
-            // No call from here on: there may be no room for one.
-            try {
-                val list = inForce
-                if (level != LogLevel.OFF) list.countNoRoom(level.severity, list.allLevels)
-            } catch (_: Throwable) {
-                // Only on JS, where reading a field is a call. The entry goes uncounted.
-            }
-        }
+        orWithoutRoom(
+            call = { logEntry(tag, level, throwable, error, fields, copyFields = true, bound = null, at, message) },
+            failed = {
+                // The level is looked for, as reading its severity is a call on JS.
+                var severity = 0
+                while (levels[severity] !== level) severity++
+                countNoRoom(noRoomInForce[0][severity])
+            },
+        )
     }
 
     /** Whether an entry of [tag] at [level] is built: when it is held, or some sink takes it. */
@@ -567,8 +583,9 @@ public class Logger {
     ): Boolean = level != LogLevel.OFF && (isHolding || level.severity >= inForce.levelsOf(tag).lowest)
 
     /**
-     * Logs an entry, from inside [orCount]. Without [copyFields] nothing changes [fields] any more, so the entry takes
-     * the map as it is, after [bound]'s.
+     * Logs an entry. Throws where it could not even begin, for want of stack or memory; the function the app calls then
+     * counts it with [countNoRoom] for every sink that takes its level for some tag. Without [copyFields] nothing
+     * changes [fields] any more, so the entry takes the map as it is, after [bound]'s.
      */
     // Apart from the rest, whose size would keep the JVM from inlining this check into a call no sink takes. After a
     // change here run the benchmark filteredCall of :logger-benchmark.
@@ -587,13 +604,15 @@ public class Logger {
         // In this order, as a hold ends after the config it waited for is in force.
         val isHeld = isHolding
         val current = inForce
-        if (!isHeld && level.severity < current.lowest) return
-        logOrCount(current, tag, level, throwable, error, fields, copyFields, bound, at, message)
+        val severity = level.severity
+        if (!isHeld && severity < current.lowest) return
+        logOrCount(current, severity, tag, level, throwable, error, fields, copyFields, bound, at, message)
     }
 
     /** Logs an entry that some sink may take, and counts it as lost for each sink that a failure keeps it from. */
     private fun logOrCount(
         current: Delivery,
+        severity: Int,
         tag: String,
         level: LogLevel,
         throwable: Throwable?,
@@ -604,23 +623,30 @@ public class Logger {
         at: Instant?,
         message: () -> String,
     ) {
-        var levels: SinkLevels? = null
-        var sent: Sent? = null
-        try {
-            if (!isHolding) {
-                levels = current.levelsOf(tag)
-                if (level.severity < levels.lowest) return
-            }
-            sent = Sent(currentWriter)
-            buildAndSend(tag, level, throwable, error, fields, copyFields, bound, at ?: now(), sent, message)
-        } catch (_: Throwable) {
-            // The stack or the memory is full, which must not end the app. No call from here on, as there may be no
-            // room for one. The entry counts for the sinks of the config in force, unless it went to others already.
-            val begun = sent?.list
-            val list = begun ?: inForce
-            val known = if (begun != null) sent.levels else if (list === current) levels else null
-            list.countNoRoom(level.severity, known ?: list.allLevels, first = sent?.next ?: 0, sent?.writer)
-        }
+        var takers: Array<IntArray?>? = null
+        var next: IntArray? = null
+        var begun: Array<Array<IntArray?>?>? = null
+        var writer: IntArray? = null
+        orWithoutRoom(
+            call = {
+                if (!isHolding) {
+                    val levels = current.levelsOf(tag)
+                    if (severity < levels.lowest) return
+                    takers = levels.noRoom[severity]
+                }
+                val sent = Sent(currentWriter)
+                writer = sent.writer?.runner?.noRoom
+                begun = sent.takers
+                next = sent.next
+                buildAndSend(tag, level, throwable, error, fields, copyFields, bound, at ?: now(), sent, message)
+            },
+            // The stack or the memory is full, which must not end the app. The entry counts for the sinks of the config
+            // in force, unless it went to others already.
+            failed = {
+                val known = begun?.get(0) ?: if (inForce === current) takers else null
+                countNoRoom(known ?: noRoomInForce[0][severity], first = next?.get(0) ?: 0, writer)
+            },
+        )
     }
 
     /** Where it throws, [sent] says which sinks have the entry. */
@@ -737,6 +763,7 @@ public class Logger {
         mayWait: Boolean = true,
     ): WaitsForRoom? {
         if (isAnyBehind) catchUp()
+        val next = sent.next
         while (true) {
             val current = inForce
             current.enter()
@@ -745,17 +772,18 @@ public class Logger {
                 if (inForce !== current) continue
                 var all = waits
                 val levels = current.levelsOf(entry.tag)
-                sent.startWith(current, levels)
-                current.forEachTaking(entry.level.severity, levels) { index, sink ->
+                val severity = entry.level.severity
+                sent.startWith(levels.noRoom[severity])
+                current.forEachTaking(severity, levels) { index, sink ->
                     if (sink !== sent.writer) {
-                        sent.next = index
+                        next[0] = index
                         val isBehindOwn = all?.isWaitingFor(sink.runner) == true
-                        val waiting = sink.runner.offer(entry, isBehindOwn, mayWait, sent)
-                        sent.next = index + 1
+                        val waiting = sink.runner.offer(entry, isBehindOwn, mayWait, next)
+                        next[0] = index + 1
                         if (waiting != null) all = (all ?: WaitsForRoom()).also { it.add(sink.runner, waiting) }
                     }
                 }
-                sent.next = Int.MAX_VALUE
+                next[0] = Int.MAX_VALUE
                 return all
             } finally {
                 current.exit()
@@ -765,10 +793,11 @@ public class Logger {
 
     /** Holds [entry] for every sink but the one that logged it, unless the hold ended meanwhile. */
     internal fun hold(entry: LogEntry, sent: Sent): Boolean {
+        val next = sent.next
         val hasDropped = lock.withLock {
             if (!isHolding) return false
             held.addLast(Held(entry, sent.writer))
-            sent.next = Int.MAX_VALUE
+            next[0] = Int.MAX_VALUE
             if (held.size <= MAX_HELD) return true
             val _ = held.removeFirst()
             droppedFromThisHold++
@@ -797,9 +826,22 @@ public class Logger {
         }
     }
 
-    /** [offer]s a held entry under [lock], where no call waits for room. */
+    /**
+     * [offer]s a held entry under [lock], where no call waits for room. Throws where no sink got it. Where some did, it
+     * counts for the rest.
+     */
     private fun replay(held: Held) {
-        val _ = offer(held.entry, waits = null, Sent(held.writer), mayWait = false)
+        val sent = Sent(held.writer)
+        val writer = held.writer?.runner?.noRoom
+        val begun = sent.takers
+        val next = sent.next
+        try {
+            val _ = offer(held.entry, waits = null, sent, mayWait = false)
+        } catch (e: Throwable) {
+            val takers = begun[0]
+            if (takers == null || next[0] == 0) throw e
+            countNoRoom(takers, next[0], writer)
+        }
     }
 
     private class Held(val entry: LogEntry, val writer: InstalledSink?)

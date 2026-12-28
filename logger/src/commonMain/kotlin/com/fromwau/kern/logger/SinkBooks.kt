@@ -185,16 +185,19 @@ internal class SinkBooks(
 
     /**
      * Takes no entry from now on, has the rest written within [by] and the sink closed for good. The caller is to
-     * [announce] what came of it.
+     * [announce] what came of it. May be told again where it failed before.
      */
     fun remove(by: ComparableTimeMark): Step = lock.withLock {
         queue.refuse()
-        step(Action.Remove(by))
+        step(Action.Remove(by), isNews = true)
     }
 
     /** Waits until [mark] is no longer when the sink gives up. */
     fun watch(mark: ComparableTimeMark): SinkWait<Unit> {
-        val wait = SinkWait(look = { _ -> if (core.deadline == mark) null else Unit }, soFar = {})
+        val wait = SinkWait(
+            look = { _ -> if (core.phase !is Phase.Dead && core.deadline == mark) null else Unit },
+            soFar = {},
+        )
         val isOver = lock.withLock { wait.isAnsweredBy(said = null).also { if (!it) waits += wait } }
         if (isOver) {
             val _ = wait.over.complete()
@@ -330,7 +333,7 @@ internal class SinkBooks(
      * the sink had answered for. Returns what is left to do, [Todo.Ask] for no such call. Only for whoever makes the
      * calls, while making none: anyone else could end one that has just begun.
      */
-    fun endBrokenCall(error: SinkError.Dropped): Todo {
+    fun endBrokenCall(error: () -> SinkError.Dropped): Todo {
         val call = lock.withLock {
             when (val phase = core.phase) {
                 is Phase.Calling -> phase.call
@@ -338,15 +341,16 @@ internal class SinkBooks(
                 is Phase.Between, is Phase.Retrying, is Phase.Dead.Closed -> null
             }
         } ?: return Todo.Ask
+        val broken = error()
         val batch = (call as? Call.Write)?.batch
         val notTaken = batch?.notTaken()
         val failed = when {
-            notTaken == null || notTaken.size == batch.size -> error
+            notTaken == null || notTaken.size == batch.size -> broken
             notTaken.isEmpty() -> null
             // None that it took may go out again.
-            else -> SinkError.Rejected(error.error, notTaken)
+            else -> SinkError.Rejected(broken.error, notTaken)
         }
-        val _ = answered(call, failed, hasTaken = failed != error)
+        val _ = answered(call, failed, hasTaken = failed != broken)
         return tell(Action.Returned(call, if (failed == null) Ok(Unit) else Err(failed), spread = 0.0))
     }
 
@@ -365,7 +369,8 @@ internal class SinkBooks(
         val isHealthStale: Boolean,
     )
 
-    private fun step(action: Action): Step {
+    /** @param isNews whether to tell of the state though it did not change just now. */
+    private fun step(action: Action, isNews: Boolean = false): Step {
         countDropped()
         val before = core
         val droppedBefore = losses[DropCause.CLOSED]
@@ -392,30 +397,39 @@ internal class SinkBooks(
             todo = watched?.let { Todo.Watch(it, todo) } ?: todo,
             answered,
             loss = lossOf(dropped = losses[DropCause.CLOSED] - droppedBefore, before.phase),
-            hasNewState = shown(core) != shown(before),
+            hasNewState = isNews || shown(core) != shown(before),
             hasEnded = before.phase !is Phase.Dead && core.phase is Phase.Dead,
             isHealthStale,
         )
     }
 
     private fun move(action: Action): Todo {
-        val next = next(core, action, onFailure, queue.view, TimeSource.Monotonic.markNow())
+        val next = next(core, action, onFailure, viewOfQueue(), TimeSource.Monotonic.markNow())
         val before = core.batchInHand
         core = next.core
         if (before != null && before !== core.batchInHand) queue.settle(before)
         return next.todo
     }
 
+    /** A batch that left the queue as there was no room to go on with it, so that nothing has it in hand. */
+    private val strandedBatch: Batch?
+        get() = queue.unsettledBatch?.takeIf { it !== core.batchInHand }
+
+    /** What waits, a [strandedBatch] included, which is older than all of the queue. */
+    private fun viewOfQueue(): QueueView {
+        val view = queue.view
+        return strandedBatch?.let { view.copy(oldest = it.firstPosition) } ?: view
+    }
+
     private fun take(): Todo {
         val oldest = queue.view.oldest
-        if (oldest != null && isToGather(oldest)) {
+        if (strandedBatch == null && oldest != null && isToGather(oldest)) {
             val end = gatherEnd ?: (TimeSource.Monotonic.markNow() + gather)
             gatherEnd = end
             if (end.hasNotPassedNow() && queue.isGathering(batch)) return Todo.SleepUntil(end)
         }
         gatherEnd = null
-        // One still taken left the queue as the heap was too full to go on with it.
-        val taken = queue.unsettledBatch ?: queue.take(batch)
+        val taken = strandedBatch ?: queue.take(batch)
         return move(taken?.let(Action::Took) ?: Action.Ask)
     }
 
@@ -423,6 +437,10 @@ internal class SinkBooks(
         gather.isPositive() && core.order == Order.None && oldest > urgentUpTo
 
     private fun loseQueued(cause: DropCause) {
+        strandedBatch?.let {
+            count(cause, it.entries)
+            queue.settle(it)
+        }
         if (core.order is Order.Remove && cause == DropCause.CLOSED) {
             // With the log calls that wait for room, which nobody makes room for any more.
             val _ = queue.end()

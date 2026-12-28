@@ -124,7 +124,7 @@ internal class SinkCalls(
 
     /** Has [hand] write the batch of [call], and before it the warning if one is due, in the same call if it can. */
     private inline fun attempt(call: Call.Write, hand: (List<LogEntry>) -> SinkError?): Action {
-        call.batch.beginTry()
+        call.batch.answer[0] = null
         val entries = call.batch.entries
         val isDue = warnedAt?.let { it.elapsedNow() >= WARNING_INTERVAL } != false
         val again = carried?.takeIf { it.batch === call.batch }?.warning
@@ -202,29 +202,32 @@ internal class SinkCalls(
     private fun hand(call: Call, entries: List<LogEntry>): SinkError? {
         if (!books.isCurrent(call)) return SinkError.ClosedAlready
         val config = configured.load().config
-        return answered(call, entries.size) {
+        val answer = answerOf(call, entries)
+        return answered(call, entries, answer) {
             host.inside {
                 val result = if (batches == null) {
                     sink.write(entries.single(), config)
                 } else {
                     batches.writeBatch(entries, config)
                 }
-                result.errorOrNull().answerTo(entries).also { noteAnswer(call, entries, it) }
+                answer[0] = result
+                result.errorOrNull().answerTo(entries)
             }
         }
     }
 
-    /** Notes at once what the sink said of the batch of [call], if [entries] hold it and not only a warning. */
-    private fun noteAnswer(call: Call, entries: List<LogEntry>, error: SinkError?) {
-        val batch = (call as? Call.Write)?.batch ?: return
-        if (entries.last() === batch.entries.last()) batch.answered(error)
+    /** Where to note what the sink returns: with the batch of [call], unless [entries] are only a warning. */
+    private fun answerOf(call: Call, entries: List<LogEntry>): Array<EmptyResult<SinkError>?> {
+        val batch = (call as? Call.Write)?.batch
+        return if (batch != null && entries.last() === batch.entries.last()) batch.answer else arrayOfNulls(1)
     }
 
     private suspend fun send(sink: SuspendingSink, call: Call, entries: List<LogEntry>): SinkError? {
         if (!books.isCurrent(call)) return SinkError.ClosedAlready
         val config = configured.load().config
         val worker = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
-        return answered(call, entries.size) {
+        val answer = answerOf(call, entries)
+        return answered(call, entries, answer) {
             // Not what withTimeoutOrNull returns, which is null too for a call that ends by itself after the time.
             var error: SinkError? = SinkError.Dropped(SendTimedOut(sink.timeout))
             val inside = InsideSink(worker) { block -> host.inside(block) }
@@ -232,24 +235,40 @@ internal class SinkCalls(
             withTimeoutOrNull(sink.timeout) {
                 withContext(inside) {
                     inside.around = coroutineContext[Job]
-                    error = sink.send(entries, config).errorOrNull().answerTo(entries)
-                    noteAnswer(call, entries, error)
+                    val result = sink.send(entries, config)
+                    answer[0] = result
+                    error = result.errorOrNull().answerTo(entries)
                 }
             }
             error
         }
     }
 
-    /** Notes the answer of [ask], a part of [call] that hands the sink [count] entries, and returns it. */
-    private inline fun answered(call: Call, count: Int, ask: () -> SinkError?): SinkError? {
+    /**
+     * Notes the answer of [ask], a part of [call] that hands the sink [entries] and puts what it returns in [answer],
+     * and returns it.
+     */
+    private inline fun answered(
+        call: Call,
+        entries: List<LogEntry>,
+        answer: Array<EmptyResult<SinkError>?>,
+        ask: () -> SinkError?,
+    ): SinkError? {
         var thrown: Throwable? = null
         val error = try {
             ask()
         } catch (e: Throwable) {
-            // A CancellationException included, as nothing cancels the worker: it is the sink's own.
-            thrown = e
-            SinkError.Dropped(Thrown(e))
+            val returned = answer[0]
+            if (returned != null) {
+                // It broke off after the sink returned, for want of stack or memory.
+                returned.errorOrNull().answerTo(entries)
+            } else {
+                // A CancellationException included, as nothing cancels the worker: it is the sink's own.
+                thrown = e
+                SinkError.Dropped(Thrown(e))
+            }
         }
+        val count = entries.size
         val refused = if (error is SinkError.Rejected) error.entries?.size ?: count else count
         val hasTaken = error == null || refused < count
         if (!books.answered(call, error, hasTaken)) return error

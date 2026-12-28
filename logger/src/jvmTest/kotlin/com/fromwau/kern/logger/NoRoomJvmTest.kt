@@ -12,6 +12,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** Runs [call] once the stack is full, in each of the [innermost] calls on the way back, and then [after] with room. */
 internal fun onFullStack(innermost: Int, after: () -> Unit = {}, call: () -> Unit) {
@@ -300,6 +301,42 @@ internal object HeldNoRoomProgram {
     }
 }
 
+/** Removes sinks on a full stack and prints whether each still ends once there is room to catch up. */
+internal object RemovalNoRoomProgram {
+    private const val SINKS = 200
+
+    @JvmField
+    val all = Array(SINKS + 1) { RunnerUnderTest(Recorder()) }
+
+    @JvmField
+    var next = 0
+
+    /** Whether each removal returned. One that did not had no room to begin. */
+    @JvmField
+    val hasReturned = BooleanArray(all.size)
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val by = TimeSource.Monotonic.markNow() + 5.seconds
+        // Loads what the full stack would break for good.
+        all.last().runner.remove(by)
+        onFullStack(innermost = SINKS) {
+            if (next == SINKS) return@onFullStack
+            val index = next++
+            all[index].runner.remove(by)
+            hasReturned[index] = true
+        }
+        val removed = (0..<next).filter { hasReturned[it] }.map { all[it].runner }
+        val behind = removed.count { it.isBehind }
+        removed.forEach { it.catchUp() }
+        val end = System.nanoTime() + 10.seconds.inWholeNanoseconds
+        while (System.nanoTime() < end && removed.any { !it.isDead }) Thread.sleep(10)
+        val stuck = removed.count { !it.isDead }
+        println(if (stuck == 0 && behind > 0) "fine" else "$stuck of ${removed.size} never end, $behind were behind")
+        exitProcess(0)
+    }
+}
+
 /** What a full stack costs: the entry of a log call, counted, or the answer of a flush or close. */
 class NoRoomJvmTest {
     private fun assertFine(vararg program: String) {
@@ -312,6 +349,10 @@ class NoRoomJvmTest {
     @Test
     fun `every entry logged on a full stack is written or counted and told of`() =
         assertFine(NoRoomProgram::class.java.name)
+
+    @Test
+    fun `a removal on a full stack is made up for once there is room`() =
+        assertFine(RemovalNoRoomProgram::class.java.name)
 
     @Test
     fun `an entry of a hold counts once however little stack its log call found`() =

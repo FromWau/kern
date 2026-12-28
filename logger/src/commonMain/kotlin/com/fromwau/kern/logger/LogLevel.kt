@@ -10,28 +10,38 @@ import kotlin.jvm.JvmField
  * Declaration order is the ranking.
  */
 public enum class LogLevel(
-    // A field, as a log call that found the stack full reads it.
     @JvmField
     internal val severity: Int,
 ) {
     /** Detail for tracing a run step by step. */
-    VERBOSE(0),
+    VERBOSE(Severity.VERBOSE),
 
     /** Detail for a developer looking into a problem. */
-    DEBUG(1),
+    DEBUG(Severity.DEBUG),
 
     /** What the program is doing, at the level a user or operator follows. */
-    INFO(2),
+    INFO(Severity.INFO),
 
     /** Something unexpected that the program recovered from. */
-    WARN(3),
+    WARN(Severity.WARN),
 
     /** A failure the program could not recover from in this operation. */
-    ERROR(4),
+    ERROR(Severity.ERROR),
 
     /** A failure that should never happen. Logcat shows it as ASSERT, the unified log as FAULT. */
-    WTF(5),
+    WTF(Severity.WTF),
 
     /** As a sink's level, takes nothing. An entry logged at `OFF` is discarded. */
-    OFF(6),
+    OFF(Severity.OFF),
+}
+
+/** The severity of each [LogLevel], for a log call that has no room to ask its level for it. */
+internal object Severity {
+    const val VERBOSE = 0
+    const val DEBUG = 1
+    const val INFO = 2
+    const val WARN = 3
+    const val ERROR = 4
+    const val WTF = 5
+    const val OFF = 6
 }

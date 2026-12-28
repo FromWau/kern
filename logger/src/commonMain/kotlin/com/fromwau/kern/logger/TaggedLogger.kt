@@ -32,19 +32,23 @@ import kotlin.jvm.JvmField
  */
 public class TaggedLogger internal constructor(
     private val tag: String,
-    // A field, as a log call reads it before it can catch that the stack is full.
-    @JvmField
-    internal val logger: Logger,
+    private val logger: Logger,
     private val bound: BoundFields? = null,
 ) {
+    @JvmField
+    internal val noRoom: Array<NoRoomCounts> = logger.noRoomInForce
+
+    private val levels = logger.levels
+
     /**
      * Logs at [LogLevel.VERBOSE].
      *
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun v(vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.VERBOSE, fields = fields, message = message)
+    public fun v(vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.VERBOSE, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.VERBOSE], with [throwable]'s stack trace under the message.
@@ -52,8 +56,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun v(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.VERBOSE, throwable, fields = fields, message = message)
+    public fun v(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.VERBOSE, throwable, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.VERBOSE], with [error] after the fields.
@@ -61,8 +66,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun v(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.VERBOSE, error = error, fields = fields, message = message)
+    public fun v(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.VERBOSE, error = error, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.DEBUG].
@@ -70,8 +76,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun d(vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.DEBUG, fields = fields, message = message)
+    public fun d(vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.DEBUG, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.DEBUG], with [throwable]'s stack trace under the message.
@@ -79,8 +86,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun d(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.DEBUG, throwable, fields = fields, message = message)
+    public fun d(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.DEBUG, throwable, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.DEBUG], with [error] after the fields.
@@ -88,8 +96,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun d(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.DEBUG, error = error, fields = fields, message = message)
+    public fun d(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.DEBUG, error = error, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.INFO].
@@ -97,8 +106,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun i(vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.INFO, fields = fields, message = message)
+    public fun i(vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.INFO, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.INFO], with [throwable]'s stack trace under the message.
@@ -106,8 +116,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun i(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.INFO, throwable, fields = fields, message = message)
+    public fun i(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.INFO, throwable, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.INFO], with [error] after the fields.
@@ -115,8 +126,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun i(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.INFO, error = error, fields = fields, message = message)
+    public fun i(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.INFO, error = error, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.WARN].
@@ -124,8 +136,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun w(vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.WARN, fields = fields, message = message)
+    public fun w(vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.WARN, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.WARN], with [throwable]'s stack trace under the message.
@@ -133,8 +146,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun w(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.WARN, throwable, fields = fields, message = message)
+    public fun w(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.WARN, throwable, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.WARN], with [error] after the fields.
@@ -142,8 +156,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun w(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.WARN, error = error, fields = fields, message = message)
+    public fun w(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.WARN, error = error, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.ERROR].
@@ -151,8 +166,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun e(vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.ERROR, fields = fields, message = message)
+    public fun e(vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.ERROR, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.ERROR], with [throwable]'s stack trace under the message.
@@ -160,8 +176,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun e(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.ERROR, throwable, fields = fields, message = message)
+    public fun e(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.ERROR, throwable, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.ERROR], with [error] after the fields.
@@ -169,8 +186,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun e(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.ERROR, error = error, fields = fields, message = message)
+    public fun e(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.ERROR, error = error, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.WTF].
@@ -178,8 +196,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun wtf(vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.WTF, fields = fields, message = message)
+    public fun wtf(vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.WTF, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.WTF], with [throwable]'s stack trace under the message.
@@ -187,8 +206,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun wtf(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.WTF, throwable, fields = fields, message = message)
+    public fun wtf(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.WTF, throwable, fields = fields, message = message)
+    }
 
     /**
      * Logs at [LogLevel.WTF], with [error] after the fields.
@@ -196,8 +216,9 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun wtf(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String): Unit =
-        log(LogLevel.WTF, error = error, fields = fields, message = message)
+    public fun wtf(error: ResultError, vararg fields: Pair<String, Any?>, message: () -> String) {
+        log(Severity.WTF, error = error, fields = fields, message = message)
+    }
 
     /**
      * This logger with [fields] added to each entry, such as the id of the request at hand:
@@ -262,29 +283,58 @@ public class TaggedLogger internal constructor(
      */
     public fun takes(level: LogLevel): Boolean = logger.takes(tag, level)
 
-    // Inline, so that the call of the app's itself catches that there is no room to begin.
+    // Inline, so that the call of the app's itself catches that there is no room to begin. Then it counts the entry
+    // without a call, and so without a look at a property of another object, which is one on JS.
     @Suppress("NOTHING_TO_INLINE")
-    internal inline fun log(
-        level: LogLevel,
+    private inline fun log(
+        severity: Int,
         throwable: Throwable? = null,
         error: ResultError? = null,
         fields: Array<out Pair<String, Any?>>,
         noinline message: () -> String,
     ) {
-        logger.orCount(level) {
-            logger.logEntry(
-                tag,
-                level,
-                throwable,
-                error,
-                fields.asFields(),
-                copyFields = false,
-                bound,
-                at = null,
-                message,
-            )
+        orWithoutRoom(
+            call = { send(levels[severity], throwable, error, fields, message) },
+            failed = { countNoRoom(noRoom[0][severity]) },
+        )
+    }
+
+    /** [log] for a function outside of this class, at any level. */
+    @Suppress("NOTHING_TO_INLINE")
+    internal inline fun logAt(
+        level: LogLevel,
+        error: ResultError,
+        fields: Array<out Pair<String, Any?>>,
+        noinline message: () -> String,
+    ) {
+        var takers: Array<IntArray?>? = null
+        try {
+            takers = noRoom[0][level.severity]
+            send(level, throwable = null, error, fields, message)
+        } catch (e: Throwable) {
+            // Null only on JS, where there was no room for its first step, as if it had not been called.
+            countNoRoom(takers ?: throw e)
         }
     }
+
+    @Suppress("NOTHING_TO_INLINE")
+    internal inline fun send(
+        level: LogLevel,
+        throwable: Throwable?,
+        error: ResultError?,
+        fields: Array<out Pair<String, Any?>>,
+        noinline message: () -> String,
+    ): Unit = logger.logEntry(
+        tag,
+        level,
+        throwable,
+        error,
+        fields.asFields(),
+        copyFields = false,
+        bound,
+        at = null,
+        message,
+    )
 
     /** [level], or [LogLevel.ERROR] with a report when it throws. */
     internal inline fun levelOrError(level: () -> LogLevel): LogLevel = try {
@@ -319,7 +369,7 @@ public fun <S, E : ResultError> Result<S, E>.logError(
     level: LogLevel = LogLevel.ERROR,
     message: () -> String,
 ): Result<S, E> {
-    if (this is Result.Error) log.log(level, error = error, fields = fields, message = message)
+    if (this is Result.Error) log.logAt(level, error, fields, message)
     return this
 }
 

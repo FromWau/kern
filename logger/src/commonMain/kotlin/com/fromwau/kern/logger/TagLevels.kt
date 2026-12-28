@@ -7,25 +7,33 @@ import kotlin.jvm.JvmField
 /** How many tags one config remembers the levels of. An app that makes up tags as it runs does not fill the memory. */
 internal const val MAX_REMEMBERED_TAGS = 256
 
-/** The least severe level each sink of one config takes, by the sink's place in it. */
+/**
+ * The least severe level each sink of one config takes, by the sink's place in it.
+ *
+ * @param counters where each sink counts what had no room.
+ */
 internal class SinkLevels(
-    // A field, since a log call that found the stack full reads it.
     @JvmField
     val severities: IntArray,
+    counters: List<IntArray>,
 ) {
+    /** What an entry counts in that these levels let through and that finds no room. */
+    val noRoom: NoRoomCounts = noRoomCounts(severities, counters)
+
     /** The least severe level any sink takes. */
     val lowest: Int = severities.minOrNull() ?: LogLevel.OFF.severity
 }
 
-/** The levels of [configs] for each tag, by their [SinkConfig.tags]. */
+/** The levels of [configs] for each tag, by their [SinkConfig.tags], with the [counters] of their sinks. */
 @OptIn(ExperimentalAtomicApi::class)
-internal class TagLevels(private val configs: List<SinkConfig>) {
+internal class TagLevels(private val configs: List<SinkConfig>, private val counters: List<IntArray>) {
     /** The least severe level each sink takes for any tag. */
     val leastSevere = SinkLevels(
         IntArray(configs.size) { index ->
             val config = configs[index]
             (config.tags.values + config.level).minOf { it.severity }
         },
+        counters,
     )
 
     private val byConfig = configs.map { LevelsByTag(it) }
@@ -36,7 +44,7 @@ internal class TagLevels(private val configs: List<SinkConfig>) {
     fun of(tag: String): SinkLevels {
         val known = remembered.load()
         known[tag]?.let { return it }
-        val levels = SinkLevels(IntArray(configs.size) { severityOf(it, tag) })
+        val levels = SinkLevels(IntArray(configs.size) { severityOf(it, tag) }, counters)
         // Another thread adding a tag right now wins, and this one is worked out again at its next entry.
         if (known.size < MAX_REMEMBERED_TAGS) {
             val _ = remembered.compareAndSet(known, known + (tag to levels))

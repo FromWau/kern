@@ -2,6 +2,8 @@
 
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.EmptyResult
+import com.fromwau.kern.result.errorOrNull
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -34,8 +36,12 @@ internal class Batch(
     /** The sink's wakes before the write that failed: one since then ends the wait for its retry. */
     var wakesBefore: Long = 0
 
-    /** Which entries the sink's last call says it did not take, none once it wrote them; null for all of them. */
-    private val refused = AtomicReference<List<LogEntry>?>(null)
+    /**
+     * One element: what the sink's last call with these returned; null until it did. Noted at once, in an array looked
+     * up before, as whoever made the call may have no room left for another. If that breaks off there, only what the
+     * sink did not take is lost.
+     */
+    val answer = arrayOfNulls<EmptyResult<SinkError>>(1)
 
     /** Whether a close dropped them before the call that was to write them. */
     var isLostToClose: Boolean = false
@@ -43,25 +49,14 @@ internal class Batch(
     val size: Int
         get() = entries.size
 
-    /** To call before the sink gets them, so that a worker that fails from here on loses them all. */
-    fun beginTry() = refused.store(null)
-
-    /**
-     * Notes what the sink said of them right after its call, with [error] or null once it wrote them, so a worker that
-     * fails before it settles them loses only what the sink did not take.
-     */
-    fun answered(error: SinkError?) = refused.store(
-        when (error) {
-            null -> emptyList()
-            is SinkError.Rejected -> error.entries
-            else -> null
-        },
-    )
-
     /** What is lost of them when nothing tries to write them again. */
     fun notTaken(): List<LogEntry> {
-        val refused = refused.load() ?: return entries
-        return if (refused.isEmpty()) refused else entries.filter { it.isIn(refused) }
+        val answer = answer[0] ?: return entries
+        return when (val error = answer.errorOrNull().answerTo(entries)) {
+            null -> emptyList()
+            is SinkError.Rejected -> error.entries ?: entries
+            else -> entries
+        }
     }
 
     fun transformedTo(entries: List<LogEntry>) {
@@ -233,13 +228,13 @@ internal class EntryQueue(
      * Queues [entry], or drops one as [drop] says when the queue is full. Never blocks: under [DropPolicy.Wait] it may
      * return [Offered.Waiting], for [awaitRoom]. An entry [behindOwn], with an earlier one of the same log call in
      * line, always gets in line behind it; any other may get in line only where this thread and the caller's [mayWait]
-     * allow it. [sent] moves on once the entry is queued, in line or counted as dropped.
+     * allow it. [next] is that of [Sent] and moves on once the entry is queued, in line or counted as dropped.
      */
-    fun offer(entry: LogEntry, behindOwn: Boolean = false, mayWait: Boolean = true, sent: Sent? = null): Offered {
+    fun offer(entry: LogEntry, behindOwn: Boolean = false, mayWait: Boolean = true, next: IntArray? = null): Offered {
         val node = Node(entry)
         return lock.withLock {
             val offered = place(node, behindOwn, mayWait)
-            if (sent != null) sent.next++
+            if (next != null) next[0]++
             offered
         }
     }

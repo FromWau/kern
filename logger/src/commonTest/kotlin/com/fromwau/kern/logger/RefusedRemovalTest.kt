@@ -1,6 +1,7 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
@@ -11,8 +12,12 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 
@@ -99,6 +104,28 @@ class RefusedRemovalTest {
         log.i { "to the other" }
 
         eventually { removed.state.value == SinkState.Done.Closed }
+    }
+
+    @Test
+    fun `a configure by a collector of its state is not undone by the one that removed it`() = runTest {
+        val kept = Recorder("kept")
+        val removed = Recorder("removed")
+        val _ = logger.addOrFail(kept, SinkConfig(LogLevel.INFO))
+        val installed = logger.addOrFail(removed)
+        val collecting = CoroutineScope(Dispatchers.Unconfined).launch {
+            val _ = installed.state.first { it != SinkState.Active }
+            logger.configureOrFail(kept) { SinkConfig(LogLevel.ERROR) }
+        }
+
+        isRefusing.value = true
+        logger.configure { LoggerConfig(listOf(ConfiguredSink(kept, SinkConfig(LogLevel.WARN)))) }.assertSuccess()
+        isRefusing.value = false
+        val _ = logger.awaitFlushed()
+        eventually { collecting.isCompleted }
+
+        val handle = logger.sinks.value.single()
+        val shown = listOf(logger.config.value.sinks.single().config, handle.config.value, handle.runner.config)
+        assertEquals(List(3) { LogLevel.ERROR }, shown.map { it.level })
     }
 
     @Test

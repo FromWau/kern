@@ -21,19 +21,19 @@ internal class Delivery(
     val config: LoggerConfig,
     val sinks: List<InstalledSink>,
 ) {
-    // Fields, as a log call that found the stack full reads them.
     @JvmField
     val taking: Array<InstalledSink> = sinks.toTypedArray()
 
-    private val levels = SinkLevels(IntArray(sinks.size) { config.sinks[it].config.level.severity })
+    private val counters = sinks.map { it.runner.noRoom }
+
+    private val levels = SinkLevels(IntArray(sinks.size) { config.sinks[it].config.level.severity }, counters)
 
     /** Null when no sink has a level for a tag, which spares each log call the look at its tag. */
     private val byTag = config.sinks
         .map { it.config }
-        .let { configs -> if (configs.any { it.tags.isNotEmpty() }) TagLevels(configs) else null }
+        .let { configs -> if (configs.any { it.tags.isNotEmpty() }) TagLevels(configs, counters) else null }
 
     /** The least severe level each sink takes for any tag, for a failed call with no room to look at its tag. */
-    @JvmField
     val allLevels: SinkLevels = byTag?.leastSevere ?: levels
 
     /** The least severe level any sink takes for any tag, so a call below it returns without a look at its tag. */
@@ -49,6 +49,13 @@ internal class Delivery(
     private val before = AtomicReference<Delivery?>(null)
 
     private val after = AtomicReference<Delivery?>(null)
+
+    /** What this was to do as it ended and found no room for, until [finish] has done it. */
+    private val unfinished = AtomicReference<(() -> Unit)?>(null)
+
+    /** Whether it ended without room for what it was to do then, for [finish] to be called later. */
+    val isUnfinished: Boolean
+        get() = unfinished.load() != null
 
     /** The one that replaced this; null while it is in force. */
     val next: Delivery?
@@ -74,26 +81,6 @@ internal class Delivery(
         var index = 0
         while (index < taking.size) {
             if (severity >= levels.severities[index]) block(index, taking[index])
-            index++
-        }
-    }
-
-    /**
-     * Counts an entry of [severity] that a log call had no room for, for each sink from the place [first] on that takes
-     * it by [levels], but for [writer].
-     */
-    // Inline and of fields alone, as a full stack has no room for a call.
-    @Suppress("NOTHING_TO_INLINE")
-    inline fun countNoRoom(
-        severity: Int,
-        levels: SinkLevels,
-        first: Int = 0,
-        writer: InstalledSink? = null,
-    ) {
-        var index = first
-        while (index < taking.size) {
-            val sink = taking[index]
-            if (sink !== writer && severity >= levels.severities[index]) sink.runner.noRoom++
             index++
         }
     }
@@ -142,6 +129,16 @@ internal class Delivery(
         while (ending != null && ending.endAlone()) ending = ending.next?.takeIf { it.isDue() }
     }
 
+    /** Does again what found no room as this ended. */
+    fun finish() {
+        val then = unfinished.exchange(null) ?: return
+        try {
+            then()
+        } catch (_: Throwable) {
+            unfinished.store(then)
+        }
+    }
+
     /** False where it is in force, or has ended already. */
     private fun endAlone(): Boolean {
         if (atEnd.load() == null) return false
@@ -150,6 +147,7 @@ internal class Delivery(
             then()
         } catch (_: Throwable) {
             // No room. Those after it must not wait for ever, and an exit must not throw into a log call.
+            unfinished.store(then)
         }
         val _ = ended.complete()
         // It would keep the sinks of that in memory.
@@ -159,31 +157,24 @@ internal class Delivery(
 }
 
 /**
- * How far a log call got in offering its entry to the sinks of [list], in their order. An object of its own, since on
- * the JVM a full heap can end the methods that offer it, and all they know with them, once a queue has the entry.
+ * How far a log call got in offering its entry to the sinks, in their order. An object of its own, since on the JVM a
+ * full heap can end the methods that offer it, and all they know with them, once a queue has the entry. The call takes
+ * the arrays out before, as it may have no room for that later.
  *
  * @param writer the sink whose write logged the entry, which does not get it.
  */
-internal class Sent(
-    @JvmField
-    val writer: InstalledSink?,
-) {
-    // Fields, as a full stack has no room for a call.
-    /** Null until the call begins to offer. */
-    @JvmField
-    var list: Delivery? = null
+internal class Sent(val writer: InstalledSink?) {
+    /**
+     * One number: the place of the first sink that may still lack the entry, past all of them once it is held. The
+     * sink's queue moves it on.
+     */
+    val next = IntArray(1)
 
-    /** The least severe level each sink of [list] takes for the entry's tag. */
-    @JvmField
-    var levels: SinkLevels? = null
+    /** One element: the counters of the sinks that are to get the entry. Null until the call begins to offer it. */
+    val takers = arrayOfNulls<Array<IntArray?>>(1)
 
-    /** The first sink that may still lack the entry, past all of them once it is held. Its queue moves this on. */
-    @JvmField
-    var next: Int = 0
-
-    fun startWith(list: Delivery, levels: SinkLevels) {
-        next = 0
-        this.levels = levels
-        this.list = list
+    fun startWith(takers: Array<IntArray?>) {
+        next[0] = 0
+        this.takers[0] = takers
     }
 }
