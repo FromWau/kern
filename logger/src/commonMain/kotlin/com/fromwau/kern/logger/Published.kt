@@ -129,7 +129,8 @@ internal class Published<T>(
                 if (since != null && since.elapsedNow() < longestStart) return
                 // First, as a full stack may have no room to take the claim back.
                 requireStackRoom()
-                if (startingSince.compareAndSet(since, TimeSource.Monotonic.markNow())) start()
+                val now: TimeMark = TimeSource.Monotonic.markNow()
+                if (startingSince.compareAndSet(since, now)) start()
             } catch (_: Throwable) {
             }
         }
