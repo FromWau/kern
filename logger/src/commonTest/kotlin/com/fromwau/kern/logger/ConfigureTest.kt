@@ -114,7 +114,7 @@ class ConfigureTest {
     }
 
     @Test
-    fun `a sink whose batch or gather throws is refused as invalid and nothing changes`() {
+    fun `a sink whose batch gather or timeout throws is refused as invalid and nothing changes`() {
         val sound = SuspendingSink("remote") { _, _ -> Ok(Unit) } as SuspendingSink
         val batchThrows = object : SuspendingSink by sound {
             override val batch: Int
@@ -124,8 +124,12 @@ class ConfigureTest {
             override val gather: Duration
                 get() = error("no gather")
         }
+        val timeoutThrows = object : SuspendingSink by sound {
+            override val timeout: Duration
+                get() = error("no timeout")
+        }
 
-        val answers = listOf(batchThrows, gatherThrows).map { sink ->
+        val answers = listOf(batchThrows, gatherThrows, timeoutThrows).map { sink ->
             logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }
         }
 
@@ -133,6 +137,7 @@ class ConfigureTest {
             listOf(
                 Err(ConfigError.Invalid("remote", "its batch threw IllegalStateException")),
                 Err(ConfigError.Invalid("remote", "its gather threw IllegalStateException")),
+                Err(ConfigError.Invalid("remote", "its timeout threw IllegalStateException")),
             ),
             answers,
         )
