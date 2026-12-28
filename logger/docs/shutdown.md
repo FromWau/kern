@@ -114,7 +114,8 @@ nothing only `idle`:
 Log.close(timeout = 60.seconds, idle = 300.milliseconds)
 ```
 
-- `idle` starts over with each write the sink answers, by taking the entries or by rejecting them.
+- `idle` starts over with each write the sink answers, by taking the entries or by rejecting them, and with each entry
+  the sink's [function](sinks.md#a-function-for-a-sinks-entries) is done with, skipped ones included.
 - A write that fails, the backoff before the next try and entries dropped from a full queue do not count. So choose
   `idle` longer than one write of your slowest sink takes, and than the backoff of a `Retry` you want to wait for.
 - The sink's own `close()` gets no longer than `idle` either.
@@ -298,9 +299,14 @@ private var isLeaving = false
 val remote = SuspendingSink("remote") { entries, _ ->
     when {
         !isLeaving -> post(entries)
-        beacon(entries.filter { it.level >= LogLevel.WARN }) -> Ok(Unit)
+        beaconWarnings(entries) -> Ok(Unit)
         else -> Err(SinkError.Dropped(BeaconFull))   // your own ResultError
     }
+}
+
+private fun beaconWarnings(entries: List<LogEntry>): Boolean {
+    val warnings = entries.filter { it.level >= LogLevel.WARN }
+    return warnings.isEmpty() || beacon(warnings)
 }
 
 // from the page's visibilitychange event, when document.visibilityState is "hidden"
@@ -314,6 +320,8 @@ fun onHidden() {
 - `beacon` is your call to `navigator.sendBeacon`, which returns false when it takes no more.
 - **All beacons together take 64 KiB.** The oldest go first, so without the filter many small lines can leave no room
   for the crash at the end.
+- **The filter costs you the lines below `WARN` that wait at that moment,** also when the user only switched tabs and
+  the page lives on: they count as written and are never sent. Leave the filter out if you need them more.
 - **A request already under way blocks the rest.** A flush starts no second call beside it, so what waits behind it goes
   out only if the page lives on.
 

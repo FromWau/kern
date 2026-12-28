@@ -11,6 +11,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlin.time.measureTimedValue
 import kotlinx.coroutines.test.runTest
 
@@ -57,6 +58,24 @@ class IdleTest {
 
         // Without the logger's own warnings about the lines lost.
         assertEquals(8, remote.sentMessages.flatten().count { it.startsWith("line") })
+    }
+
+    @Test
+    fun `a sink whose function skips one entry after the other is waited for`() = runTest {
+        val sink = Recorder("audit")
+        // Slow enough that the skipped entries, all in one batch, take longer than the idle time.
+        val _ = logger.addOrFail(sink) { entry ->
+            val until = TimeSource.Monotonic.markNow() + 40.milliseconds
+            while (until.hasNotPassedNow()) {}
+            entry.takeIf { it.message == "audit" }
+        }
+        repeat(20) { log.i { "noise $it" } }
+        log.i { "audit" }
+
+        val closed = logger.awaitClosed(20.seconds, 500.milliseconds)
+
+        assertEquals(Ok(Unit), closed)
+        assertEquals(listOf("audit"), sink.messages)
     }
 
     @Test

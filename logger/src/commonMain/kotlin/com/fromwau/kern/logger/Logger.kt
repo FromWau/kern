@@ -531,10 +531,11 @@ public class Logger {
      * }
      * ```
      *
-     * @param idle how long to wait for a sink that takes nothing, so that one that is only slow gets the whole [timeout]
-     *   and one that is stuck does not. It starts over with each write the sink answers, by taking or by rejecting it.
-     *   A write that fails, a backoff before the next try and an entry a full queue drops do not count, so choose it
-     *   longer than one write of the slowest sink takes. Without it there is only [timeout].
+     * @param idle how long to wait for a sink that takes nothing, so that one that is only slow gets the whole
+     *   [timeout] and one that is stuck does not. It starts over with each write the sink answers, by taking or by
+     *   rejecting it, and with each entry its [ConfiguredSink.transform] is done with. A write that fails, a backoff
+     *   before the next try and an entry a full queue drops do not count, so choose it longer than one write of the
+     *   slowest sink takes. Without it there is only [timeout].
      * @return [Flushed.FullyWritten] once every sink wrote everything queued before the call, or
      *   [Flushed.StillQueued] with a [Pending] for each sink name that still holds entries: [Pending.GaveUp] with
      *   the failure of a Retry write, or [Pending.TimedOut] when the time ran out. An error only for a loss:

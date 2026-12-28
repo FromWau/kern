@@ -156,8 +156,9 @@ public class InstalledSink internal constructor(
 
     private val newestFailedWrite = AtomicLong(0)
 
-    // How many writes the sink has answered, by taking or by rejecting entries: tells a slow sink from a stuck one.
-    private val writesAnswered = AtomicLong(0)
+    // How many writes the sink has answered, by taking or by rejecting entries, and how many entries its transform is
+    // done with: tells a slow sink from a stuck one.
+    private val stepsTaken = AtomicLong(0)
 
     // Signalled as a removed sink starts a call, so its stall watch need not poll. A new one for each watch, as the one
     // before may still be leaving its own.
@@ -968,22 +969,26 @@ public class InstalledSink internal constructor(
         return stillPending(hasFailed = failureEndsWait && hasFailedSince(wait))
     }
 
-    /** Waits until [isOver], for as long as [limit] gives a sink that answers a write now and then. */
+    /** Waits until [isOver], for as long as [limit] gives a sink that takes a step now and then. */
     private suspend fun whileTaking(limit: WaitLimit, isOver: () -> Boolean) {
-        var answered = writesAnswered.load()
-        var lastAnswer = TimeSource.Monotonic.markNow()
+        var steps = stepsTaken.load()
+        var lastStep = TimeSource.Monotonic.markNow()
+        fun lookForStep() {
+            val stepsNow = stepsTaken.load()
+            if (stepsNow == steps) return
+            steps = stepsNow
+            lastStep = TimeSource.Monotonic.markNow()
+        }
         do {
-            val seen = withTimeoutOrNull(limit.leftSince(lastAnswer)) {
+            val seen = withTimeoutOrNull(limit.leftSince(lastStep)) {
                 progress.first {
-                    val answeredNow = writesAnswered.load()
-                    if (answeredNow != answered) {
-                        answered = answeredNow
-                        lastAnswer = TimeSource.Monotonic.markNow()
-                    }
+                    lookForStep()
                     isOver()
                 }
             }
-        } while (seen == null && limit.leftSince(lastAnswer).isPositive())
+            // A transform signals no progress, and a step just before the time was up may not have been seen.
+            lookForStep()
+        } while (seen == null && limit.leftSince(lastStep).isPositive())
     }
 
     /** Whether a write that began after [wait] failed. */
@@ -1440,7 +1445,7 @@ public class InstalledSink internal constructor(
 
     private fun written(batch: Batch) {
         if (failedInARow.load() != 0) failedInARow.store(0)
-        writesAnswered += 1
+        stepsTaken += 1
         recovered()
         settle(batch)
     }
@@ -1461,7 +1466,7 @@ public class InstalledSink internal constructor(
     private fun dropOrRetry(batch: Batch, error: SinkError): Boolean {
         if (error is SinkError.Rejected) {
             failedInARow.store(0)
-            writesAnswered += 1
+            stepsTaken += 1
             val lost = batch.notTaken()
             loseFailed(batch, lost, DropCause.REJECTED)
             if (lost.size < batch.size) recovered()
@@ -1510,7 +1515,7 @@ public class InstalledSink internal constructor(
                     lost += entry
                     reportThrowOnce(ThrowSource.TRANSFORM, "sink \"$name\" drops entries its transform throws on", e)
                     null
-                }
+                }.also { stepsTaken += 1 }
             }
         }
         if (!goOnWith(call, writeStep)) return false
