@@ -157,7 +157,9 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     asks each stream on its own on Linux by `/proc/self/fd`, and on macOS by `isatty` where native access is given.
     Windows stays as it was. Built. Then, for a bare Linux console and an emulator, **A**: `Terminal.isLinuxConsole`,
     from `TERM`. Built.
-  - [ ] Q7. What goes out first when a web page closes, and how to hand it to `sendBeacon`.
+  - [x] Q7. What goes out first when a web page closes, and how to hand it to `sendBeacon`: a recipe in `shutdown.md`,
+    no new API. **A** (2026-12-28): a request under way as the page closes still blocks what waits behind it, as the
+    docs say; a flush that resumes the app's send needs a limit, or one that gives way again and again never ends.
   - [ ] Q8. Masking that keeps an exception's type and stack trace for Sentry.
   - [ ] Q9. Small: `fields` on `Logger`, a stable `entry.id`, a clock and dispatcher for virtual time, `entry.markers`,
     a printable form of a `Path` with its control characters escaped.

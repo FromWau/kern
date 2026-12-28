@@ -274,11 +274,11 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
 - A [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) cannot be waited for. Both calls start its send before
   they return, with `Duration.ZERO` too, unless one is under way already. That one send takes the oldest entries, up to
   the sink's `batch`, so with more than that queued the last lines are not in it. Only a send that ends without waiting
-  is followed by the next at once, which [a web page that closes](#a-web-page-that-closes) can use. They report what is not sent by then
-  as not written. After `close` it goes on sending in the background until `timeout` is over. Then what is left is
-  dropped and counted: the next flush reports it, and every later close as `Lost`. The warning about it goes out with
-  the next entry. So a server that never answers keeps Node running no longer than that and the one call still under
-  way.
+  is followed by the next at once, which [a web page that closes](#a-web-page-that-closes) can use. They report what
+  is not sent by then as not written. After `close` it goes on sending in the background until `timeout` is over. Then
+  what is left is dropped and counted: the next flush reports it, and every later close as `Lost`. The warning about
+  it goes out with the next entry. So a server that never answers keeps Node running no longer than that and the one
+  call still under way.
 
 End a Node.js program with `Log.awaitClosed()`, or with `Log.close()` when `main` then returns. Both have the sinks try
 again for up to `timeout`.
