@@ -170,6 +170,10 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   much, and is it built in a hacky way? Measured that day: 9,622 lines of main code, 41% of them in `InstalledSink.kt`
   (2,385 lines, 143 functions) and `Logger.kt` (1,588). Asks: which promises cost the most code (going on after a full
   stack or heap first), what could go, what a simpler core would look like. No code changes; cuts go to the owner.
+  The owner's idea to judge (2026-12-28): one sealed state per sink and actions that move it (`onAction`), in place of
+  the 42 separate mutable fields at the top of `InstalledSink`, as most of the races were between those. `Life` in
+  `SinkLife.kt` already works so for a sink's life; batch, retry, close and the counts do not. To answer: who owns the
+  state while a call into the sink hangs, how `flush` runs it on JS where no thread waits, and what a full heap costs.
 - [ ] Not checked yet: the native hang when a handler and `main` both call `exit` (`while-a-request-is-handled.md` names
   it), and `sift foo dir >&-` exiting 0 on the JVM but 2 natively.
 
