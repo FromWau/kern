@@ -12,6 +12,8 @@ import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.onError
 import io.sentry.ScopeType
+import io.sentry.SentryLogEvent
+import io.sentry.SentryLogEventAttributeValue
 import io.sentry.kotlin.multiplatform.Sentry
 import io.sentry.kotlin.multiplatform.SentryEvent
 import io.sentry.kotlin.multiplatform.SentryLevel
@@ -98,6 +100,10 @@ class ReadmeSnippetsJvmTest {
             resetSentryGlobals()
         }
     }
+
+    private val email = Regex("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+")
+
+    private fun String.masked(): String = replace(email, "<email>")
 
     private fun SentryOptions.fingerprintLikeKern() {
         beforeSend = { event ->
@@ -257,6 +263,62 @@ class ReadmeSnippetsJvmTest {
         assertEquals(listOf("Storage", "saving failed"), fingerprintOf(null))
         assertEquals(emptyList(), fingerprintOf("DiskFull", thrown = true))
         assertEquals(emptyList(), fingerprintOf("DiskFull", tag = null))
+    }
+
+    @Test
+    fun `the masking recipe hides an address and keeps each exception's type and stack`() {
+        fun failure() =
+            IllegalStateException("no order for ada@example.com", IllegalArgumentException("ada@example.com"))
+
+        val sent = CopyOnWriteArrayList<io.sentry.SentryEvent>()
+        val sentLogs = CopyOnWriteArrayList<SentryLogEvent>()
+        Sentry.initWithPlatformOptions { options ->
+            options.dsn = "https://key@127.0.0.1/1"
+            options.logs.isEnabled = true
+            // The README returns the event and the log; here both are recorded rather than sent.
+            options.setBeforeSend { event, _ ->
+                event.exceptions?.forEach { it.value = it.value?.masked() }
+                sent += event
+                null
+            }
+            options.logs.setBeforeSend { log ->
+                val text = log.attributes?.get("exception.message")?.value as? String
+                if (text != null) {
+                    log.setAttribute("exception.message", SentryLogEventAttributeValue("string", text.masked()))
+                }
+                sentLogs += log
+                null
+            }
+        }
+        val sentry = ConfiguredSink(SentrySink()) { entry ->
+            entry.copy(
+                message = entry.message.masked(),
+                fields = entry.fields.mapValues { (val value) ->
+                    if (value == null || value is Number || value is Boolean) value else value.toString().masked()
+                },
+            )
+        }
+        Log.configure { it.copy(sinks = it.sinks + sentry) }.assertSuccess()
+
+        Log.tag("App").e(failure(), "user" to "ada@example.com", "order" to 7) { "failed for ada@example.com" }
+        // A loss it reports is an earlier test's.
+        val _ = Log.flush()
+        io.sentry.Sentry.captureException(failure())
+
+        val exceptions = sent.map { event -> event.exceptions.orEmpty().map { it.type to it.value } }
+        val masked = listOf(
+            "IllegalArgumentException" to "<email>",
+            "IllegalStateException" to "no order for <email>",
+        )
+        assertEquals(listOf(masked, masked), exceptions)
+        assertTrue(sent.flatMap { it.exceptions.orEmpty() }.all { !it.stacktrace?.frames.isNullOrEmpty() })
+        assertEquals(emptyList(), sent.first().fingerprints.orEmpty())
+        assertEquals("failed for <email>", sent.first().getExtra("message"))
+        assertEquals("<email>", sent.first().getExtra("user"))
+        val log = sentLogs.single()
+        assertEquals("failed for <email>", log.body)
+        assertEquals("no order for <email>", log.attributes?.get("exception.message")?.value)
+        assertEquals("<email>", log.attributes?.get("user")?.value)
     }
 
     /** Ends a thread by a throw under the README's handler, which first runs [beforeFlush]. */

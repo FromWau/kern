@@ -122,10 +122,56 @@ Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(sentry, config)) }
 
 The `tags` of `SentrySink` are something else: the [fields an event carries as Sentry tags](#on-a-server).
 
-To keep personal data out of Sentry, give the sink [a function](../logger/README.md#changing-or-skipping-entries) that
-changes or skips its entries.
+To keep personal data out of Sentry, see [masking](#masking-personal-data).
 
 [What an entry becomes](docs/what-an-entry-becomes.md) says where each part of an entry lands on each destination.
+
+## Masking personal data
+
+An entry is masked in two places, so that Sentry still gets its exception. The sink's
+[function](../logger/README.md#changing-or-skipping-entries) masks what you logged, and leaves the throwable alone:
+
+```kotlin
+private val email = Regex("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+")
+
+private fun String.masked(): String = replace(email, "<email>")
+
+val sentry = ConfiguredSink(SentrySink()) { entry ->
+    entry.copy(
+        message = entry.message.masked(),
+        fields = entry.fields.mapValues { (val value) ->
+            if (value == null || value is Number || value is Boolean) value else value.toString().masked()
+        },
+    )
+}
+```
+
+On Android and the JVM, Sentry's own hooks then mask the text of each exception and its causes:
+
+```kotlin
+Sentry.initWithPlatformOptions { options ->
+    options.dsn = "https://<key>@<org>.ingest.sentry.io/<project>"
+    options.logs.isEnabled = true
+    options.setBeforeSend { event, _ ->
+        event.exceptions?.forEach { it.value = it.value?.masked() }
+        event
+    }
+    options.logs.setBeforeSend { log ->
+        val text = log.attributes?.get("exception.message")?.value as? String
+        if (text != null) {
+            log.setAttribute("exception.message", SentryLogEventAttributeValue("string", text.masked()))
+        }
+        log
+    }
+}
+```
+
+- The exception keeps its type, causes and stack trace, so Sentry still groups by its stack.
+- The first hook also masks what never passes through kern, such as a crash that Sentry reports by itself.
+- A typed error can hold personal data too. The function in
+  [the logger's README](../logger/README.md#changing-or-skipping-entries) shows how to mask one.
+- **On Apple** the multiplatform SDK ignores what its `beforeSend` changes on an exception. Use the whole function from
+  the logger's README there: it moves the trace into the message as masked text, and Sentry gets no exception.
 
 ## Grouping into issues
 
