@@ -3,6 +3,11 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.errorOrNull
 import kotlin.time.ComparableTimeMark
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/** How long the `close()` of a removed sink may take when it begins with the time of the removal over. */
+internal val LATE_CLOSE_GRACE: Duration = 1.seconds
 
 /**
  * All that decides what happens to one sink next, replaced whole by [next] under the sink's lock. Every mark in it
@@ -58,7 +63,7 @@ internal sealed interface Phase {
     sealed interface Dead : Phase {
         data class Closed(val result: EmptyResult<SinkError>) : Dead
 
-        /** The time of the removal ended during [call], which may still run. */
+        /** The time of the removal, or of a close that began after it, ended during [call], which may still run. */
         data class LetGo(val call: Call) : Dead
     }
 }
@@ -78,7 +83,10 @@ internal sealed interface Order {
     /** To write the entries up to the position [upTo] and then close. What is left at [by] is lost. */
     data class Close(val by: ComparableTimeMark, val upTo: Long) : Order
 
-    /** To write all it holds and then close for good. It takes no new entries. What is left at [by] is lost. */
+    /**
+     * To write all it holds and then close for good. It takes no new entries. What is left at [by] is lost, and the
+     * sink let go of in a call that still runs, but a close that began no sooner has [LATE_CLOSE_GRACE].
+     */
     data class Remove(val by: ComparableTimeMark) : Order
 }
 
@@ -87,7 +95,7 @@ internal sealed interface Action {
     /** The sink's worker, or a caller that runs its steps on JS and Wasm, asks what to do. */
     data object Ask : Action
 
-    /** The answer to [Todo.Take]. */
+    /** The answer to [Todo.Take], in the same hold of the sink's lock: until then no state tells of [batch]. */
     data class Took(val batch: Batch) : Action
 
     /**
@@ -111,11 +119,14 @@ internal sealed interface Action {
     /** The sink left the config, and is let go of at [by]. */
     data class Remove(val by: ComparableTimeMark) : Action
 
-    /** The time of an [Order] is over. */
+    /** The mark of a [Todo.Watch] is reached. One that came too early or for nothing does no harm. */
     data object DeadlinePassed : Action
 }
 
-/** What whoever called [next] does now, once the new state is stored. */
+/**
+ * What whoever called [next] does now, once the new state is stored. Each time a deadline is set a [Watch] says so,
+ * so following these is enough for a removed sink to end up [Phase.Dead].
+ */
 internal sealed interface Todo {
     /** Nothing. */
     data object Done : Todo
@@ -123,7 +134,10 @@ internal sealed interface Todo {
     /** Have the worker [Action.Ask]. */
     data object WakeWorker : Todo
 
-    /** Take the oldest batch from the queue and say [Action.Took], or [Action.Ask] again if none is left. */
+    /**
+     * Take the oldest batch from the queue and say [Action.Took], or [Action.Ask] again if none is left. All in the
+     * hold of the sink's lock that gave this, so that no other action comes between.
+     */
     data object Take : Todo
 
     /** Make [call] and say [Action.Returned]. */
@@ -135,8 +149,11 @@ internal sealed interface Todo {
     /** Sleep until woken. */
     data object Sleep : Todo
 
-    /** Sleep until [mark] or until woken, then say the same [Action] again, or [Action.Ask] after a report. */
+    /** Sleep until [mark] or until woken, then [Action.Ask]. */
     data class SleepUntil(val mark: ComparableTimeMark) : Todo
+
+    /** Have [Action.DeadlinePassed] said at [mark], whatever the worker hangs in then, and go on with [then]. */
+    data class Watch(val mark: ComparableTimeMark, val then: Todo) : Todo
 
     /** Count [entries], which the sink may have been handed and is not handed again, as lost to [cause]. */
     data class Lose(
@@ -178,7 +195,7 @@ internal fun next(
     now: ComparableTimeMark,
 ): Next = when (action) {
     Action.Ask -> core.goOn(queue, now)
-    is Action.Took -> core.took(action.batch, queue, now)
+    is Action.Took -> core.begin(Call.Write(action.batch, failures = 0), now)
     is Action.Returned -> core.returned(action, onFailure, queue, now)
     Action.Hurry -> core.hurried(now).let { Next(it, it.wakeUp(queue)) }
     is Action.Close -> core.close(action.by, queue, now)
@@ -192,15 +209,15 @@ private fun SinkCore.goOn(queue: QueueView, now: ComparableTimeMark): Next = whe
     is Phase.Dead -> Next(this, Todo.End)
     is Phase.Calling -> Next(this, Todo.Sleep)
     is Phase.Retrying -> when {
-        order.isOver(now) ->
+        isOver(now) ->
             copy(phase = Phase.Between.Idle).goOn(queue, now).losing(phase.batch.entries, DropCause.CLOSED)
         now >= phase.until -> begin(Call.Write(phase.batch, phase.failures), now)
-        else -> Next(this, Todo.SleepUntil(minOf(phase.until, order.deadline ?: phase.until)))
+        else -> Next(this, Todo.SleepUntil(minOf(phase.until, deadline ?: phase.until)))
     }
     is Phase.Between -> {
         val hasDue = queue.oldest != null && (order == Order.None || order.covers(queue.oldest))
         when {
-            hasDue && order.isOver(now) -> goOn(queue.emptied(), now).losingQueued(DropCause.CLOSED)
+            hasDue && isOver(now) -> goOn(queue.emptied(), now).losingQueued(DropCause.CLOSED)
             hasDue && dropsUntil != null && now < dropsUntil ->
                 goOn(queue.emptied(), now).losingQueued(DropCause.FAILED)
             hasDue -> Next(this, Todo.Take)
@@ -217,13 +234,9 @@ private fun SinkCore.begin(call: Call.Write, now: ComparableTimeMark): Next =
 
 private fun SinkCore.beginClose(now: ComparableTimeMark): Next {
     val call = Call.Close()
-    return Next(copy(phase = Phase.Calling.Closing(call, now)), Todo.Close(call))
-}
-
-private fun SinkCore.took(batch: Batch, queue: QueueView, now: ComparableTimeMark): Next {
-    val isGivenUp = order.isOver(now) && order.covers(batch.firstPosition)
-    if (phase is Phase.Between && !isGivenUp) return begin(Call.Write(batch, failures = 0), now)
-    return goOn(queue, now).losing(batch.entries, DropCause.CLOSED)
+    val next = Next(copy(phase = Phase.Calling.Closing(call, now)), Todo.Close(call))
+    // The watch for the removal itself may be over already.
+    return if (order is Order.Remove && isOver(now)) next.watching() else next
 }
 
 private fun SinkCore.returned(
@@ -284,7 +297,7 @@ private fun SinkCore.close(by: ComparableTimeMark, queue: QueueView, now: Compar
     val isClosed = phase is Phase.Between.Closed && queue.oldest == null
     if (isClosed || phase is Phase.Dead || order is Order.Remove) return Next(this, Todo.Done)
     // A close still waiting gives up for this one too, but one whose time was over leaves it its own.
-    val earlier = order.deadline?.takeUnless { order.isOver(now) } ?: by
+    val earlier = deadline?.takeUnless { isOver(now) } ?: by
     return copy(order = Order.Close(minOf(by, earlier), upTo = queue.newest)).hurried(now).ordered(queue, now)
 }
 
@@ -295,18 +308,15 @@ private fun SinkCore.remove(by: ComparableTimeMark, queue: QueueView, now: Compa
 
 /** Has the worker carry out a new [order], or gives up at once where it came without time. */
 private fun SinkCore.ordered(queue: QueueView, now: ComparableTimeMark): Next = when {
-    order.isOver(now) -> giveUp(queue)
-    phase is Phase.Calling -> Next(this, Todo.Done)
-    else -> Next(this, Todo.WakeWorker)
+    isOver(now) -> giveUp(queue)
+    phase is Phase.Calling -> Next(this, Todo.Done).watching()
+    else -> Next(this, Todo.WakeWorker).watching()
 }
 
-private fun SinkCore.deadlinePassed(queue: QueueView, now: ComparableTimeMark): Next {
-    val deadline = order.deadline
-    return when {
-        phase is Phase.Dead || deadline == null -> Next(this, Todo.Done)
-        now < deadline -> Next(this, Todo.SleepUntil(deadline))
-        else -> giveUp(queue)
-    }
+private fun SinkCore.deadlinePassed(queue: QueueView, now: ComparableTimeMark): Next = when {
+    phase is Phase.Dead || order == Order.None -> Next(this, Todo.Done)
+    isOver(now) -> giveUp(queue)
+    else -> Next(this, Todo.Done).watching()
 }
 
 /** Loses what an [order] that is out of time covers. A call that runs is left to a close, but not to a removal. */
@@ -326,14 +336,16 @@ private fun SinkCore.giveUp(queue: QueueView): Next {
     return (if (hasQueued) next.losingQueued(DropCause.CLOSED) else next).losing(inHand, DropCause.CLOSED)
 }
 
-private val Order.deadline: ComparableTimeMark?
-    get() = when (this) {
+/** When [giveUp] is due; null without an [order]. */
+private val SinkCore.deadline: ComparableTimeMark?
+    get() = when (order) {
         Order.None -> null
-        is Order.Close -> by
-        is Order.Remove -> by
+        is Order.Close -> order.by
+        is Order.Remove ->
+            if (phase is Phase.Calling.Closing && phase.since >= order.by) phase.since + LATE_CLOSE_GRACE else order.by
     }
 
-private fun Order.isOver(now: ComparableTimeMark): Boolean = deadline.let { it != null && now >= it }
+private fun SinkCore.isOver(now: ComparableTimeMark): Boolean = deadline.let { it != null && now >= it }
 
 /** Whether the entry at [position] is to be written before this is carried out, and lost if it is not in time. */
 private fun Order.covers(position: Long): Boolean = when (this) {
@@ -349,6 +361,8 @@ private fun SinkCore.wakeUp(queue: QueueView): Todo = when (phase) {
 }
 
 private fun QueueView.emptied(): QueueView = copy(oldest = null)
+
+private fun Next.watching(): Next = core.deadline?.let { copy(todo = Todo.Watch(it, todo)) } ?: this
 
 private fun Next.losing(entries: List<LogEntry>, cause: DropCause): Next =
     if (entries.isEmpty()) this else copy(todo = Todo.Lose(entries, cause, todo))

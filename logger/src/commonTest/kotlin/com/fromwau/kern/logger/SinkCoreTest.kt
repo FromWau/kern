@@ -13,6 +13,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TestTimeSource
+import kotlin.time.TimeMark
 
 private data object Offline : ResultError
 
@@ -65,6 +66,13 @@ class SinkCoreTest {
 
         fun closing(): Call.Close = assertIs<Todo.Close>(ask()).call
 
+        /** Begins the close of a removed sink whose time is over. */
+        fun closingLate(): Call.Close {
+            val watch = assertIs<Todo.Watch>(ask())
+            assertEquals(clock.markNow() + LATE_CLOSE_GRACE, watch.mark)
+            return assertIs<Todo.Close>(watch.then).call
+        }
+
         /** Has the sink close, which ends with [result]. */
         fun closed(result: EmptyResult<SinkError> = written) {
             val _ = closeWithin(5.seconds)
@@ -79,6 +87,8 @@ class SinkCoreTest {
         is Todo.Lose -> then.losesQueued()
         else -> false
     }
+
+    private fun watch(time: Duration, then: Todo) = Todo.Watch(clock.markNow() + time, then)
 
     private fun lost(call: Call.Write, cause: DropCause, then: Todo) = Todo.Lose(call.batch.entries, cause, then)
 
@@ -313,7 +323,7 @@ class SinkCoreTest {
     fun `a close writes what is queued first and then closes once`() {
         val sink = Sink()
         sink.log()
-        assertEquals(Todo.WakeWorker, sink.closeWithin(5.seconds))
+        assertEquals(watch(5.seconds, Todo.WakeWorker), sink.closeWithin(5.seconds))
         assertEquals(Todo.Take, sink.ask())
         val write = assertIs<Todo.Write>(sink.tell(Action.Took(sink.take()))).call
 
@@ -337,7 +347,7 @@ class SinkCoreTest {
     fun `a close does not wait for entries logged after it`() {
         val sink = Sink()
         val write = sink.writing()
-        assertEquals(Todo.Done, sink.closeWithin(5.seconds))
+        assertEquals(watch(5.seconds, Todo.Done), sink.closeWithin(5.seconds))
         sink.log()
 
         val close = assertIs<Todo.Close>(sink.returned(write, written)).call
@@ -361,7 +371,7 @@ class SinkCoreTest {
         val _ = sink.closeWithin(5.seconds)
         val close = sink.closing()
 
-        assertEquals(Todo.Done, sink.closeWithin(5.seconds))
+        assertEquals(watch(5.seconds, Todo.Done), sink.closeWithin(5.seconds))
 
         assertEquals(Todo.Sleep, sink.returned(close, offline))
         assertEquals(closed(offline), sink.core)
@@ -373,7 +383,7 @@ class SinkCoreTest {
         val _ = sink.closeWithin(5.seconds)
         val first = sink.closing()
         sink.log()
-        assertEquals(Todo.Done, sink.closeWithin(5.seconds))
+        assertEquals(watch(5.seconds, Todo.Done), sink.closeWithin(5.seconds))
 
         assertEquals(Todo.Take, sink.returned(first, written))
         assertEquals(Phase.Between.Closed(written), sink.core.phase)
@@ -412,7 +422,7 @@ class SinkCoreTest {
         val _ = sink.returned(sink.writing(), offline)
         clock += 1.seconds
         val _ = sink.returned(assertIs<Todo.Write>(sink.ask()).call, offline)
-        assertEquals(Todo.WakeWorker, sink.closeWithin(60.seconds))
+        assertEquals(watch(60.seconds, Todo.WakeWorker), sink.closeWithin(60.seconds))
 
         repeat(3) {
             val call = assertIs<Todo.Write>(sink.ask()).call
@@ -477,22 +487,6 @@ class SinkCoreTest {
     }
 
     @Test
-    fun `a close that gives up before the worker says what it took loses that and closes`() {
-        val sink = Sink()
-        sink.log()
-        val _ = sink.closeWithin(1.seconds)
-        assertEquals(Todo.Take, sink.ask())
-        val batch = sink.take()
-        clock += 1.seconds
-        assertEquals(Todo.WakeWorker, sink.tell(Action.DeadlinePassed))
-
-        val lost = assertIs<Todo.Lose>(sink.tell(Action.Took(batch)))
-
-        assertEquals(Todo.Lose(batch.entries, DropCause.CLOSED, lost.then), lost)
-        val _ = assertIs<Todo.Close>(lost.then)
-    }
-
-    @Test
     fun `a close that gives up during the backoff loses the batch and what is behind it`() {
         val sink = Sink(retry)
         val write = sink.writing()
@@ -539,6 +533,17 @@ class SinkCoreTest {
     }
 
     @Test
+    fun `a close that gives up before the worker asks leaves it nothing to take`() {
+        val sink = Sink()
+        sink.log()
+        val _ = sink.closeWithin(1.seconds)
+        clock += 1.seconds
+        assertEquals(Todo.LoseQueued(DropCause.CLOSED, Todo.WakeWorker), sink.tell(Action.DeadlinePassed))
+
+        assertEquals(Todo.Sleep, sink.returned(sink.closing(), written))
+    }
+
+    @Test
     fun `the shorter of two closes gives up for both`() {
         val sink = Sink()
         sink.log()
@@ -557,7 +562,7 @@ class SinkCoreTest {
         sink.log()
         val _ = sink.closeWithin(5.seconds)
 
-        assertEquals(Todo.SleepUntil(clock.markNow() + 5.seconds), sink.tell(Action.DeadlinePassed))
+        assertEquals(watch(5.seconds, Todo.Done), sink.tell(Action.DeadlinePassed))
 
         val again = assertIs<Todo.Write>(sink.returned(write, offline)).call
         assertEquals(Todo.Take, sink.returned(again, written))
@@ -581,7 +586,7 @@ class SinkCoreTest {
     fun `a removed sink writes all it holds and closes and is dead`() {
         val sink = Sink()
         sink.log(2)
-        assertEquals(Todo.WakeWorker, sink.removeWithin(5.seconds))
+        assertEquals(watch(5.seconds, Todo.WakeWorker), sink.removeWithin(5.seconds))
         assertEquals(Todo.Take, sink.ask())
         val first = assertIs<Todo.Write>(sink.tell(Action.Took(sink.take()))).call
         assertEquals(Todo.Take, sink.returned(first, written))
@@ -598,7 +603,7 @@ class SinkCoreTest {
         val sink = Sink()
         sink.closed(offline)
 
-        assertEquals(Todo.WakeWorker, sink.removeWithin(5.seconds))
+        assertEquals(watch(5.seconds, Todo.WakeWorker), sink.removeWithin(5.seconds))
 
         assertEquals(Todo.End, sink.ask())
         assertEquals(Phase.Dead.Closed(offline), sink.core.phase)
@@ -610,7 +615,7 @@ class SinkCoreTest {
         val _ = sink.closeWithin(5.seconds)
         val close = sink.closing()
         sink.log()
-        assertEquals(Todo.Done, sink.removeWithin(5.seconds))
+        assertEquals(watch(5.seconds, Todo.Done), sink.removeWithin(5.seconds))
 
         assertEquals(Todo.Take, sink.returned(close, written))
         val write = assertIs<Todo.Write>(sink.tell(Action.Took(sink.take()))).call
@@ -634,7 +639,7 @@ class SinkCoreTest {
         val sink = Sink(SinkFailure.Retry(60.seconds))
         val _ = sink.returned(sink.writing(), offline)
         sink.log()
-        assertEquals(Todo.WakeWorker, sink.removeWithin(5.seconds))
+        assertEquals(watch(5.seconds, Todo.WakeWorker), sink.removeWithin(5.seconds))
         val deadline = clock.markNow() + 5.seconds
 
         val call = assertIs<Todo.Write>(sink.ask()).call
@@ -645,7 +650,7 @@ class SinkCoreTest {
             lost(call, DropCause.CLOSED, Todo.LoseQueued(DropCause.CLOSED, Todo.WakeWorker)),
             sink.tell(Action.DeadlinePassed),
         )
-        assertEquals(Todo.End, sink.returned(sink.closing(), written))
+        assertEquals(Todo.End, sink.returned(sink.closingLate(), written))
         assertEquals(Phase.Dead.Closed(written), sink.core.phase)
     }
 
@@ -654,7 +659,7 @@ class SinkCoreTest {
         val sink = Sink()
         val write = sink.writing(size = 2)
         sink.log()
-        assertEquals(Todo.Done, sink.removeWithin(5.seconds))
+        assertEquals(watch(5.seconds, Todo.Done), sink.removeWithin(5.seconds))
         clock += 5.seconds
 
         assertEquals(
@@ -699,26 +704,101 @@ class SinkCoreTest {
         val _ = sink.removeWithin(5.seconds)
         clock += 5.seconds
 
-        val close = assertIs<Todo.Close>(sink.returned(write, written)).call
+        val watch = assertIs<Todo.Watch>(sink.returned(write, written))
+        val close = assertIs<Todo.Close>(watch.then).call
 
-        assertEquals(Todo.Done, sink.tell(Action.DeadlinePassed))
-        assertEquals(Phase.Dead.LetGo(close), sink.core.phase)
+        assertEquals(watch(LATE_CLOSE_GRACE, Todo.Done), sink.tell(Action.DeadlinePassed))
+        assertEquals(Todo.End, sink.returned(close, written))
+        assertEquals(Phase.Dead.Closed(written), sink.core.phase)
+    }
+
+    /** Follows [todo] and nothing else for a sink that hangs in its close, up to when nothing is left to watch. */
+    private fun Sink.followWhileCloseHangs(todo: Todo) {
+        val watches = mutableListOf<TimeMark>()
+
+        fun follow(todo: Todo) {
+            when (todo) {
+                is Todo.Watch -> {
+                    watches += todo.mark
+                    follow(todo.then)
+                }
+                is Todo.Lose -> follow(todo.then)
+                is Todo.LoseQueued -> follow(todo.then)
+                Todo.WakeWorker -> follow(ask())
+                else -> Unit
+            }
+        }
+        follow(todo)
+        // More rounds than any order of these watches needs.
+        repeat(10) {
+            val next = watches.minByOrNull { -it.elapsedNow() } ?: return
+            watches -= next
+            clock += maxOf(-next.elapsedNow(), Duration.ZERO)
+            follow(tell(Action.DeadlinePassed))
+        }
     }
 
     @Test
-    fun `a batch taken as a removal gives up is lost`() {
+    fun `a removal without time of an idle sink lets go of a close that hangs`() {
         val sink = Sink()
-        sink.log()
+        val start = clock.markNow()
+
+        sink.followWhileCloseHangs(sink.removeWithin(Duration.ZERO))
+
+        val _ = assertIs<Call.Close>(assertIs<Phase.Dead.LetGo>(sink.core.phase).call)
+        assertEquals(LATE_CLOSE_GRACE, start.elapsedNow())
+    }
+
+    @Test
+    fun `a removal that gave up during the backoff lets go of a close that hangs`() {
+        val sink = Sink(SinkFailure.Retry(60.seconds))
+        val _ = sink.returned(sink.writing(), offline)
+        val start = clock.markNow()
+        val watch = assertIs<Todo.Watch>(sink.removeWithin(5.seconds))
+        val again = assertIs<Todo.Write>(sink.ask()).call
+        val _ = sink.returned(again, offline)
+
+        sink.followWhileCloseHangs(watch.copy(then = Todo.Done))
+
+        val _ = assertIs<Call.Close>(assertIs<Phase.Dead.LetGo>(sink.core.phase).call)
+        assertEquals(5.seconds + LATE_CLOSE_GRACE, start.elapsedNow())
+    }
+
+    @Test
+    fun `a close that begins as a write returns after the deadline is let go of when it hangs`() {
+        val sink = Sink()
+        val write = sink.writing()
         val _ = sink.removeWithin(5.seconds)
-        assertEquals(Todo.Take, sink.ask())
-        val batch = sink.take()
-        clock += 5.seconds
-        assertEquals(Todo.WakeWorker, sink.tell(Action.DeadlinePassed))
+        clock += 6.seconds
+        val start = clock.markNow()
 
-        val lost = assertIs<Todo.Lose>(sink.tell(Action.Took(batch)))
+        sink.followWhileCloseHangs(sink.returned(write, written))
 
-        assertEquals(Todo.Lose(batch.entries, DropCause.CLOSED, lost.then), lost)
-        val _ = assertIs<Todo.Close>(lost.then)
+        val _ = assertIs<Call.Close>(assertIs<Phase.Dead.LetGo>(sink.core.phase).call)
+        assertEquals(LATE_CLOSE_GRACE, start.elapsedNow())
+    }
+
+    @Test
+    fun `a close that began in time is let go of at the deadline of the removal`() {
+        val sink = Sink()
+        val start = clock.markNow()
+
+        sink.followWhileCloseHangs(sink.removeWithin(5.seconds))
+
+        val _ = assertIs<Call.Close>(assertIs<Phase.Dead.LetGo>(sink.core.phase).call)
+        assertEquals(5.seconds, start.elapsedNow())
+    }
+
+    @Test
+    fun `a late close that returns within its grace ends the sink as closed`() {
+        val sink = Sink()
+        assertEquals(Todo.WakeWorker, sink.removeWithin(Duration.ZERO))
+        val close = sink.closingLate()
+        clock += LATE_CLOSE_GRACE - 1.milliseconds
+        assertEquals(watch(1.milliseconds, Todo.Done), sink.tell(Action.DeadlinePassed))
+
+        assertEquals(Todo.End, sink.returned(close, offline))
+        assertEquals(Phase.Dead.Closed(offline), sink.core.phase)
     }
 
     @Test
@@ -729,7 +809,7 @@ class SinkCoreTest {
         val _ = sink.removeWithin(5.seconds)
         clock += 1.seconds
 
-        assertEquals(Todo.SleepUntil(clock.markNow() + 4.seconds), sink.tell(Action.DeadlinePassed))
+        assertEquals(watch(4.seconds, Todo.Done), sink.tell(Action.DeadlinePassed))
         assertEquals(write, assertIs<Phase.Calling>(sink.core.phase).call)
     }
 
