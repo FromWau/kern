@@ -220,6 +220,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     shows, and the warning line, `flush` and `close` all read it. Gone: the split of a close into gave up and timed
     out, the counts since the last report, and losses remembered for sinks removed earlier (reported once as they
     close). Inside, one counter per cause that needs no memory to bump; the map is built when someone reads it.
+  - **A4: it stays** (owner, 2026-12-28: "keep a http sink"). kern ships no HTTP sink and has no Ktor dependency;
+    `SuspendingSink` is the hook for one. Open as A4b: whether a blocking `flush` on JS still starts sends.
   - [ ] A4 `SuspendingSink` out of the core: 500 to 600. A5 close extras (`idle`, closes from inside a sink, joined
     requests, `once`): 400 to 500. A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
     starts sends on JS: 300. A8 gap entries made simple: 600. A9 `fields` without waits across threads: 180.
