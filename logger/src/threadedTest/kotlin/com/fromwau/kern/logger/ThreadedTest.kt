@@ -1224,7 +1224,7 @@ class ThreadedTest {
         assertEquals(1, sink.closes)
         assertEquals(listOf("entry 0"), sink.messages)
         assertEquals(SinkState.Done.Abandoned, installed.state.value)
-        assertEquals(SinkHealth(dropped = 3), installed.health.value)
+        assertEquals(SinkHealth(droppedBy = mapOf(DropCause.CLOSED to 3)), installed.health.value)
         assertEquals(0, installed.queued)
         assertEquals(Err(CloseError(mapOf("hung" to listOf(SinkError.Lost(3))))), logger.awaitClosed(5.seconds))
     }
@@ -1242,7 +1242,7 @@ class ThreadedTest {
         release.open()
         eventually { sink.closes == 1 }
 
-        assertEquals(SinkHealth(dropped = 3), installed.health.value)
+        assertEquals(SinkHealth(droppedBy = mapOf(DropCause.CLOSED to 3)), installed.health.value)
         assertEquals(emptyList(), reports.filter { it.contains("failed") })
         assertEquals(Err(CloseError(mapOf("hung" to listOf(SinkError.Lost(3))))), logger.awaitClosed(5.seconds))
     }

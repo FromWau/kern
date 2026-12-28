@@ -149,7 +149,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     nothing changes. A `Retry` backoff is idle. Built.
   - [x] Q3. A sink stuck in one call shows. **A** (2026-12-28): `InstalledSink.busyFor`, not in `health`, which would
     then change with every write. Built.
-  - [ ] Q4. Losses by cause, such as `droppedBy`, beside the one total.
+  - [x] Q4. Losses by cause. **A** (2026-12-28): `SinkHealth.droppedBy`, a count for each `DropCause`; `dropped` is
+    their sum. Built.
   - [ ] Q5. A filter that runs before the queue, so skipped entries take up no room (an audit sink kept 129 of 160).
   - [ ] Q6. Standard error coloured on a JVM terminal under `AUTO`, at least on Linux.
   - [ ] Q7. What goes out first when a web page closes, and how to hand it to `sendBeacon`.

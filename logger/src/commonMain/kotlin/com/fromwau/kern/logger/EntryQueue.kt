@@ -183,6 +183,14 @@ internal class EntryQueue(
     private var isStuck = false
 
     private var droppedCount = 0L
+    private var droppedAtEnd = 0L
+
+    /**
+     * How many of what [takeDropped] last took were dropped because the queue has ended, not because it was full. For
+     * its caller alone; beside its result, as an object for both could fail on a full heap.
+     */
+    var takenAtEnd = 0L
+        private set
 
     // Kept, as each read of the constants makes a new one, which a full heap fails.
     private val distantFuture = Instant.DISTANT_FUTURE
@@ -370,6 +378,8 @@ internal class EntryQueue(
             // Before the fields, as nothing may fail once one of them has changed.
             hasDropped.store(false)
             droppedCount = 0
+            takenAtEnd = droppedAtEnd
+            droppedAtEnd = 0
             droppedFrom = distantFuture
             droppedTo = distantPast
             dropped
@@ -438,6 +448,7 @@ internal class EntryQueue(
     /** Drops [entry] because the queue has ended, which whoever ended it reports. */
     private fun dropAtEnd(entry: LogEntry): Offered.Outcome {
         val _ = countDropped(entry)
+        droppedAtEnd++
         return Offered.Outcome.DroppedAtEnd
     }
 

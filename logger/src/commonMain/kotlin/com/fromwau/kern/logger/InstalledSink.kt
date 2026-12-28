@@ -415,7 +415,7 @@ public class InstalledSink internal constructor(
             val _ = lifeLock.withLock { (life as? Life.Running)?.let { moveTo(it.withCall(null)) } }
             return lock.withLock {
                 retryWaiting = null
-                settleOrLose()
+                settleOrLose(DropCause.OTHER)
             }
         }
 
@@ -734,10 +734,15 @@ public class InstalledSink internal constructor(
 
     /** Whether [foldOverflow] has something to move, read without [lock] since every write asks. */
     private val hasUnfolded: Boolean
-        get() = queue.hasDropped.load() || hasFailedCalls || notInHealth.load() != 0L
+        get() = queue.hasDropped.load() || hasFailedCalls || isHealthBehind
 
-    /** How many of the entries counted as dropped [SinkHealth.dropped] does not show yet. Written under [lock]. */
-    private val notInHealth = AtomicLong(0)
+    // How many of the entries counted as dropped health does not show yet, by cause. Written under lock.
+    private val fullNotInHealth = AtomicLong(0)
+    private val endedNotInHealth = AtomicLong(0)
+    private val callsNotInHealth = AtomicLong(0)
+
+    private val isHealthBehind: Boolean
+        get() = fullNotInHealth.load() != 0L || endedNotInHealth.load() != 0L || callsNotInHealth.load() != 0L
 
     private val hasFailedCalls: Boolean
         get() = failedCalls.load() != 0L || addedWithoutRoom() != foldedWithoutRoom
@@ -766,7 +771,7 @@ public class InstalledSink internal constructor(
             foldedWithoutRoom = inAllWithoutRoom
             countLost(count)
             gap = failed
-            notInHealth += count
+            callsNotInHealth += count
             showDropped()
         }
         if (isDone) owner.keepLateLoss(this)
@@ -831,7 +836,7 @@ public class InstalledSink internal constructor(
     internal fun droppedBySink(lost: Gap) {
         countLost(lost.count)
         lock.withLock { gap = lost.plus(gap) }
-        publishedHealth.update { it.copy(dropped = it.dropped + lost.count) }
+        publishedHealth.update { it.losing(lost.count, DropCause.OTHER) }
         if (isDone) owner.keepLateLoss(this)
         owner.reportFirstDrop(name) {
             LossReport(LoggerReport.Loss.LostBySink(lost.count), "lost ${entries(lost.count)} it had taken")
@@ -878,8 +883,7 @@ public class InstalledSink internal constructor(
         if (gapEntry == null) countLost(1)
         lock.withLock { gap = gapEntry?.gap?.plus(gap) ?: gap.plus(entry) }
         publishedHealth.update {
-            it.copy(
-                dropped = if (gapEntry == null) it.dropped + 1 else it.dropped,
+            it.losing(if (gapEntry == null) 1 else 0, DropCause.FAILED).copy(
                 failures = it.failures + 1,
                 lastError = error,
             )
@@ -1218,12 +1222,12 @@ public class InstalledSink internal constructor(
         val giveUp = lock.withLock {
             if (wait.isCutOff) return null
             val giveUp = GiveUp(queue.newest, abandons + 1, dropsBefore = droppedByClose)
-            queue.drain { countDropped(it, byClose = true) }
+            queue.drain { countDropped(it, DropCause.CLOSED, byClose = true) }
             abandons = giveUp.abandon
             wait.giveUp = giveUp
             retryWaiting?.let { batch ->
                 // Counted first, so where that fails it still waits for its retry.
-                countDropped(batch.entries.load(), byClose = true)
+                countDropped(batch.entries.load(), DropCause.CLOSED, byClose = true)
                 retryWaiting = null
                 queue.settle(batch)
                 takenFromRetry += batch
@@ -1276,7 +1280,7 @@ public class InstalledSink internal constructor(
         val isDraining = drainingDeadline() != null
         return lock.withLock {
             if (closeGaveUpSince(batch.abandonsBefore)) {
-                loseAll(batch, byClose = true)
+                loseAll(batch, DropCause.CLOSED, byClose = true)
                 true
             } else {
                 batch.retryAt = TimeSource.Monotonic.markNow() + nextPause(isDraining)
@@ -1396,7 +1400,7 @@ public class InstalledSink internal constructor(
         batch.beginTry()
         if (hasUnfolded) foldOverflow()
         if (droppingUntil?.hasNotPassedNow() == true || hasGivenUp()) {
-            loseAll(batch)
+            loseAll(batch, if (hasGivenUp()) DropCause.CLOSED else DropCause.FAILED)
             return true
         }
 
@@ -1459,7 +1463,7 @@ public class InstalledSink internal constructor(
             failedInARow.store(0)
             writesAnswered += 1
             val lost = batch.notTaken()
-            loseFailed(batch, lost)
+            loseFailed(batch, lost, DropCause.REJECTED)
             if (lost.size < batch.size) recovered()
             if (lost.isNotEmpty()) giveUpInSink(lost)
             return true
@@ -1473,7 +1477,7 @@ public class InstalledSink internal constructor(
                     }
                 is SinkFailure.Drop -> {
                     droppingUntil = TimeSource.Monotonic.markNow() + onFailure.backoff
-                    loseFailed(batch)
+                    loseFailed(batch, batch.entries.load(), DropCause.FAILED)
                 }
             }
         }
@@ -1482,8 +1486,8 @@ public class InstalledSink internal constructor(
     }
 
     /** Ends [batch] and loses [lost] of it, whose write failed: to a close, if one gave up on the queue meanwhile. */
-    private fun loseFailed(batch: Batch, lost: List<LogEntry> = batch.entries.load()) =
-        lose(batch, lost, byClose = lock.withLock { closeGaveUpSince(batch.abandonsBefore) })
+    private fun loseFailed(batch: Batch, lost: List<LogEntry>, cause: DropCause) =
+        lose(batch, lost, cause, byClose = lock.withLock { closeGaveUpSince(batch.abandonsBefore) })
 
     /**
      * Leaves in [batch] what the sink's transform makes of its entries. One it throws on is lost at once, as sending it
@@ -1514,6 +1518,7 @@ public class InstalledSink internal constructor(
             if (queue.unsettledBatch !== batch) return false
             countDropped(
                 lost,
+                DropCause.OTHER,
                 byClose = closeGaveUpSince(batch.abandonsBefore),
                 isReported = reportedAbandons > batch.abandonsBefore,
             )
@@ -1583,7 +1588,7 @@ public class InstalledSink internal constructor(
     /** A removed sink still failing past its deadline: [batch] and everything queued behind it are dropped. */
     private fun giveUp(batch: Batch) {
         gaveUpOn = lifeLock.withLock { (life as? Life.Running.Draining)?.removal ?: -1 }
-        loseAll(batch)
+        loseAll(batch, DropCause.CLOSED)
     }
 
     /** The removal's give-up deadline while the sink is Draining, else null. */
@@ -1666,7 +1671,7 @@ public class InstalledSink internal constructor(
             val taken = lock.withLock {
                 retryWaiting?.let { takenFromRetry += it }
                 retryWaiting = null
-                settleOrLose()
+                settleOrLose(DropCause.CLOSED)
             }
             val lost = taken + queue.end()
             signalProgress()
@@ -1835,7 +1840,7 @@ public class InstalledSink internal constructor(
     private fun loseToClose(batch: Batch): Boolean = lock.withLock {
         if (!closeGaveUpSince(batch.abandonsBefore)) return false
         // The stall watch may have settled and counted it.
-        if (queue.unsettledBatch === batch) loseAll(batch, byClose = true)
+        if (queue.unsettledBatch === batch) loseAll(batch, DropCause.CLOSED, byClose = true)
         batch.isLostToClose = true
         true
     }
@@ -1991,22 +1996,30 @@ public class InstalledSink internal constructor(
             val before = gap
             val grown = queue.takeDropped(before)
             if (grown != null) {
+                val atEnd = queue.takenAtEnd
                 gap = grown
-                notInHealth += grown.count - (before?.count ?: 0)
+                fullNotInHealth += grown.count - (before?.count ?: 0) - atEnd
+                endedNotInHealth += atEnd
             }
-            if (notInHealth.load() == 0L) return
+            if (!isHealthBehind) return
             afterOverflowTaken()
             showDropped()
         }
         val _ = owner.stillDropping(name)
     }
 
-    /** Guarded by [lock]: adds [notInHealth] to [SinkHealth.dropped]. Where that fails, the next fold does. */
+    /** Guarded by [lock]: adds to health what it does not show yet. Where that fails, the next fold does. */
     private fun showDropped() {
         owner.failAt?.invoke(Logger.Step.FOLDING)
-        val count = notInHealth.load()
-        publishedHealth.update { it.copy(dropped = it.dropped + count) }
-        notInHealth.store(0)
+        val full = fullNotInHealth.load()
+        val ended = endedNotInHealth.load()
+        val calls = callsNotInHealth.load()
+        publishedHealth.update {
+            it.losing(full, DropCause.QUEUE_FULL).losing(ended, DropCause.CLOSED).losing(calls, DropCause.OTHER)
+        }
+        fullNotInHealth.store(0)
+        endedNotInHealth.store(0)
+        callsNotInHealth.store(0)
     }
 
     /** [foldOverflow] for a caller of the app's, which must not get what fails here: the next one then moves it. */
@@ -2061,7 +2074,8 @@ public class InstalledSink internal constructor(
         "<error threw ${e.className}>"
     }
 
-    private fun loseAll(batch: Batch, byClose: Boolean = false) = lose(batch, batch.entries.load(), byClose)
+    private fun loseAll(batch: Batch, cause: DropCause, byClose: Boolean = false) =
+        lose(batch, batch.entries.load(), cause, byClose)
 
     /**
      * Counts [lost], entries of [batch], as dropped, as [countDropped] does, and settles the batch. A close that gave up
@@ -2070,11 +2084,12 @@ public class InstalledSink internal constructor(
     private fun lose(
         batch: Batch,
         lost: List<LogEntry>,
+        cause: DropCause,
         byClose: Boolean,
     ) {
         // Settled in the step that counts it, so a close reading both never counts a drop as dropped and as pending.
         lock.withLock {
-            countDropped(lost, byClose, isReported = byClose && reportedAbandons > batch.abandonsBefore)
+            countDropped(lost, cause, byClose, isReported = byClose && reportedAbandons > batch.abandonsBefore)
             settle(batch)
         }
         if (byClose) afterCloseDropCounted()
@@ -2085,12 +2100,17 @@ public class InstalledSink internal constructor(
      * pending, and every later close as lost. The next flush reports them unless that close returned its result, or,
      * with [isReported], has done so already.
      */
-    private fun countDropped(entries: List<LogEntry>, byClose: Boolean, isReported: Boolean = false) {
+    private fun countDropped(
+        entries: List<LogEntry>,
+        cause: DropCause,
+        byClose: Boolean,
+        isReported: Boolean = false,
+    ) {
         if (entries.isEmpty()) return
         owner.failAt?.invoke(Logger.Step.COUNTING)
         // What may fail for want of memory comes first, so counting again after that counts nothing twice.
         val grown = entries.fold(gap) { gap, entry -> gap.plus(entry) }
-        publishedHealth.update { it.copy(dropped = it.dropped + entries.size) }
+        publishedHealth.update { it.losing(entries.size.toLong(), cause) }
         gap = grown
         if (byClose) droppedByClose += entries.size else lostSinceAdded += entries.size.toLong()
         if (!isReported) lostSinceReport += entries.size.toLong()
@@ -2105,10 +2125,10 @@ public class InstalledSink internal constructor(
      * Guarded by [lock]: ends what the worker took last, whose sink is called no more for it. Returns how many entries
      * are lost by it.
      */
-    private fun settleOrLose(): Int {
+    private fun settleOrLose(cause: DropCause): Int {
         val batch = queue.unsettledBatch ?: return 0
         val lost = batch.notTaken()
-        lose(batch, lost, byClose = false)
+        lose(batch, lost, cause, byClose = false)
         return lost.size
     }
 

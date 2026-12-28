@@ -122,6 +122,7 @@ fails.
 | field          | what it holds                                                                 |
 |----------------|-------------------------------------------------------------------------------|
 | `dropped`      | entries the sink never got, for any of the reasons below                      |
+| `droppedBy`    | the same count split by `DropCause`; a cause that lost none is not in it       |
 | `failures`     | writes that failed, retries included, and closes that failed                  |
 | `failingSince` | when the current run of failures began; null once a write succeeds again      |
 | `lastError`    | the most recent `SinkError`, kept after the sink recovers                     |
@@ -130,20 +131,29 @@ While the logger cannot start what writes to a sink, as where no thread can be h
 `lastError` is a `Dropped` with a `Thrown` that says why. The entries wait, and once it runs both go back to what they
 were.
 
-An entry counts as `dropped` when one of these loses it:
+An entry counts as `dropped` when one of these loses it. `droppedBy` says how many each cause did:
 
-- a full queue,
-- a `Drop` failure or its backoff,
-- a call the sink [rejected](your-own-sink.md#what-a-server-refuses),
-- a close that gave up,
-- a removed sink that was [abandoned](your-own-sink.md#a-write-that-hangs), or gave up under `Retry`,
+| `DropCause`  | what lost the entry                                                                    | what helps |
+|--------------|----------------------------------------------------------------------------------------|------------|
+| `QUEUE_FULL` | a full queue                                                                           | more `capacity`, a faster sink or a higher level |
+| `FAILED`     | a `Drop` failure or its backoff; Node.js, when it [took a console line and then could not write it](shutdown.md#console-lines-on-nodejs) | `lastError` says why; `Retry` keeps the entries |
+| `REJECTED`   | a call the sink [rejected](your-own-sink.md#what-a-server-refuses)                     | other data |
+| `CLOSED`     | a close that gave up; a removed sink that was [abandoned](your-own-sink.md#a-write-that-hangs), or gave up under `Retry`; a log call to a sink closed for good | more time for the close |
+| `OTHER`      | the rare ones below                                                                    |            |
+
+```kotlin
+val full = installed.health.value.droppedBy[DropCause.QUEUE_FULL] ?: 0
+```
+
+`onFailure` does not apply to a line Node.js could not write, so `Retry` does not send it again.
+
+`OTHER` counts:
+
 - a [function for the sink's entries](../README.md#changing-or-skipping-entries) that threw,
 - a log call that found [the stack or the memory full](full-memory.md) before it queued the entry,
 - a sink's worker that failed between two calls into the sink, for want of memory for example, which costs it the
   entries it had just taken,
-- a `FileSink` that could not write a line of a deleted log file again,
-- Node.js, when it [took a console line and then could not write it](shutdown.md#console-lines-on-nodejs). `onFailure`
-  does not apply to that line, so `Retry` does not send it again.
+- a `FileSink` that could not write a line of a deleted log file again.
 
 `health` belongs to one `InstalledSink` and starts at zero for a new one, so a reload that builds its sinks anew
 starts a fresh count. A flush and a close sum every sink of a name, removed ones included, as
