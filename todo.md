@@ -226,9 +226,11 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     entries as still queued, and `awaitFlushed` and `awaitClosed` wait for them.
   - [ ] A4 `SuspendingSink` out of the core: 500 to 600. A5 close extras (`idle`, closes from inside a sink, joined
     requests, `once`): 400 to 500. **A5a: A** (owner, 2026-12-28): `idle` goes from all six calls; one timeout
-    per call, and a slow sink is closed first by its own `close(timeout)`, which stays. **A5b: A** (owner, same day): a
-    `flush` or `close` from inside a sink's own call still reports that sink as pending at once, by the one mark per
-    thread; the sets of callers carried through closes go, so a ring of sinks that close the logger ends by timeout. A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
+    per call, and a slow sink is closed first by its own `close(timeout)`, which stays. **A5b: refused** (owner, same day, replacing a first
+    answer that kept today's rule): a `flush`, `close`, `awaitFlushed` or `awaitClosed` called from inside a sink's
+    `write`, `close()` or function returns a typed error at once and closes nothing; one mark per thread tells. A
+    sink is a destination, and closing is the program's call. So no ring of sinks can form, and the sets of callers
+    carried through closes go. Logging from a sink stays as it is. A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
     starts sends on JS: 300. A8 gap entries made simple: 600. A9 `fields` without waits across threads: 180.
     A10 `Rejected(entries)`: 150. A11 `holdUntilConfigured`: 200.
   - On P1 to P6: the close, the batch in hand and the life are one state, not three, since keeping them apart keeps
