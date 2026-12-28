@@ -196,6 +196,10 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   for the owner to decide, lines as its own estimates:
   - [ ] A1 going on after a full stack or heap: 1,500 to 1,900 lines, 100 to 294 tests, 47% of the JVM test time,
     `failAt` at 35 places in main code. No logger it read promises this (Logback, Log4j2, Kermit, Napier, Rust, Go).
+    Owner (2026-12-28): a log call that runs out of stack or memory drops its line, nothing is thrown, and the next
+    call that has room works again. So no pass through of the VM's error, and no more than that either: what the
+    machinery adds beyond it (exact counts of such losses, a worker replaced halfway, all classes loaded ahead of
+    the first use) is open, asked as A1b.
   - [ ] A2 the life of a removed sink (drain in the background, add back with its queue, abandon, stall watch): 900
     to 1,200 lines.
   - [ ] A3 exact loss books (drops by cause, pending against lost per close, tables by name): 600 to 800 lines.
