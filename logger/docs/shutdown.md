@@ -273,7 +273,8 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
 - Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 - A [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) cannot be waited for. Both calls start its send before
   they return, with `Duration.ZERO` too, unless one is under way already. That one send takes the oldest entries, up to
-  the sink's `batch`, so with more than that queued the last lines are not in it. They report what is not sent by then
+  the sink's `batch`, so with more than that queued the last lines are not in it. Only a send that ends without waiting
+  is followed by the next at once, which [a web page that closes](#a-web-page-that-closes) can use. They report what is not sent by then
   as not written. After `close` it goes on sending in the background until `timeout` is over. Then what is left is
   dropped and counted: the next flush reports it, and every later close as `Lost`. The warning about it goes out with
   the next entry. So a server that never answers keeps Node running no longer than that and the one call still under
@@ -284,6 +285,37 @@ again for up to `timeout`.
 Without either, it can lose what a sink failed to write: the backoff of a `Retry` sink does not keep the program
 running, so the failed entries and those queued behind them go with it, without a report. Entries a `SuspendingSink`
 still gathers and a send under way do keep it running.
+
+### A web page that closes
+
+Nothing in a page runs once it is closed, so a request that waits for its answer may never leave. Hand the entries to
+`navigator.sendBeacon` instead, which takes the data at once and sends it after the page is gone. As it does not wait,
+one `flush()` brings it the whole queue, batch by batch, oldest first:
+
+```kotlin
+private var isLeaving = false
+
+val remote = SuspendingSink("remote") { entries, _ ->
+    when {
+        !isLeaving -> post(entries)
+        beacon(entries.filter { it.level >= LogLevel.WARN }) -> Ok(Unit)
+        else -> Err(SinkError.Dropped(BeaconFull))   // your own ResultError
+    }
+}
+
+// from the page's visibilitychange event, when document.visibilityState is "hidden"
+fun onHidden() {
+    isLeaving = true
+    val _ = Log.flush()
+    isLeaving = false
+}
+```
+
+- `beacon` is your call to `navigator.sendBeacon`, which returns false when it takes no more.
+- **All beacons together take 64 KiB.** The oldest go first, so without the filter many small lines can leave no room
+  for the crash at the end.
+- **A request already under way blocks the rest.** A flush starts no second call beside it, so what waits behind it goes
+  out only if the page lives on.
 
 ### Console lines on Node.js
 
