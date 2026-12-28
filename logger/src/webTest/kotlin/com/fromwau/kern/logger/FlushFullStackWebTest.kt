@@ -82,11 +82,21 @@ class FlushFullStackWebTest {
         return Closed(paused, sink)
     }
 
+    // Two tests, so that each fits Mocha's two seconds on a slow machine too.
     @Test
-    fun `a close that found too little stack changes nothing`() = runTest {
+    fun `a close that found far too little stack changes nothing`() = runTest {
+        assertNothingChangesWithLess(150, 210, 230)
+    }
+
+    @Test
+    fun `a close that found a little too little stack changes nothing`() = runTest {
+        assertNothingChangesWithLess(250, 270, 290)
+    }
+
+    private suspend fun assertNothingChangesWithLess(vararg rooms: Int) {
         closedWithLess(400, 1.milliseconds).logger.removeAll()
 
-        val closed = listOf(150, 210, 230, 250, 270, 290).map { closedWithLess(it, 100.milliseconds) }
+        val closed = rooms.map { closedWithLess(it, 100.milliseconds) }
         waitFor(200.milliseconds)
 
         val sinks = closed.map { it.logger.sinks.value.single() }
