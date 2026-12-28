@@ -10,7 +10,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
-/** The program [StreamProbesJvmTest] starts: writes to the file in its argument which streams are terminals. */
+/**
+ * The program [StreamProbesJvmTest] starts: writes to the file in its argument which streams are terminals, and after a
+ * `;` which are by the C library alone, where it may be called.
+ */
 object StreamProbesChild {
     @JvmStatic
     fun main(args: Array<String>) {
@@ -22,7 +25,8 @@ object StreamProbesChild {
             "ansi".takeIf { terminal.ansi },
             "errAnsi".takeIf { terminal.errAnsi },
         )
-        File(args.single()).writeText(seen.joinToString(" "))
+        val asked = listOf("in", "out", "err").filterIndexed { descriptor, _ -> isatty(descriptor) == true }
+        File(args.single()).writeText("${seen.joinToString(" ")};${asked.joinToString(" ")}")
     }
 }
 
@@ -49,7 +53,10 @@ class StreamProbesJvmTest {
         }
     }
 
-    private fun assertEachStreamAsked(jvmArgs: List<String> = emptyList()) {
+    private fun assertEachStreamAsked(
+        jvmArgs: List<String> = emptyList(),
+        callsIsatty: Boolean = false,
+    ) {
         val expected = mapOf(
             "" to "in out err ansi errAnsi",
             "2>/dev/null" to "in out ansi",
@@ -60,7 +67,8 @@ class StreamProbesJvmTest {
         )
         for ((val redirection = key, val streams = value) in expected) {
             (val seen = first, val shown = second) = seenWith(redirection, jvmArgs)
-            assertEquals(streams, seen, "with: $redirection")
+            val asked = if (callsIsatty) streams.split(" ").filter { it in listOf("in", "out", "err") } else emptyList()
+            assertEquals("$streams;${asked.joinToString(" ")}", seen, "with: $redirection")
             assertFalse("WARNING" in shown, shown)
         }
     }
@@ -75,7 +83,7 @@ class StreamProbesJvmTest {
     fun `with native access each stream is asked on its own on macOS too`() {
         if (hostOs == HostOs.Windows) return println("skipped: Windows has no script")
         if (Runtime.version().feature() < 22) return println("skipped: the JDK cannot call isatty before 22")
-        assertEachStreamAsked(jvmArgs = listOf("--enable-native-access=ALL-UNNAMED"))
+        assertEachStreamAsked(jvmArgs = listOf("--enable-native-access=ALL-UNNAMED"), callsIsatty = true)
     }
 
     @Test
