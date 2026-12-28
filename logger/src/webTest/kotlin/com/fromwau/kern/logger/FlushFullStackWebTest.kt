@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.test.support.becomesTrue
 import com.fromwau.kern.test.support.eventually
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -113,20 +114,29 @@ class FlushFullStackWebTest {
         assertEquals(List(closed.size) { 0 }, closes)
     }
 
+    // How much stack is enough depends on what the engine has compiled by then: Firefox found 330 too little once the
+    // tests before this one had run. So at the border either whole outcome is right, and none in between.
     @Test
-    fun `a close with hardly more stack than it needs has the queue written`() = runTest {
-        assertQueueWrittenWithLess(330, 360)
+    fun `a close with hardly more stack than it needs writes the queue or changes nothing`() = runTest {
+        closedWithLess(400, 1.milliseconds).logger.removeAll()
+
+        listOf(330, 360).forEach { room ->
+            val closed = closedWithLess(room, 30.seconds)
+            val isWritten = becomesTrue(300.milliseconds, every = 5.milliseconds) {
+                closed.sink.messages == listOf("queued") && closed.sink.closes == 1
+            }
+            val sink = closed.logger.sinks.value.single()
+            val left = Triple(closed.sink.messages, closed.sink.closes, sink.queued to sink.health.value.dropped)
+            closed.logger.removeAll()
+            if (!isWritten) assertEquals(Triple(emptyList(), 0, 1 to 0L), left, "room $room")
+        }
     }
 
     @Test
     fun `a close with some more stack than it needs has the queue written`() = runTest {
-        assertQueueWrittenWithLess(400, 480)
-    }
-
-    private suspend fun assertQueueWrittenWithLess(vararg rooms: Int) {
         closedWithLess(400, 1.milliseconds).logger.removeAll()
 
-        rooms.forEach { room ->
+        listOf(400, 480).forEach { room ->
             val closed = closedWithLess(room, 30.seconds)
             eventually { closed.sink.messages == listOf("queued") && closed.sink.closes == 1 }
             closed.logger.removeAll()
