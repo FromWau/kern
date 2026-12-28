@@ -6,15 +6,16 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * What the worker is doing with a sink, told apart from the next time even when a retry writes the same [batch]; null
- * for a close, a warning on its own or the wait for an earlier call. It may take several calls into the sink, each a
- * [step] with a time of its own: both are guarded by the sink's lifeLock.
+ * One thing the worker does with a sink, known by its identity. It may take several calls into the sink, each a [step]
+ * with a time of its own: both are guarded by the sink's lifeLock.
  */
 internal class SinkCall(
-    val batch: Batch?,
-    var step: Step,
+    step: Step,
     private val clock: TimeSource,
 ) {
+    var step: Step = step
+        private set
+
     var started: TimeMark = clock.markNow()
         private set
 

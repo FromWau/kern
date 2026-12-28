@@ -372,7 +372,7 @@ public class InstalledSink internal constructor(
          */
         override suspend fun begin(bed: Mailbox<Unit>): Boolean {
             if (predecessor == null || predecessor.isCompleted) return true
-            val call = SinkCall(batch = null, SinkCall.Step.WAIT, owner.callClock.load())
+            val call = SinkCall(SinkCall.Step.WAIT, owner.callClock.load())
             val _ = beginCall(call)
             predecessor.join()
             worker.requirePlace(bed)
@@ -1401,7 +1401,7 @@ public class InstalledSink internal constructor(
             return true
         }
 
-        val call = SinkCall(batch, writeStep, owner.callClock.load())
+        val call = SinkCall(writeStep, owner.callClock.load())
         if (!beginCall(call)) {
             // Let go of in a close between two tries, which counted it.
             if (batch.isTransformed) giveUpInSink(batch)
@@ -1739,7 +1739,7 @@ public class InstalledSink internal constructor(
         callers: Set<InstalledSink> = emptySet(),
         gapFailure: SinkError? = null,
     ): CloseOutcome {
-        val call = SinkCall(batch = null, SinkCall.Step.CLOSE, owner.callClock.load())
+        val call = SinkCall(SinkCall.Step.CLOSE, owner.callClock.load())
         if (!beginCall(call)) return CloseOutcome.Abandoned
         val closed = closeSink(once, callers, call, gapFailure)
         return if (endCall(call)) CloseOutcome.Closed(closed) else CloseOutcome.Abandoned
@@ -1851,7 +1851,7 @@ public class InstalledSink internal constructor(
     }
 
     private suspend fun sendGapEntry(sink: SuspendingSink, gapEntry: GapEntry): SinkError? {
-        val call = SinkCall(batch = null, SinkCall.Step.SEND, owner.callClock.load())
+        val call = SinkCall(SinkCall.Step.SEND, owner.callClock.load())
         if (!beginCall(call)) return null
         val error = send(sink, listOf(gapEntry.entry), gapEntry = gapEntry)
         return if (endCall(call)) error.also { gapWrittenAtClose(gapEntry, it) } else null
