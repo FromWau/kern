@@ -958,17 +958,16 @@ public class InstalledSink internal constructor(
     internal suspend fun awaitDrained(wait: Wait, limit: WaitLimit, retryFailureEndsWait: Boolean): Pending? {
         beforeWaiting()
         if (isSettled(wait.target)) return null
-        val failureEndsWait = retryFailureEndsWait && onFailure is SinkFailure.Retry
         if (limit.deadline.hasNotPassedNow()) {
             // The caller's wake-up may have failed on a full heap, and the worker may sleep for longer than this waits.
             if (owner.isMendDue) mendWorker()
             whileWaiting {
-                whileTaking(limit) { isSettled(wait.target) || (failureEndsWait && hasFailedSince(wait)) }
+                whileTaking(limit) { isSettled(wait.target) || (retryFailureEndsWait && hasToRetry(wait)) }
             }
         }
         if (isSettled(wait.target)) return null
         foldForCaller()
-        return stillPending(hasFailed = failureEndsWait && hasFailedSince(wait))
+        return stillPending(hasFailed = retryFailureEndsWait && hasToRetry(wait))
     }
 
     /** Waits until [isOver], for as long as [limit] gives a sink that takes a step now and then. */
@@ -983,8 +982,9 @@ public class InstalledSink internal constructor(
 
     private fun noteStep() = lastStep.store(born.elapsedNow().inWholeNanoseconds)
 
-    /** Whether a write that began after [wait] failed. */
-    private fun hasFailedSince(wait: Wait): Boolean = newestFailedWrite.load() > wait.writesBegun
+    /** Whether a write that began after [wait] failed and is to be tried again. */
+    private fun hasToRetry(wait: Wait): Boolean =
+        onFailure is SinkFailure.Retry && newestFailedWrite.load() > wait.writesBegun
 
     private fun stillPending(hasFailed: Boolean): Pending {
         val failure = if (hasFailed) publishedHealth.value.lastError else null
@@ -1021,9 +1021,6 @@ public class InstalledSink internal constructor(
         }
     }
 
-    /** Whether a write that began after [wait] failed and is to be tried again. */
-    private fun hasToRetry(wait: Wait): Boolean = onFailure is SinkFailure.Retry && hasFailedSince(wait)
-
     /** [writeHere] once there is room, as a second look a call deeper could find too little and lose the queue. */
     private fun writeUnchecked(wait: Wait, deadline: TimeMark): Pending? {
         if (suspending != null) {
@@ -1040,10 +1037,7 @@ public class InstalledSink internal constructor(
                 val batch = nextBatch() ?: break
                 if (tryToWrite(batch)) continue
                 retryWaiting = null
-                if (!tryToWrite(batch)) {
-                    val failure = publishedHealth.value.lastError
-                    return if (failure == null) Pending.TimedOut(queued) else Pending.GaveUp(queued, failure)
-                }
+                if (!tryToWrite(batch)) return stillPending(hasFailed = true)
             } catch (e: Throwable) {
                 // As the worker does, or the batch would count as being written for good.
                 val lost = work.recover(e)
