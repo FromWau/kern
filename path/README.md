@@ -144,9 +144,10 @@ check(path.toString() == "caf\uFFFD")
 - `toEscapedString()` on an `OsString` or a `Path` gives that escaped form, for a library's own errors and logs.
   It escapes as Rust's `Debug` does: controls, format characters such as U+202E, unassigned and private characters,
   and every space but the plain one. So a file's name cannot colour your terminal or start a line of its own. Two
-  things differ from Rust: combining marks stay as they are, since macOS spells `é` with one, and an unassigned
-  character past U+FFFF may too. Each platform has its own Unicode version, so a character added lately can print
-  escaped on one and not on another: compare paths, not their printed form.
+  things differ from Rust: combining marks up to U+FFFF stay as they are, since macOS spells `é` with one, and so do
+  those past it but for the invisible variation selectors; and an unassigned character past U+FFFF may stay too. Each
+  platform has its own Unicode version, so a character added lately can print escaped on one and not on another:
+  compare paths, not their printed form.
 
 ## Bridges to kotlinx-io
 

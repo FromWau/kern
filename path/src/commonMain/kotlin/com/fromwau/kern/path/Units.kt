@@ -116,10 +116,12 @@ private fun hiddenEscapeOrNull(codePoint: Int): String? = when {
 
 private fun Int.isHidden(): Boolean = if (this < 0x10000) toChar().category in HIDDEN else isHiddenPastBmp(this)
 
-/** What no Unicode version changes: musical controls, invisible tags and selectors, private use, noncharacters. */
-private fun isHiddenPastBmp(codePoint: Int): Boolean =
-    codePoint in 0x1D173..0x1D17A || codePoint in 0xE0000..0xE0FFF || codePoint >= 0xF0000 ||
-        (codePoint and 0xFFFE) == 0xFFFE
+/** The format characters, invisible tags and selectors, private use and noncharacters, but no unassigned ones. */
+private fun isHiddenPastBmp(codePoint: Int): Boolean = when (codePoint) {
+    0x110BD, 0x110CD, in 0x13430..0x1343F, in 0x1BCA0..0x1BCA3, in 0x1D173..0x1D17A -> true
+    in 0xE0000..0xE0FFF, in 0xF0000..0x10FFFF -> true
+    else -> (codePoint and 0xFFFE) == 0xFFFE
+}
 
 private val HIDDEN = setOf(
     CharCategory.CONTROL,

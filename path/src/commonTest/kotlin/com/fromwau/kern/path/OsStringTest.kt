@@ -166,6 +166,10 @@ class OsStringTest {
             "tag${text(0xDB40, 0xDC41)}" to "tag\\u{e0041}",
             "far${text(0xDB80, 0xDC00)}${text(0xDBFF, 0xDFFF)}" to "far\\u{f0000}\\u{10ffff}",
             "beam${text(0xD834, 0xDD73)}" to "beam\\u{1d173}",
+            // Format controls of shorthand, hieroglyphs and Kaithi.
+            "short${text(0xD82F, 0xDCA0)}" to "short\\u{1bca0}",
+            "glyph${text(0xD80D, 0xDC30)}" to "glyph\\u{13430}",
+            "kaithi${text(0xD804, 0xDCBD)}" to "kaithi\\u{110bd}",
             "a b ${Char(0xE9)} ${Char(0x65E5)} ${text(0xD83D, 0xDE00)}" to
                 "a b ${Char(0xE9)} ${Char(0x65E5)} ${text(0xD83D, 0xDE00)}",
         )
