@@ -440,6 +440,13 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
   Read (runs 52263212892 and 52268443160, 2026-12-28, both of the day's runs): the tooling folder
   `.kotlin/kotlin-npm-tooling/yarn/8bda5c24…` held no file at all under `node_modules`, while `build/js` was whole
   (5,071 files, finished). So the install is not cut short: it leaves nothing, and the task still passes.
+  **Cause found** (2026-12-28, reproduced on Linux by an agent, with yarn alone and through the plugin): a yarn 1.x
+  that waits for another one on `--mutex network`, which the Kotlin plugin always passes, exits 0 after 60 to 90
+  seconds without installing; Node's HTTP server drops the idle connection the wait rests on (KT-92901, yarn issue
+  8960). In the four red runs `kotlinNpmInstall` took 83 to 108 s, in nine green ones 21 to 57 s. Any target can hit
+  it. Fix in the root build: a build service that runs one yarn task at a time, and a check that fails a yarn task
+  which left no `.yarn-integrity`. Remove both once kern is on a Kotlin with the fix (the agent read it in
+  2.5.20-Beta1: `--mutex file`).
 - **jsNodeTest** ran on Windows in run 50708261451 (192 fs failures, as wasmJs); the earlier missing mocha did not
   come back.
 - **Closed** (that error no longer exists in the code): **Locks answered `Unsupported(NodeOnWindows)`** (documented, `FileLocks.web.kt:57`, `fs/docs/known-limits.md:137`);
