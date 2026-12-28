@@ -166,6 +166,10 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   - [x] Q9. Small ones. A printable `Path`: **A** (2026-12-28), `toEscapedString()` and every kern error escape what does
     not show, as Rust's `Debug` does. No new API for the others: an id comes from the sink's function (docs), markers
     are the field `marker`, `fields` on `Logger` is a helper of the app's own, and virtual time would be API for tests.
+- [ ] **Audit of `logger`'s design on Fable** (owner, 2026-12-28), once the fixes of this batch are in: does it do too
+  much, and is it built in a hacky way? Measured that day: 9,622 lines of main code, 41% of them in `InstalledSink.kt`
+  (2,385 lines, 143 functions) and `Logger.kt` (1,588). Asks: which promises cost the most code (going on after a full
+  stack or heap first), what could go, what a simpler core would look like. No code changes; cuts go to the owner.
 - [ ] Not checked yet: the native hang when a handler and `main` both call `exit` (`while-a-request-is-handled.md` names
   it), and `sift foo dir >&-` exiting 0 on the JVM but 2 natively.
 
