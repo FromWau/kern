@@ -46,7 +46,7 @@ review reports, and the probes. See its README.
      `isReporting` can stay set after a full stack or heap (`failures.md` says so).
 2. Look at macOS CI. `fs` for macOS does not compile on Linux (the `openat` cinterop is skipped although the build says
    SUCCESSFUL), so macOS CI is its only proof.
-3. A third blind QA round of `logger`.
+3. A third blind QA round of `logger`: done on 2026-12-28, its findings are below.
 
 ```fish
 timeout 3000 ./gradlew -Dorg.gradle.jvmargs=-Xmx3g --max-workers=6 --console=plain --continue \
@@ -127,6 +127,43 @@ scalar replaced objects"). It releases monitors, but not a lock of our own, whic
 ### To decide, one at a time
 
 Each question with examples, evidence and sources is in `handoff/logger-decisions.md`, W2 to W10. Answers so far:
+
+**Third blind QA round (2026-12-28, `8b70eca5`, fresh testers).** Not at the goal of 8.5 from all four:
+
+| Tester | Tier | Overall |
+|---|---|---|
+| Logback user | B | 7.5 |
+| Chat app (all targets, Sentry) | A, lower edge | 7.5 |
+| Backend service | A | 8 |
+| Command line tool | A | 8.5 |
+
+- [x] Docs batch: `MDC` lost at a cold start of SLF4J (rerun here: 3 of 3 cold, 0 of 3 after `getILoggerFactory()`),
+  audit by marker, `ROOT` and dropped lines on the Logback page, consent that comes back, a stuck sink and `health`,
+  `NoSpace` and `FileTooLarge` on the JVM, `ALWAYS` under `NO_COLOR`, the 300 ms of the command line recipe, masked
+  throwables in Sentry, the oldest entries first in the one send on JS and Wasm.
+- To decide with the owner, one at a time (each a change of the public API or of behaviour):
+  - [ ] Q1. An exit code that is known only after `Log.close()`, on a stop signal: `onShutdownRequest` takes its
+    `exitCode` before the handler runs.
+  - [ ] Q2. A close or flush that gives up for lack of progress, not on total time: 300 ms cost a slow reader 6,248 of
+    75,604 lines.
+  - [ ] Q3. A sink stuck in one call shows in `health`, such as `writingSince`.
+  - [ ] Q4. Losses by cause, such as `droppedBy`, beside the one total.
+  - [ ] Q5. A filter that runs before the queue, so skipped entries take up no room (an audit sink kept 129 of 160).
+  - [ ] Q6. Standard error coloured on a JVM terminal under `AUTO`, at least on Linux.
+  - [ ] Q7. What goes out first when a web page closes, and how to hand it to `sendBeacon`.
+  - [ ] Q8. Masking that keeps an exception's type and stack trace for Sentry.
+  - [ ] Q9. Small: `fields` on `Logger`, a stable `entry.id`, a clock and dispatcher for virtual time, `entry.markers`,
+    a printable form of a `Path` with its control characters escaped.
+- [ ] Not checked yet: the native hang when a handler and `main` both call `exit` (`while-a-request-is-handled.md` names
+  it), and `sift foo dir >&-` exiting 0 on the JVM but 2 natively.
+
+**macOS JVM job of `8b70eca5` (run 52195244387): the first on a Mac since `fs` came there.** 11 tests fail, on both JDKs.
+
+- [ ] `FileSinkLoadingJvmTest`: on macOS a `FileSink` loads classes after it was made, so a full heap could break it.
+- [ ] By their messages the other ten, all in `fs`, rest on Linux in the test itself: `unshare`, `statx`, `/proc`, a
+  socket path too long for macOS, a name not in UTF-8 (two), a JVM that cannot start in such a folder, `ReadOnly` for
+  `/` where Linux says `Denied`, the XDG folders, and an extra line that says a name was skipped. Read each before
+  changing it.
 
 - **W2: A** (2026-12-23). On Node `awaitFlushed` and `awaitClosed` wait until Node has handed the lines over, up to their
   timeout, then `TimedOut`. `flush` and `close` stay, with the limit documented. Built

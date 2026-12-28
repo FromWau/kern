@@ -141,6 +141,7 @@ check(path.toString() == "caf\uFFFD")
   `BadName`, and each name in a `MirrorReport` line or in the path of a `NameTooLong`, is cut past 64 characters,
   never inside an escape such as `\xE9`, so two long names that differ only after the cut can print alike.
 - `toEscapedString()` on an `OsString` or a `Path` gives that escaped form, for a library's own errors and logs.
+  Control characters stay as they are in it, so escape a line break or an ESC yourself before you print it.
 
 ## Bridges to kotlinx-io
 

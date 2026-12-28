@@ -413,6 +413,7 @@ val uploads = ConfiguredSink(remote, transform = ::masked)
 - The stack trace moves into the message as masked text, since the text of an exception cannot be changed.
 - The error keeps its class, so a tool that groups by it, such as Sentry, still does. Add a case for each error of
   yours that can hold personal data.
+- A throwable does not: Sentry gets it as text in the message, and has no exception or stack trace to group by.
 - A tag is not masked here, so put nothing personal in one.
 
 ### Changing levels

@@ -144,6 +144,27 @@ class ReadmeSnippetsTest {
     }
 
     @Test
+    fun `with a consent and a sink for each grant nothing logged in between goes out after the next`() = runTest {
+        val sent = mutableListOf<String>()
+        fun sinkFor(consent: Consent) = SuspendingSink("remote", onFailure = SinkFailure.Retry(1.minutes)) { entries, _ ->
+            if (consent.isGiven) sent += entries.map { it.message }
+            Ok(Unit)
+        }
+        val first = Consent(isGiven = true)
+        val before = sinkFor(first)
+        val _ = Log.addOrFail(before)
+
+        first.isGiven = false
+        Log.tag("App").i { "without consent" }
+        Log.removeOrFail(before)
+        val _ = Log.addOrFail(sinkFor(Consent(isGiven = true)))
+        Log.tag("App").i { "with consent" }
+        Log.awaitClosed().assertSuccess()
+
+        assertEquals(listOf("with consent"), sent)
+    }
+
+    @Test
     fun `a sink closed with no time and then removed writes nothing of what it had queued`() = runTest {
         val remote = Recorder(
             "remote",

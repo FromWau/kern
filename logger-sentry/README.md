@@ -332,6 +332,8 @@ Lines logged before consent are not sent. An app that wants them calls
 
 - A removed sink takes no new entries, but still writes what it had queued. The flush waits for that, so what was
   logged under consent goes out before `Sentry.close()`, and no later flush or close reports it as lost.
+- So entries logged before the revoke are still sent after it. When not even those may leave, drop them as
+  [Stopping a sink at once](../logger/docs/sinks.md#stopping-a-sink-at-once) shows for a sink whose code is not yours.
 - After the flush, `SentrySink.clearBreadcrumbs()` clears the trail, so after a new grant, events carry none from
   before the revoke.
 - On the JVM a user your app set on Sentry's global scope outlives `Sentry.close()`. Without the line that clears

@@ -166,9 +166,7 @@ shows [the recipe](../logger/README.md#console-sinks).
 `cause` is a `SystemCause` such as `Denied` or `NoSpace`. It is typed only where the platform says so without its
 message being read. Otherwise it is `Other`, with the platform's own exception in `exception`.
 
-- A native build types a full disk as `NoSpace` and a refused open as `Denied`.
-- On the JVM a refused open is `Denied` too. A full disk is `Other`, since Java reports it with an exception whose
-  type does not say why.
+- Native and on the JVM, a full disk is `NoSpace` and a refused open is `Denied`.
 - The [fs Types page](../fs/docs/types.md#systemcause) has the details.
 
 ```kotlin
@@ -331,7 +329,8 @@ is due.
 the limit ends the process with `SIGXFSZ`. Ignore `SIGXFSZ` at the start of `main` to avoid that, with
 [kern:process](../process/README.md)'s `handleWriteSignals()` or a signal call of your own. The write then fails
 like a full disk instead: `PartlyWritten` for `FileTooLarge` when it got some bytes in before the limit, and
-`WriteFailed` for `FileTooLarge` when it got none. The JVM types that cause as `Other`.
+`WriteFailed` for `FileTooLarge` when it got none. The JVM ignores the signal
+by itself and reports the same.
 
 ## License
 

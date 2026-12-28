@@ -75,6 +75,8 @@ fun main() {
 }
 ```
 
+- The console gets those 300 milliseconds in all. A reader that is slow but still reading, such as a pager or a slow
+  pipe, loses what is queued after that. Give it more time when its last lines matter.
 - It prints only while the console still takes lines, since [a print of your own](#closing) to a stuck one waits for
   ever.
 - For Ctrl-C and `kill`, call `closeLogs()` in the handler of
@@ -245,11 +247,12 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
   [below](#console-lines-on-nodejs).
 - Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
 - A [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) cannot be waited for. Both calls start its send before
-  they return, with `Duration.ZERO` too, unless one is under way already. They report what is not sent by then as not
-  written. After `close` it goes on sending in the background until `timeout` is over. Then what
-  is left is dropped and counted: the next flush reports it, and every later close as `Lost`. The warning about it goes
-  out with the next entry. So a server that never answers keeps Node running no longer than that
-  and the one call still under way.
+  they return, with `Duration.ZERO` too, unless one is under way already. That one send takes the oldest entries, up to
+  the sink's `batch`, so with more than that queued the last lines are not in it. They report what is not sent by then
+  as not written. After `close` it goes on sending in the background until `timeout` is over. Then what is left is
+  dropped and counted: the next flush reports it, and every later close as `Lost`. The warning about it goes out with
+  the next entry. So a server that never answers keeps Node running no longer than that and the one call still under
+  way.
 
 End a Node.js program with `Log.awaitClosed()`, or with `Log.close()` when `main` then returns. Both have the sinks try
 again for up to `timeout`.

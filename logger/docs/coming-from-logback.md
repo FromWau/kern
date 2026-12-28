@@ -65,6 +65,19 @@ logs through SLF4J arrives too. Each of these entries names its thread in the fi
 
 A text line cuts a tag after 35 characters, which can cost a long class name its end. JSON has the whole tag.
 
+## Lines can be dropped
+
+A Logback appender without an `AsyncAppender` makes the log call wait until the line is written. Here every sink has a
+queue, and by default a full one drops its least severe entries rather than hold up your app. A burst can cost you lines
+that Logback would have written. Give a sink that must have them all a `DropPolicy.Wait`:
+
+```kotlin
+val audit = FileSink(Path("audit.log"), drop = DropPolicy.Wait(10.seconds))
+```
+
+[A full queue](failures.md#a-full-queue) has the details. A filter or converter runs behind the queue too, so entries it
+would skip take up room there.
+
 ## The MDC
 
 kern keeps no hidden context. Values that Logback took from the `MDC` you pass in the call or give to a logger with
@@ -111,5 +124,7 @@ val log = Log.tag("Checkout").fields { "thread" to Thread.currentThread().name }
 - **A configuration file**, and with it a reload when that file changes. Read your own file and call `configure`.
 - **The caller's class, method and line** in an entry. The thread's name is only in entries that come through
   `logger-slf4j`.
-- **Markers.** `logger-slf4j` keeps those of a library as a field.
+- **Markers.** `logger-slf4j` keeps those of a library as the field `marker`: a name, or a list of names when the call
+  has several. Of nested markers it keeps the outer one. So a filter for one marker has to look into a list too.
+- **A root logger whose level the others inherit.** The tag `ROOT` is one like any other. Set the sink's `level`.
 - **Sinks for mail, syslog, sockets or a database.** [Write one](../README.md#a-sink-of-your-own).

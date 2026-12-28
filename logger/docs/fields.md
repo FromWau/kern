@@ -19,7 +19,8 @@ log.i("order" to 7) { "paid" }
 2026-08-11T14:34:56.789+02:00 INFO    Checkout - paid request=r1 order=7
 ```
 
-The logger you called it on stays as it was. Hand the new one to the code that works on the request.
+`fields` is there on a logger with a tag, not on `Log` itself. The logger you called it on stays as it was. Hand the new
+one to the code that works on the request.
 
 The fields are read once, when you call `fields`. No code of yours runs for an entry, and no log call waits for another
 because of them. As with the fields of a log call, a value is turned into text when a sink writes the entry, so pass
@@ -131,6 +132,7 @@ private val log = Log.tag("Checkout").fields { putAll(MDC.getCopyOfContextMap().
 The `MDC` holds values only with an SLF4J provider on the classpath, such as
 [`logger-slf4j`](../../logger-slf4j/README.md). That one adds the `MDC` by itself to what is logged through SLF4J, but
 not to what you log through `Log`.
+[Start SLF4J before your threads do](../../logger-slf4j/README.md#the-mdc), or the first requests can lose their values.
 
 The block runs on the thread that logs, so it sees that thread's `MDC`. In a coroutine, which may change threads, add
 `MDCContext()` from `kotlinx-coroutines-slf4j` to its context. It puts back the values it was made with each time the

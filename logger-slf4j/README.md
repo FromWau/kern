@@ -125,6 +125,15 @@ To have them on your own entries too, [read them in `fields { }`](../logger/docs
   replaces that field.
 - `MDC.clear()` removes the values pushed by key too.
 
+**Start SLF4J before your threads do.** SLF4J starts at its first use. While one thread starts it, the `MDC` of the
+others is a temporary one, and what they put there is gone once the start is over. So when a server's first requests
+come all at once, their entries can lack the request's id to the end. That is SLF4J's own doing, and Logback has it too.
+Use SLF4J once at the start of `main`, with `org.slf4j:slf4j-api` among your `implementation` dependencies:
+
+```kotlin
+LoggerFactory.getILoggerFactory()
+```
+
 ## Sinks that send over the network
 
 A sink may use a library that logs through SLF4J, such as an HTTP client. What the library logs on the thread of the
@@ -151,7 +160,7 @@ SLF4J writes notes of its own to standard error:
 | `No SLF4J providers were found.`                   | This module is not on the runtime classpath, and SLF4J drops every line. Add it to the module that builds your app. |
 | `Class path contains multiple SLF4J providers.`    | Another one, such as `logback-classic` or `slf4j-simple`, is there too. SLF4J takes the first it finds, which may be either. Exclude the other. |
 | `A number (3) of logging calls during the initialization phase have been intercepted and are now being replayed.` | Several threads used SLF4J first at the same moment. These entries arrive with the time they were logged, but without the `MDC`. Nothing to do. |
-| `Temporary mdcAdapter given by SubstituteServiceProvider.` | A thread used the `MDC` while another was starting SLF4J. What it put there may be missing from its first entries. Nothing to do. |
+| `Temporary mdcAdapter given by SubstituteServiceProvider.` | A thread used the `MDC` while another was starting SLF4J. What it put there can be missing from all its entries until it is put again. [Start SLF4J first](#the-mdc). |
 | `Attempting to load provider "..." specified via "slf4j.provider" system property` | You named the provider with `-Dslf4j.provider`, and SLF4J takes that one. Nothing to do. |
 
 To find who brings the other provider, run `./gradlew dependencies --configuration runtimeClasspath`. Then exclude it:

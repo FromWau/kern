@@ -61,6 +61,8 @@ val remote = SuspendingSink("remote", onFailure = SinkFailure.Retry(atMost = 60.
 
 - The entries it skips count as written, so no flush or close reports them as lost.
 - A call already under way goes on. The next one asks again, a retry included.
+- When the user may agree again later, make a new `consent` and a new sink with it for each grant, and never set the old
+  one back to given. Otherwise what was logged in between, or was still queued, goes out after the next grant.
 - Do not ask in the [function for the sink's entries](#a-function-for-a-sinks-entries): that does not see an entry
   again which the sink failed to write and tries once more.
 

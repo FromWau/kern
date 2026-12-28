@@ -159,6 +159,9 @@ up only the other collectors of the same flow. `Log.draining` and `Log.abandoned
 `queued`, on the `InstalledSink`, is an `Int`. It says how many entries are waiting at the moment you read it, those
 being written included. It is not a flow, so read it again to see it change.
 
+A sink stuck in one call has not failed yet, so `failures` and `failingSince` say nothing about it. Its `queued` rises
+instead, and once the queue is full `dropped` does too.
+
 A `SinkError` is one of five cases:
 
 - `Dropped(error)` is a sink that could not take the entry, with its own typed reason. The reason is one of:

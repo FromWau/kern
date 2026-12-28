@@ -8,8 +8,8 @@ Part of [`logger`](../README.md).
 the stream is a terminal, unless `NO_COLOR`, `FORCE_COLOR` and the rest say otherwise. The rules are
 [`kern:terminal`'s colour rules](../../terminal/README.md#colour), so a CLI and its logger agree.
 
-`ALWAYS` colours a pipe too, which CI logs usually want. `NEVER` never colours. Each stream is asked on its own, so
-`app 2>err.log` stays plain while standard output is a terminal. `TEXT` is coloured,
+`ALWAYS` colours a pipe too, which CI logs usually want, and colours under `NO_COLOR` as well. `NEVER` never colours.
+Each stream is asked on its own, so `app 2>err.log` stays plain while standard output is a terminal. `TEXT` is coloured,
 `JSON` is not, and [a format of your own](../README.md#a-format-of-your-own) is as you style it. A log file never is.
 
 **The JVM** can only ask whether stdin and stdout are both terminals, so there standard output is coloured only when
