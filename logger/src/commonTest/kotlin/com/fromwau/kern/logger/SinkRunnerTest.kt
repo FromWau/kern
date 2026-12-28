@@ -5,6 +5,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -15,6 +16,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
+import kotlinx.atomicfu.update
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.test.runTest
@@ -198,6 +200,34 @@ class SinkRunnerTest {
         assertEquals("1", sink.givenUp.flatten().shown.first())
     }
 
+    /** What is kept of an entry that a sink failed on, for whoever tells the sink. */
+    private fun keptOfAFailedWrite(tellsGivenUp: Boolean): List<LogEntry> {
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere, onDropped = {})
+        val books = SinkBooks(
+            queue,
+            onFailure = dropAtOnce,
+            batch = 1,
+            tellsGivenUp,
+            gather = Duration.ZERO,
+            host = HostRecorder(),
+            noRoom = { 0 },
+        )
+        val _ = queue.offer(testEntry("1"), behindOwn = false, mayWait = false, sent = null)
+        val write = assertIs<Todo.Write>(books.tell(Action.Ask))
+        assertTrue(books.transformed(write.call, write.call.batch.entries, lost = emptyList()))
+
+        assertEquals(Todo.Ask, books.tell(Action.Returned(write.call, Err(refused), spread = 0.0)))
+
+        assertEquals(mapOf(DropCause.FAILED to 1L), books.healthNow.droppedBy)
+        return books.takeGivenUp()
+    }
+
+    @Test
+    fun `a lost entry is kept only for a sink that is told of it`() {
+        assertEquals(listOf("1"), keptOfAFailedWrite(tellsGivenUp = true).shown)
+        assertEquals(emptyList(), keptOfAFailedWrite(tellsGivenUp = false))
+    }
+
     // Transform
 
     @Test
@@ -379,6 +409,26 @@ class SinkRunnerTest {
 
         assertEquals(listOf("warning of 3", "1"), sink.entries.shown)
         assertEquals(mapOf(DropCause.NO_ROOM to 3L), test.health.droppedBy)
+    }
+
+    @Test
+    fun `a count of log calls without room that goes back takes nothing back`() = runTest {
+        val sink = Recorder()
+        val test = RunnerUnderTest(sink)
+        test.runner.noRoom = 7
+        assertEquals(mapOf(DropCause.NO_ROOM to 7L), test.health.droppedBy)
+
+        // As from a thread that was stopped between its read and its write.
+        test.runner.noRoom = 6
+
+        assertEquals(mapOf(DropCause.NO_ROOM to 7L), test.health.droppedBy)
+        test.log("1")
+        val _ = test.flush()
+        assertEquals(Ok(Unit), test.close())
+        assertEquals(listOf("warning of 7", "1"), sink.entries.shown)
+
+        test.runner.noRoom = 8
+        assertEquals(mapOf(DropCause.NO_ROOM to 9L), test.health.droppedBy)
     }
 
     @Test
@@ -610,6 +660,51 @@ class SinkRunnerTest {
         val _ = test.flush()
 
         assertEquals(listOf("1", "warning of 1", "3"), sink.entries.shown)
+        assertEquals(mapOf(DropCause.FAILED to 1L), test.health.droppedBy)
+    }
+
+    /** Runs what is dispatched at once, but between [hold] and [release] only after that. */
+    private class HeldDispatcher : CoroutineDispatcher() {
+        private val behind = sinkDispatcher()
+        private val held = atomic(emptyList<Runnable>())
+        private val isHeld = atomic(false)
+
+        fun hold() {
+            isHeld.value = true
+        }
+
+        fun release() {
+            isHeld.value = false
+            held.getAndSet(emptyList()).forEach { behind.dispatch(EmptyCoroutineContext, it) }
+        }
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) =
+            if (isHeld.value) held.update { it + block } else behind.dispatch(context, block)
+    }
+
+    // Any other thread could end a call that the new worker has begun meanwhile.
+    @Test
+    fun `the call a worker died in is ended by the next worker itself`() = runTest {
+        val dispatcher = HeldDispatcher()
+        val calls = atomic(0)
+        val host = HostRecorder(onInside = { if (calls.incrementAndGet() == 1) throw IllegalStateException("died") })
+        val test = RunnerUnderTest(
+            Recorder(onFailure = dropAtOnce),
+            transform = { it },
+            host,
+            dispatchers = { dispatcher },
+        )
+        test.log("1")
+        eventually { test.failures.isNotEmpty() }
+        dispatcher.hold()
+
+        // Starts the next worker, which gets no thread yet.
+        test.log("2")
+        val flush = test.runner.flush(within(5.seconds))
+
+        assertEquals(0, test.runner.healthNow.failures)
+        dispatcher.release()
+        assertEquals(FlushEnd.Settled, flush.await())
         assertEquals(mapOf(DropCause.FAILED to 1L), test.health.droppedBy)
     }
 

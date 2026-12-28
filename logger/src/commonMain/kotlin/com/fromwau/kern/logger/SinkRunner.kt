@@ -4,6 +4,7 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.isError
 import kotlin.concurrent.Volatile
@@ -49,7 +50,8 @@ internal class SinkRunner(
 ) {
     /**
      * How many log calls had no room to queue their entry, for a log call to add to where it catches that itself. A
-     * plain field, as a full stack has no room for a call: two threads at the same moment may count as one.
+     * plain field, as a full stack has no room for a call: two threads that add at the same moment may count as one,
+     * which is accepted.
      */
     @Volatile
     @JvmField
@@ -66,6 +68,7 @@ internal class SinkRunner(
         queue,
         onFailure,
         batch,
+        tellsGivenUp = configured.sink is BatchSink,
         gather = (configured.sink as? SuspendingSink)?.gather ?: Duration.ZERO,
         host,
         noRoom = { noRoom },
@@ -275,7 +278,6 @@ internal class SinkRunner(
         // Lazy, so that of two threads here only one starts a worker.
         val next = scope.launch(dispatcher, CoroutineStart.LAZY) { work() }
         if (!worker.compareAndSet(last, next)) return next.cancel()
-        if (last != null) books.endBrokenCall()
         try {
             val _ = next.start()
         } catch (e: Throwable) {
@@ -285,8 +287,9 @@ internal class SinkRunner(
     }
 
     private suspend fun work() {
+        // By this worker and before it asks: any other thread could end a call this one has begun meanwhile.
+        var todo = endBrokenCall()
         books.started()
-        var todo: Todo = Todo.Ask
         while (true) {
             calls.tellGivenUp()
             todo = when (val now = todo) {
@@ -316,18 +319,41 @@ internal class SinkRunner(
         }
     }
 
+    /** Ends the call that the last worker died in, if it did, and returns what is left to do. */
+    private fun endBrokenCall(): Todo = books.endBrokenCall(
+        SinkError.Dropped(Thrown(IllegalStateException("the sink's worker stopped during the call"))),
+    )
+
     // A flush or close on the calling thread, where no thread can wait.
 
     /** Makes the next call into the sink here and returns its report; null where there is none to make now. */
     private fun stepHere(): Action? {
+        // A new worker gets no turn before this returns.
+        val _ = endBrokenCall()
         calls.tellGivenUp()
-        val report = when (val todo = tell(Action.Ask)) {
-            is Todo.Write -> calls.write(todo.call)
-            is Todo.Close -> calls.close(todo.call)
+        val call = when (val todo = tell(Action.Ask)) {
+            is Todo.Write -> todo.call
+            is Todo.Close -> todo.call
             else -> return null
         }
-        if (tell(report) == Todo.CloseAndEnd) calls.closeLetGo()
-        return report
+        return try {
+            val report = when (call) {
+                is Call.Write -> calls.write(call)
+                is Call.Close -> calls.close(call)
+            }
+            if (tell(report) == Todo.CloseAndEnd) calls.closeLetGo()
+            report
+        } catch (e: Throwable) {
+            diedHere(call, e)
+        }
+    }
+
+    /** Ends [call], which [thrown] ended outside of all that is caught in it, as failed, and returns its report. */
+    private fun diedHere(call: Call, thrown: Throwable): Action {
+        val error = SinkError.Dropped(Thrown(thrown))
+        if (books.endBrokenCall(error) == Todo.CloseAndEnd) calls.closeLetGo()
+        host.inside { host.failed(error, thrown) }
+        return Action.Returned(call, Err(error), spread = 0.0)
     }
 
     private fun flushHere(begun: SinkBooks.Begun<FlushEnd>, by: TimeMark): FlushEnd {
@@ -349,7 +375,11 @@ internal class SinkRunner(
     }
 
     private fun closeHere(begun: SinkBooks.Begun<EmptyResult<SinkError>>): EmptyResult<SinkError> {
-        if (calls.isSuspending) return books.end(begun.wait)
+        if (calls.isSuspending) {
+            val end = books.end(begun.wait)
+            // Nothing is left to write, and the worker makes a close still due.
+            return if (end == Err(SinkError.TimedOut(0))) Ok(Unit) else end
+        }
         try {
             var hasFailed = false
             while (!begun.wait.over.isCompleted) {

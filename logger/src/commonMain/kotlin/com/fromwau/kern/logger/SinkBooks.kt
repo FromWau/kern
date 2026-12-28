@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.update
  * lock. It carries out what a [Todo] asks of those and calls neither the sink nor any code of the app's.
  *
  * @param batch the most entries of one write.
+ * @param tellsGivenUp whether the sink is told what it is not handed again, by whoever calls [takeGivenUp].
  * @param gather how long entries wait for more to be written with them.
  * @param noRoom how many log calls had no room to queue their entry, counted without a lock.
  */
@@ -23,6 +24,7 @@ internal class SinkBooks(
     private val queue: EntryQueue,
     private val onFailure: SinkFailure,
     private val batch: Int,
+    private val tellsGivenUp: Boolean,
     private val gather: Duration,
     private val host: SinkHost,
     private val noRoom: () -> Int,
@@ -292,13 +294,21 @@ internal class SinkBooks(
         publishHealth()
     }
 
-    /** Ends the call that the worker died in, if it did, as failed: nobody else reports it. */
-    fun endBrokenCall() {
-        val call = lock.withLock { runningPhase?.call } ?: return
-        val error = SinkError.Dropped(Thrown(IllegalStateException("the sink's worker stopped during the call")))
+    /**
+     * Ends a call that nobody makes any more, as whoever did died in it, as failed with [error]. Returns what is left
+     * to do, [Todo.Ask] for no such call. Only for whoever makes the calls, while making none: anyone else could end
+     * one that has just begun.
+     */
+    fun endBrokenCall(error: SinkError): Todo {
+        val call = lock.withLock {
+            when (val phase = core.phase) {
+                is Phase.Calling -> phase.call
+                is Phase.Dead.LetGo -> phase.call
+                is Phase.Between, is Phase.Retrying, is Phase.Dead.Closed -> null
+            }
+        } ?: return Todo.Ask
         val _ = answered(call, error, hasTaken = false)
-        // The new worker asks what is next by itself.
-        val _ = tell(Action.Returned(call, Err(error), spread = 0.0))
+        return tell(Action.Returned(call, Err(error), spread = 0.0))
     }
 
     /** A wait that began, with what is left to do for it and the newest entry it is for. */
@@ -330,7 +340,7 @@ internal class SinkBooks(
                 is Todo.Watch -> now.then.also { watched = now.mark }
                 is Todo.Lose -> {
                     count(now.cause, now.entries)
-                    givenUp += now.entries
+                    if (tellsGivenUp) givenUp += now.entries
                     now.then
                 }
                 is Todo.LoseQueued -> now.then.also { loseQueued(now.cause) }
@@ -397,10 +407,13 @@ internal class SinkBooks(
         }
         val calls = noRoom()
         if (calls != countedNoRoom) {
-            val now = now()
-            losses.count(DropCause.NO_ROOM, (calls - countedNoRoom).toLong(), now, now)
+            // Fewer than before where a thread that was stopped while it added one wrote back an old value.
+            if (calls > countedNoRoom) {
+                val now = now()
+                losses.count(DropCause.NO_ROOM, (calls - countedNoRoom).toLong(), now, now)
+                isHealthStale = true
+            }
             countedNoRoom = calls
-            isHealthStale = true
         }
     }
 

@@ -5,6 +5,8 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -84,6 +86,65 @@ class SinkRunnerWebTest {
 
         assertEquals(1, sink.closes)
         assertEquals(mapOf(DropCause.CLOSED to 2L), test.health.droppedBy)
+    }
+
+    /** Throws where the runner catches nothing, as a full stack can, in the call into the app's code number [at]. */
+    private fun dyingAt(at: Int): HostRecorder {
+        var calls = 0
+        return HostRecorder(onInside = { if (++calls == at) throw IllegalStateException("died") })
+    }
+
+    @Test
+    fun `a write that dies in a flush that blocks is a failed one and the flush goes on`() {
+        val sink = Recorder(onFailure = SinkFailure.Drop(Duration.ZERO))
+        // The first is the transform.
+        val test = RunnerUnderTest(sink, transform = { it }, dyingAt(1))
+        test.log("1", "2")
+
+        assertEquals(FlushEnd.Settled, test.runner.flush(within(1.seconds)).block())
+
+        assertNull(test.runner.busyFor)
+        assertEquals(listOf("warning of 1", "2"), sink.entries.shown)
+        assertEquals(mapOf(DropCause.FAILED to 1L), test.health.droppedBy)
+        assertEquals(listOf("threw: died"), test.host.events)
+    }
+
+    @Test
+    fun `a close that dies in a close that blocks is a failed one`() {
+        val sink = BatchRecorder(onClose = { error("broken") })
+        // The first is the close, the second the report of what it threw.
+        val test = RunnerUnderTest(sink, host = dyingAt(2))
+
+        repeat(2) { assertIs<Err<SinkError>>(test.runner.close(within(1.seconds)).block()) }
+
+        assertNull(test.runner.busyFor)
+        assertEquals(1, sink.closes)
+    }
+
+    @Test
+    fun `a flush that blocks goes on after a worker that died in a call`() = runTest {
+        val sink = Recorder(onFailure = SinkFailure.Drop(Duration.ZERO))
+        val test = RunnerUnderTest(sink, transform = { it }, dyingAt(1))
+        test.log("1")
+        eventually { test.failures.isNotEmpty() }
+        test.log("2")
+
+        assertEquals(FlushEnd.Settled, test.runner.flush(within(1.seconds)).block())
+
+        assertEquals(listOf("warning of 1", "2"), sink.entries.shown)
+    }
+
+    @Test
+    fun `a close that blocks of a suspending sink with nothing queued succeeds`() = runTest {
+        val remote = SendRecorder()
+        val test = RunnerUnderTest(remote.sink)
+
+        assertEquals(Ok(Unit), test.runner.close(within(1.seconds)).block())
+        test.log("1")
+        assertEquals(FlushEnd.Settled, test.flush())
+        assertEquals(Ok(Unit), test.runner.close(within(1.seconds)).block())
+
+        assertEquals(Err(SinkError.TimedOut(1)), test.also { it.log("2") }.runner.close(within(Duration.ZERO)).block())
     }
 
     @Test
