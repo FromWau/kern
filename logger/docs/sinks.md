@@ -88,8 +88,8 @@ Log.configure { it.copy(sinks = it.sinks.filterNot { each -> each.sink === remot
 `Log.config` holds the `LoggerConfig` in force. `Log.sinks` holds an `InstalledSink` for each of its sinks, in the same
 order. That is also the order in which each entry reaches them.
 
-An `InstalledSink` is your handle to one sink's `name`, `config`, `health`, `queued` count, `state` and `close()`. Find
-the one for a sink you added by comparing `sink`:
+An `InstalledSink` is your handle to one sink's `name`, `config`, `health`, `queued` count, `busyFor`, `state` and
+`close()`. Find the one for a sink you added by comparing `sink`:
 
 ```kotlin
 val installed: InstalledSink? = Log.sinks.value.firstOrNull { it.sink === file }

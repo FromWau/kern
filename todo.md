@@ -147,7 +147,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   - [x] Q2. A close or flush that gives up for lack of progress, not on total time: 300 ms cost a slow reader 6,248 of
     75,604 lines. **A** (2026-12-28): `idle` on `flush`, `close`, their `await` forms and a sink's `close`; without it
     nothing changes. A `Retry` backoff is idle. Built.
-  - [ ] Q3. A sink stuck in one call shows in `health`, such as `writingSince`.
+  - [x] Q3. A sink stuck in one call shows. **A** (2026-12-28): `InstalledSink.busyFor`, not in `health`, which would
+    then change with every write. Built.
   - [ ] Q4. Losses by cause, such as `droppedBy`, beside the one total.
   - [ ] Q5. A filter that runs before the queue, so skipped entries take up no room (an audit sink kept 129 of 160).
   - [ ] Q6. Standard error coloured on a JVM terminal under `AUTO`, at least on Linux.

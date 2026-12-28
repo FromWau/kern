@@ -159,8 +159,14 @@ up only the other collectors of the same flow. `Log.draining` and `Log.abandoned
 `queued`, on the `InstalledSink`, is an `Int`. It says how many entries are waiting at the moment you read it, those
 being written included. It is not a flow, so read it again to see it change.
 
-A sink stuck in one call has not failed yet, so `failures` and `failingSince` say nothing about it. Its `queued` rises
-instead, and once the queue is full `dropped` does too.
+A sink stuck in one call has not failed yet, so `failures` and `failingSince` say nothing about it. `busyFor`, on the
+`InstalledSink` too, says how long the call running now has taken, and is null while none runs:
+
+```kotlin
+val stuck = Log.sinks.value.filter { (it.busyFor ?: Duration.ZERO) > 10.seconds }
+```
+
+Choose a time longer than a slow write, or than the `timeout` of a `SuspendingSink`, takes.
 
 A `SinkError` is one of five cases:
 

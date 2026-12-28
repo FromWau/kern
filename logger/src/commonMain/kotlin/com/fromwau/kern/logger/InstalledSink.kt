@@ -272,6 +272,17 @@ public class InstalledSink internal constructor(
     public val queued: Int
         get() = queue.size
 
+    /**
+     * How long the call into the sink that is running now has taken, a write, a send, its [ConfiguredSink.transform] or
+     * its close; null while none runs, as in the backoff before a retry. A sink that hangs fails no write, so this is
+     * where it shows: a value that goes on growing. Read it as often as you like, as no log call pays for it.
+     *
+     * For a sink added back while a call from before its removal still runs, this is how long it has waited for that
+     * one. Null once [state] is [SinkState.Done], though the call of an abandoned sink may still hang.
+     */
+    public val busyFor: Duration?
+        get() = lifeLock.withLock { (life as? Life.Running)?.call?.started?.elapsedNow() }
+
     /** How many dropped entries the gap entries not yet written will report. */
     internal val pendingGap: Long
         get() {
