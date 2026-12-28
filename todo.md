@@ -485,7 +485,7 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
 - `time`'s Android device test (`./gradlew :time:atdApi30AndroidDeviceTest -PkmpDeviceTests=true`) runs by hand only;
   it proves the bundled table loads from an APK. Passed once on 2026-12-22.
 - [ ] **GraalVM Native Image:** a JVM app that uses kern should build and run as a native image (owner, 2026-12-27;
-  kotoml would probably want it). Nothing is tried yet.
+  kotoml would probably want it).
   - `env`, `exec`, `fs`, `fs-coroutines` and `socket` call C through `java.lang.foreign`. Native Image needs each call's
     signature, and whether it captures `errno`, under `foreign` in a `reachability-metadata.json`; kern ships none. Its
     docs: https://www.graalvm.org/dev/reference-manual/native-image/native-code-interoperability/ffm-api/
@@ -498,6 +498,24 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
     `terminal` calls no C on the JVM yet (step 7 adds it) but looks up `Console.isTerminal` by reflection. By reading:
     where an image lacks that entry, a redirected stream could count as a terminal (`Platform.jvm.kt`). `host` does
     neither.
+  - **klap tried it** (2026-12-28, kern 0.7.0, Linux x64, GraalVM CE 25.6.5.1; not rerun here). Report in the klap
+    repository: `.superpowers/specs/2026-12-28-236-graalvm-native-image.md`; metadata to start from on its local branch
+    `graal/236`, `example/graal-probe/metadata/`.
+    - [ ] `fs`: every call fails in an image, since its C calls are not registered. With `foreign.downcalls` in a
+      `reachability-metadata.json` in the jar a file read works, and its `errno` errors too. That took 14 descriptors; the
+      other calls are not recorded.
+    - [ ] `fs` then answers `NativeAccessDenied`, the wrong reason: the image throws a `LinkageError` for a call that is
+      not registered (`FfmFiles.kt:46`).
+    - [ ] `env`: `ForeignGetcwd` builds its class names at run time, which an image cannot resolve, so `user.dir` answers.
+      Only where there is no `/proc`, so macOS (not run). The metadata for it is on the branch and worked on Linux.
+    - [ ] `env`: in a deleted folder `System.getProperty("user.dir")` throws a `java.lang.Error` in an image, uncaught.
+      kern never throws, so catch it. Also macOS only.
+    - [ ] A missing entry throws `MissingReflectionRegistrationError`, which is no `ReflectiveOperationException`. The
+      tracing agent misses paths a run did not take, so write the entries from the code or catch `LinkageError` too.
+    - `Args = --enable-native-access=ALL-UNNAMED` in `native-image.properties` silences the warning in an image. The calls
+      add about 2.4 MB to every image; a `typeReached` condition may avoid that (not tried).
+    - `terminal`'s lookup of `Console.isTerminal` works without an entry. `process`, `host`, `path`, `result`, `fuzzy` and
+      `number` showed nothing wrong in the calls klap makes.
   - Done when a small program over each module runs as a native image in CI.
 
 ### Carried over from the first machine's `todo.md` (2026-12-23)
