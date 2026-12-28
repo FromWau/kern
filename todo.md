@@ -199,7 +199,11 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     Owner (2026-12-28): a log call that runs out of stack or memory drops its line, nothing is thrown, and the next
     call that has room works again. So no pass through of the VM's error, and no more than that either: what the
     machinery adds beyond it (exact counts of such losses, a worker replaced halfway, all classes loaded ahead of
-    the first use) is open, asked as A1b.
+    the first use) was asked as A1b.
+    **A1b: the rule and the count** (owner, 2026-12-28). A line dropped for lack of stack or memory is counted;
+    nothing else of the machinery is promised: no worker replaced halfway (the next call with room restarts it), no
+    loading ahead of the first use (the docs say to use `Log` once at startup). The count is one plain field bumped
+    where the log call catches, which needs no call and no memory. Not built yet; A2 and A3 are decided first.
   - [ ] A2 the life of a removed sink (drain in the background, add back with its queue, abandon, stall watch): 900
     to 1,200 lines.
   - [ ] A3 exact loss books (drops by cause, pending against lost per close, tables by name): 600 to 800 lines.
