@@ -20,8 +20,11 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
@@ -31,7 +34,8 @@ import kotlinx.coroutines.runBlocking
 private const val FINE = "fine"
 private const val NOTHING_ENDED = "nothing ended"
 
-private const val MOST_ROUNDS = 10
+/** How long to look for a program in which a method did end. One alone takes seconds, on a busy machine far longer. */
+private val mostTime = 5.minutes
 
 /**
  * Ends one method of a logger that is in full use as [DroppedFrames] does, at the place the first argument names,
@@ -71,11 +75,12 @@ internal object DroppedLoggerFrameProgram {
         }
     }
 
-    /** What a log call that wakes the worker comes to last. */
+    /** What a log call that wakes the worker comes to last. The worker has its task on the way back out of it. */
     private class Trapping(private val behind: CoroutineDispatcher) : CoroutineDispatcher() {
         override fun dispatch(context: CoroutineContext, block: Runnable) {
             if (place == EndedAt.WAKING.name) DroppedFrames.trap(block)
             behind.dispatch(context, block)
+            if (place == EndedAt.WOKEN.name) DroppedFrames.trap(block)
         }
     }
 
@@ -145,34 +150,28 @@ internal object DroppedLoggerFrameProgram {
 }
 
 /**
- * Where a method that ends leaves something undone that the logger has to repair, so a run fails without that repair.
- *
- * @property endsOnEveryJdk whether one ends there on JDK 17 too, whose JIT seldom leaves anything out elsewhere.
+ * Where a method that ends leaves something undone that the logger has to repair, so a run fails without that repair:
+ * before and after a log call hands its sink's worker a task, and in a write. Inside the queue there is no code of a
+ * test's to end one, so for the steps before and after an entry is queued `FullHeapCountProgram` alone fills the heap.
  */
-private enum class EndedAt(val endsOnEveryJdk: Boolean) {
-    WAKING(endsOnEveryJdk = true),
-    WRITE(endsOnEveryJdk = true),
-}
+private enum class EndedAt { WAKING, WOKEN, WRITE }
 
 class DroppedFrameJvmTest {
-    private val leavesOutMore = Runtime.version().feature() >= 21
-
     /**
      * Runs two programs for each of [places], and two more for each where no method ended: on a busy machine the JIT
      * leaves nothing out at a place in many of them, and such a run says nothing about the logger.
      */
     private fun assertGoesOn(vararg places: EndedAt) {
-        var untested = places.toList()
-        repeat(MOST_ROUNDS) {
-            if (untested.isEmpty()) return
-            val ended = endedIn(untested)
-            untested = untested.filter { (leavesOutMore || it.endsOnEveryJdk) && it !in ended }
+        val end = TimeSource.Monotonic.markNow() + mostTime
+        var untested = places.toSet()
+        while (untested.isNotEmpty()) {
+            assertTrue(end.hasNotPassedNow(), "nothing to test at $untested: no method ended there in $mostTime")
+            untested -= endedIn(untested)
         }
-        assertEquals(emptyList(), untested, "no method ended there, so nothing was tested")
     }
 
     /** Those of [places] where a method ended in one of two programs, none of which may find anything wrong. */
-    private fun endedIn(places: List<EndedAt>): Set<EndedAt> {
+    private fun endedIn(places: Set<EndedAt>): Set<EndedAt> {
         val runs = places.flatMap { listOf(it, it) }
 
         val outputs = outputsOf(
@@ -189,7 +188,7 @@ class DroppedFrameJvmTest {
 
     @Test
     fun `the logger goes on after a full heap ended a log call that woke its sink without its finally`() =
-        assertGoesOn(EndedAt.WAKING)
+        assertGoesOn(EndedAt.WAKING, EndedAt.WOKEN)
 
     @Test
     fun `the logger goes on after a full heap ended a write of its worker without its finally`() =
