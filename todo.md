@@ -230,7 +230,9 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     answer that kept today's rule): a `flush`, `close`, `awaitFlushed` or `awaitClosed` called from inside a sink's
     `write`, `close()` or function returns a typed error at once and closes nothing; one mark per thread tells. A
     sink is a destination, and closing is the program's call. So no ring of sinks can form, and the sets of callers
-    carried through closes go. Logging from a sink stays as it is. A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
+    carried through closes go. Logging from a sink stays as it is. **A5c: A** (owner, same day): a sink that is closed
+    stays closed until something is written to it; a close that finds it closing waits for that close, one that
+    finds it closed returns the remembered result. Its `close()` runs once after the last write, not at every call. A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
     starts sends on JS: 300. A8 gap entries made simple: 600. A9 `fields` without waits across threads: 180.
     A10 `Rejected(entries)`: 150. A11 `holdUntilConfigured`: 200.
   - On P1 to P6: the close, the batch in hand and the life are one state, not three, since keeping them apart keeps
