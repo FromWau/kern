@@ -14,6 +14,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 
@@ -27,26 +29,37 @@ class BusyForTest {
         logger.removeAll()
     }
 
+    /** That a call which began after [earliest] and before [latest] is shown as running since then. */
+    private fun assertBusySince(earliest: TimeMark, latest: TimeMark, installed: InstalledSink) {
+        val atLeast = latest.elapsedNow()
+        val busyFor = assertNotNull(installed.busyFor)
+        val atMost = earliest.elapsedNow()
+        assertTrue(busyFor in atLeast..atMost, "$busyFor, not in $atLeast..$atMost")
+    }
+
     @Test
     fun `a call that does not return shows how long it has run and starts over with the next`() = runTest {
         val answers = List(2) { CompletableDeferred<Unit>() }
+        val begun = List(2) { CompletableDeferred<TimeMark>() }
         val remote = SendRecorder(batch = 1, gather = Duration.ZERO, timeout = 1.minutes) { call, _ ->
+            begun[call - 1].complete(TimeSource.Monotonic.markNow())
             answers[call - 1].await()
             null
         }
         val installed = logger.addOrFail(remote.sink)
         assertNull(installed.busyFor)
 
+        // It begins between the log call and what the sink does first.
+        val logged = TimeSource.Monotonic.markNow()
         repeat(2) { log.i { "line $it" } }
-        eventually { remote.sent.size == 1 }
+        val first = begun[0].await()
         realDelay(100.milliseconds)
-        val longest = assertNotNull(installed.busyFor)
-        assertTrue(longest >= 100.milliseconds, "$longest")
+        assertBusySince(logged, first, installed)
         assertEquals(SinkHealth(), installed.health.value)
 
+        val answered = TimeSource.Monotonic.markNow()
         answers[0].complete(Unit)
-        eventually { remote.sent.size == 2 }
-        assertTrue(assertNotNull(installed.busyFor) < longest)
+        assertBusySince(answered, begun[1].await(), installed)
 
         answers[1].complete(Unit)
         eventually { installed.queued == 0 && installed.busyFor == null }

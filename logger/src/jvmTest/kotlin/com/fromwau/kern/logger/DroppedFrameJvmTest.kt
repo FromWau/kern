@@ -1,0 +1,197 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
+package com.fromwau.kern.logger
+
+import com.fromwau.kern.result.EmptyResult
+import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.DROPPED_FRAME_ARGS
+import com.fromwau.kern.test.support.DroppedFrames
+import com.fromwau.kern.test.support.becomesTrue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.plusAssign
+import kotlin.coroutines.CoroutineContext
+import kotlin.system.exitProcess
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+
+private const val FINE = "fine"
+private const val NOTHING_ENDED = "nothing ended"
+
+private const val MOST_ROUNDS = 10
+
+/**
+ * Ends one method of a logger that is in full use as [DroppedFrames] does, at the place the first argument names,
+ * and prints what then no longer works.
+ */
+internal object DroppedLoggerFrameProgram {
+    /** All that `Dispatchers.IO` has. */
+    private const val SHARED_THREADS = 64
+
+    /** In each of three rounds. HotSpot's C2 takes a method after 5,000 calls, later where it has much to compile. */
+    private const val WAKES = 8_000
+
+    private const val SHARED = "shared"
+    private const val ENDS = "ends"
+
+    private class Counting : LogSink {
+        override val name = "counting"
+        override val onFailure = SinkFailure.Drop(Duration.ZERO)
+
+        val written = AtomicLong(0)
+
+        /** The lines of [linesFromSharedThreads], without the logger's own on what it dropped before. */
+        val shared = AtomicInt(0)
+
+        /** Whether the line whose call or write was ended came through. */
+        val hasEnds = AtomicBoolean(false)
+
+        val last = AtomicReference<LogEntry?>(null)
+
+        override fun write(entry: LogEntry, config: SinkConfig): EmptyResult<SinkError> {
+            if (place == EndedAt.WRITE.name) DroppedFrames.trap(entry)
+            written += 1
+            if (entry.message == SHARED) shared += 1
+            if (entry.message == ENDS) hasEnds.store(true)
+            last.store(entry)
+            return done
+        }
+    }
+
+    /** What a log call that wakes the worker comes to last. */
+    private class Trapping(private val behind: CoroutineDispatcher) : CoroutineDispatcher() {
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (place == EndedAt.WAKING.name) DroppedFrames.trap(block)
+            behind.dispatch(context, block)
+        }
+    }
+
+    private val done = Ok(Unit)
+    private var place = ""
+
+    /** How many of the threads the worker shares with the app's own coroutines get a line to [sink]. */
+    private fun linesFromSharedThreads(log: TaggedLogger, sink: Counting, logger: Logger): Int {
+        val together = CountDownLatch(SHARED_THREADS)
+        runBlocking {
+            repeat(SHARED_THREADS) {
+                launch(Dispatchers.IO) {
+                    together.countDown()
+                    val _ = together.await(5, TimeUnit.SECONDS)
+                    log.i { SHARED }
+                }
+            }
+        }
+        val _ = logger.flush(5.seconds)
+        return sink.shared.load()
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        place = args.single()
+        val sink = Counting()
+        val logger = Logger()
+        val terms = SinkTerms(dispatchers = { Trapping(sinkDispatcher()) })
+        logger.configureOn(terms) { LoggerConfig(listOf(ConfiguredSink(sink)), onReport = {}) }.assertSuccess()
+        val installed = logger.sinks.value.single()
+        val log = logger.tag("app")
+        repeat(3) {
+            repeat(200_000) { log.i { "warm" } }
+            // Waking the worker has to be compiled as well. A call wakes it only once it has written the line before
+            // and fallen asleep again: until it takes a line, it still counts as asleep.
+            val _ = logger.flush(10.seconds)
+            repeat(WAKES) {
+                val before = sink.written.load()
+                log.i { "warm" }
+                while (sink.written.load() == before || !installed.isAsleep) Thread.yield()
+            }
+            // The JIT compiles beside this.
+            Thread.sleep(300)
+        }
+        val _ = logger.flush(10.seconds)
+        val lostBefore = installed.health.value.dropped
+        val _ = DroppedFrames.endOne { log.i { ENDS } }
+
+        val wrong = mutableListOf<String>()
+        if (!DroppedFrames.hasEnded) return println(NOTHING_ENDED).also { exitProcess(0) }
+        val before = sink.written.load()
+        log.i { "after" }
+        if (!runBlocking { becomesTrue(5.seconds) { sink.written.load() > before } }) wrong += "not written by itself"
+        val flushed = logger.flush(5.seconds)
+        if (flushed != Ok(Flushed.FullyWritten) && sink.last.load()?.message != "after") wrong += "flush: $flushed"
+        val lost = installed.health.value.dropped - lostBefore
+        if (lost != (if (sink.hasEnds.load()) 0L else 1L)) wrong += "written: ${sink.hasEnds.load()}, yet $lost lost"
+        log.i { "last" }
+        val _ = logger.flush(5.seconds)
+        if (sink.last.load()?.message != "last") wrong += "last line not written"
+        if (linesFromSharedThreads(log, sink, logger) != SHARED_THREADS) wrong += "a thread no longer logs to the sink"
+        logger.configure { LoggerConfig(emptyList()) }.assertSuccess()
+        if (!runBlocking { becomesTrue(8.seconds) { installed.isDone } }) wrong += "never closed"
+        println(if (wrong.isEmpty()) FINE else "$place: $wrong")
+        exitProcess(0)
+    }
+}
+
+/**
+ * Where a method that ends leaves something undone that the logger has to repair, so a run fails without that repair.
+ *
+ * @property endsOnEveryJdk whether one ends there on JDK 17 too, whose JIT seldom leaves anything out elsewhere.
+ */
+private enum class EndedAt(val endsOnEveryJdk: Boolean) {
+    WAKING(endsOnEveryJdk = true),
+    WRITE(endsOnEveryJdk = true),
+}
+
+class DroppedFrameJvmTest {
+    private val leavesOutMore = Runtime.version().feature() >= 21
+
+    /**
+     * Runs two programs for each of [places], and two more for each where no method ended: on a busy machine the JIT
+     * leaves nothing out at a place in many of them, and such a run says nothing about the logger.
+     */
+    private fun assertGoesOn(vararg places: EndedAt) {
+        var untested = places.toList()
+        repeat(MOST_ROUNDS) {
+            if (untested.isEmpty()) return
+            val ended = endedIn(untested)
+            untested = untested.filter { (leavesOutMore || it.endsOnEveryJdk) && it !in ended }
+        }
+        assertEquals(emptyList(), untested, "no method ended there, so nothing was tested")
+    }
+
+    /** Those of [places] where a method ended in one of two programs, none of which may find anything wrong. */
+    private fun endedIn(places: List<EndedAt>): Set<EndedAt> {
+        val runs = places.flatMap { listOf(it, it) }
+
+        val outputs = outputsOf(
+            runs.map { listOf(DroppedLoggerFrameProgram::class.java.name, it.name) },
+            heap = "64m",
+            limit = 90.seconds,
+            withStandardError = false,
+            jvmArgs = DROPPED_FRAME_ARGS,
+        ).map { it?.trim() }
+
+        assertEquals(emptyList(), outputs.filterNot { it == FINE || it == NOTHING_ENDED })
+        return runs.filterIndexed { index, _ -> outputs[index] == FINE }.toSet()
+    }
+
+    @Test
+    fun `the logger goes on after a full heap ended a log call that woke its sink without its finally`() =
+        assertGoesOn(EndedAt.WAKING)
+
+    @Test
+    fun `the logger goes on after a full heap ended a write of its worker without its finally`() =
+        assertGoesOn(EndedAt.WRITE)
+}
