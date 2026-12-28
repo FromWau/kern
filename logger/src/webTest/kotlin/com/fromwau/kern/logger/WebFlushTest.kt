@@ -5,6 +5,7 @@ import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.ResultError
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.onError
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
@@ -18,11 +19,9 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 
 @JsName("console")
@@ -357,6 +356,34 @@ class WebFlushTest {
         assertTrue(timedOut.pending in 1..19, "$timedOut")
         assertEquals(20, timedOut.pending + sink.messages.count { it.startsWith("entry") })
         assertEquals(timedOut.pending.toLong(), installed.health.value.dropped)
+    }
+
+    @Test
+    fun `awaitClosed closes every sink once even when their writes take longer than its timeout`() = runTest {
+        val sinks = List(3) {
+            Recorder(
+                "slow $it",
+                onWrite = {
+                    val until = TimeSource.Monotonic.markNow() + 250.milliseconds
+                    while (until.hasNotPassedNow()) continue
+                },
+            )
+        }
+        val installed = sinks.map { logger.addOrFail(it) }
+        log.i { "entry" }
+
+        val closed = logger.awaitClosed(100.milliseconds)
+
+        eventually { sinks.all { it.closes == 1 } }
+        realDelay(50.milliseconds)
+        assertEquals(List(3) { 1 }, sinks.map { it.closes })
+        // One is written or lost, and what is lost is said.
+        val written = sinks.filter { "entry" in it.messages }.map { it.name }.toSet()
+        val lost = installed.associate { it.name to it.health.value.dropped }.filterValues { it > 0 }
+        assertEquals(sinks.map { it.name }.toSet(), written + lost.keys)
+        assertEquals(emptySet(), written intersect lost.keys)
+        val said = closed.errorOrNull()?.errors.orEmpty().mapValues { (_, errors) -> errors.last() }
+        assertEquals(lost.mapValues { (_, count) -> SinkError.Lost(count) }, said.filterKeys { it in lost })
     }
 
     @Test

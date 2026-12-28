@@ -5,6 +5,7 @@ import com.fromwau.kern.result.Ok
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
@@ -71,6 +72,19 @@ class ProgramEndNodeTest {
             logTo(sink, "one", "two", "three")
         } ?: return
         assertEquals(listOf("write one, two", "write three"), printed)
+    }
+
+    @Test
+    fun `a program ends once a close gave up on a sink that always fails`() {
+        val printed = printedBy("given up") {
+            val sink = SuspendingSink("dead", retry, gather = 50.milliseconds) { _, _ -> Err(refused) }
+            val logger = testLogger()
+            val _ = logger.addOrFail(sink)
+            logger.tag("app").i { "one" }
+            println("write ${logger.close(200.milliseconds)}")
+        } ?: return
+        assertEquals(1, printed.size, "$printed")
+        assertTrue("TimedOut(pending=1" in printed.single(), printed.single())
     }
 
     @OptIn(DelicateCoroutinesApi::class)
