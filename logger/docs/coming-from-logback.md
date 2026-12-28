@@ -126,5 +126,8 @@ val log = Log.tag("Checkout").fields { "thread" to Thread.currentThread().name }
   `logger-slf4j`.
 - **Markers.** `logger-slf4j` keeps those of a library as the field `marker`: a name, or a list of names when the call
   has several. Of nested markers it keeps the outer one. So a filter for one marker has to look into a list too.
+  Give audit lines a tag of their own instead, as in [the configuration](#the-configuration): a sink's `tags` keep other
+  lines out of its queue, while a `transform` runs behind it, so lines it skips can crowd out the ones you want. Where
+  you cannot change the old calls, give that sink `drop = DropPolicy.Wait(max)`, and a log call may wait for up to `max`.
 - **A root logger whose level the others inherit.** The tag `ROOT` is one like any other. Set the sink's `level`.
 - **Sinks for mail, syslog, sockets or a database.** [Write one](../README.md#a-sink-of-your-own).

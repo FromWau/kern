@@ -151,7 +151,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     then change with every write. Built.
   - [x] Q4. Losses by cause. **A** (2026-12-28): `SinkHealth.droppedBy`, a count for each `DropCause`; `dropped` is
     their sum. Built.
-  - [ ] Q5. A filter that runs before the queue, so skipped entries take up no room (an audit sink kept 129 of 160).
+  - [x] Q5. A filter that runs before the queue, so skipped entries take up no room (an audit sink kept 129 of 160).
+    **C** (2026-12-28): no new API, as `level` and `tags` already filter there; the migration page says so.
   - [ ] Q6. Standard error coloured on a JVM terminal under `AUTO`, at least on Linux.
   - [ ] Q7. What goes out first when a web page closes, and how to hand it to `sendBeacon`.
   - [ ] Q8. Masking that keeps an exception's type and stack trace for Sentry.
