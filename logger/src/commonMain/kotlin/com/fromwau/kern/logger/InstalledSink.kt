@@ -233,8 +233,9 @@ public class InstalledSink internal constructor(
 
     // When the gathering under way ends, for whichever worker goes on with it.
     private var gatherEnd: TimeMark? = null
-    private var closedSinceWrite = false
-    private var lastClose: EmptyResult<SinkError> = Ok(Unit)
+
+    // How the last close of the sink ended, null once something was written since.
+    private var lastClose: EmptyResult<SinkError>? = null
 
     private val publishedState = Published<SinkState>(SinkState.Active, scope)
 
@@ -475,7 +476,7 @@ public class InstalledSink internal constructor(
     private fun closeAbandoned() = callingSink {
         giveUpTakenFromRetry()
         giveUpFailedGapEntry()
-        if (!closedSinceWrite) {
+        if (lastClose == null) {
             val _ = closeSinkOnce()
         }
     }
@@ -1867,7 +1868,7 @@ public class InstalledSink internal constructor(
         batch: Batch? = null,
         gapEntry: GapEntry? = null,
     ): SinkError? {
-        closedSinceWrite = false
+        lastClose = null
         gapBeingWritten = gapEntry
         isGapAlone = batch == null
         val sender = currentCoroutineContext()[ContinuationInterceptor] as WorkerDispatcher
@@ -1954,7 +1955,7 @@ public class InstalledSink internal constructor(
         isGapAlone: Boolean = false,
         write: () -> EmptyResult<SinkError>,
     ): SinkError? {
-        closedSinceWrite = false
+        lastClose = null
         gapBeingWritten = gapEntry
         this.isGapAlone = isGapAlone
         return try {
@@ -2247,7 +2248,7 @@ public class InstalledSink internal constructor(
         call: SinkCall,
         sentGapFailure: SinkError?,
     ): EmptyResult<SinkError> {
-        if (once && closedSinceWrite) return lastClose
+        if (once) lastClose?.let { return it }
         val closed = callingSink(callers) {
             val gapFailure = sentGapFailure ?: writeGap(call)
             val closeFailure = closeSinkOnce(call)
@@ -2261,7 +2262,6 @@ public class InstalledSink internal constructor(
             val failure = ownFailure ?: (gapFailure ?: lateGapFailure)?.takeUnless { it is SinkError.Rejected }
             if (failure == null) Ok(Unit) else Err(failure)
         }
-        closedSinceWrite = true
         lastClose = closed
         return closed
     }
