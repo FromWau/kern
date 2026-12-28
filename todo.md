@@ -189,6 +189,25 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   - P5 `InstalledSink.Wait`: `giveUp` and `isCutOff` as `Open | CutOff | GaveUp`.
   - P6 the kind of sink: `batches`, `suspending` and `writeStep` as one sealed type. The pass itself doubts this one.
   - Its order: P1 and P5 as a trial, then P4, P3, P2.
+  **The audit ran** (2026-12-28, Fable, read only, no test run by it). Verdict: too much, yes; the workmanship is
+  not hacky, but the inside of `InstalledSink` is patch on patch, as six parties change one sink's state under two
+  locks and every statement may fail on a full stack or heap. The three apps here that use it (echo, Enigma, kortex)
+  use `Log`, `configure`, `StderrSink`, `LogFormat` and `TestSink` only (checked by grep). Cuts by its ranking, each
+  for the owner to decide, lines as its own estimates:
+  - [ ] A1 going on after a full stack or heap: 1,500 to 1,900 lines, 100 to 294 tests, 47% of the JVM test time,
+    `failAt` at 35 places in main code. No logger it read promises this (Logback, Log4j2, Kermit, Napier, Rust, Go).
+  - [ ] A2 the life of a removed sink (drain in the background, add back with its queue, abandon, stall watch): 900
+    to 1,200 lines.
+  - [ ] A3 exact loss books (drops by cause, pending against lost per close, tables by name): 600 to 800 lines.
+  - [ ] A4 `SuspendingSink` out of the core: 500 to 600. A5 close extras (`idle`, closes from inside a sink, joined
+    requests, `once`): 400 to 500. A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
+    starts sends on JS: 300. A8 gap entries made simple: 600. A9 `fields` without waits across threads: 180.
+    A10 `Rejected(entries)`: 150. A11 `holdUntilConfigured`: 200.
+  - On P1 to P6: the close, the batch in hand and the life are one state, not three, since keeping them apart keeps
+    the epoch counters (`abandons`, `wakes`, `removals`); P4 and P5 agreed, P3 only after A3, P6 no (those are
+    `val`s, no state). Decide A1 to A3 first, as they delete most of the fields the states would rearrange.
+  - Its sketch of a simpler core: one `Phase` per sink replaced whole under one lock by a pure `next(core, action)`,
+    where a late answer for a call the state has left changes nothing. Its guess: 2,500 to 3,000 main lines.
 - [ ] Not checked yet: the native hang when a handler and `main` both call `exit` (`while-a-request-is-handled.md` names
   it), and `sift foo dir >&-` exiting 0 on the JVM but 2 natively.
 
