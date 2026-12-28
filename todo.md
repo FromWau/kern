@@ -225,7 +225,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     **A4b: A** (owner, 2026-12-28). A blocking `flush` or `close` on JS and Wasm starts no send; it reports those
     entries as still queued, and `awaitFlushed` and `awaitClosed` wait for them.
   - [ ] A4 `SuspendingSink` out of the core: 500 to 600. A5 close extras (`idle`, closes from inside a sink, joined
-    requests, `once`): 400 to 500. A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
+    requests, `once`): 400 to 500. **A5a: A** (owner, 2026-12-28): `idle` goes from all six calls; one timeout
+    per call, and a slow sink is closed first by its own `close(timeout)`, which stays. A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
     starts sends on JS: 300. A8 gap entries made simple: 600. A9 `fields` without waits across threads: 180.
     A10 `Rejected(entries)`: 150. A11 `holdUntilConfigured`: 200.
   - On P1 to P6: the close, the batch in hand and the life are one state, not three, since keeping them apart keeps
