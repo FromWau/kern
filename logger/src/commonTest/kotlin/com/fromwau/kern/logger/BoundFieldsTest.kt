@@ -13,7 +13,6 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
-import kotlin.time.Duration.Companion.ZERO
 import kotlinx.coroutines.test.runTest
 
 class BoundFieldsTest {
@@ -382,9 +381,7 @@ class BoundFieldsTest {
         var tries = 0
         fun build() = bound.with(
             emptyMap(),
-            FieldsWait(ZERO, onWait = null),
             onThrow = { if (++tries == 1) throw IllegalArgumentException("no room") },
-            onSkip = {},
         )
 
         assertFailsWith<IllegalArgumentException> { build() }
@@ -401,9 +398,7 @@ class BoundFieldsTest {
         build = {
             val _ = bound.with(
                 emptyMap(),
-                FieldsWait(ZERO, onWait = null),
                 onThrow = { if (++reports < 5) build() },
-                onSkip = {},
             )
         }
 
@@ -434,7 +429,7 @@ class BoundFieldsTest {
         fieldsRun = FieldsRun(block, outer = null).also { it.isOver = true }
 
         val fields = try {
-            BoundFields(listOf(block)).with(emptyMap(), FieldsWait(ZERO, onWait = null), onThrow = {}, onSkip = {})
+            BoundFields(listOf(block)).with(emptyMap(), onThrow = {})
         } finally {
             fieldsRun = null
         }

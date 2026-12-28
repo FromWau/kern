@@ -10,7 +10,6 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.ZERO
 
 class BoundFieldsJvmTest {
     private val reports = Reports()
@@ -62,7 +61,7 @@ class BoundFieldsJvmTest {
         repeat(200) { round ->
             val fields = BoundFields(listOf(FieldsBlock { putAll(expected) }))
             fun read(): Map<String, Any?> =
-                fields.with(emptyMap(), FieldsWait(ZERO, onWait = null), onThrow = {}, onSkip = {})
+                fields.with(emptyMap(), onThrow = {})
 
             val sameThread = AtomicReference<Map<String, Any?>>()
 
@@ -112,7 +111,7 @@ internal object FieldsOverflowProgram {
     private val fields = BoundFields(listOf(FieldsBlock { putAll(expected) }))
 
     private fun read(): Map<String, Any?> =
-        fields.with(emptyMap(), FieldsWait(ZERO, onWait = null), onThrow = {}, onSkip = {})
+        fields.with(emptyMap(), onThrow = {})
 
     private fun recurse(): Int {
         val _ = read()

@@ -227,15 +227,14 @@ public class TaggedLogger internal constructor(
      * Calls add up, those with fixed fields included. On a key in several of them, the later call wins, and the fields
      * passed with the entry win over all. This logger itself stays as it was.
      *
-     * @param fields run once for each entry some sink takes, or that a hold keeps, on the thread that logs it, and on
-     *   one thread at a time. Only what it adds to its [FieldsScope] counts, not its last value. Read values that are
-     *   at hand; do not wait in it for another thread or coroutine, nor for a lock a thread may hold while it logs, or
-     *   it can cost fields and even hang the app. A throw from this block is caught and logged with its stack trace,
-     *   once for each class of throw for the life of the block; the logger never throws. Each entry is still logged,
-     *   with `<fields threw ...>` under the key `fields` in place of all this block added, and every other field. An
-     *   entry has `<fields skipped, ...>` there when it is logged by this block itself, or when another thread was
-     *   running it and the call's 100 ms were used up or waiting was of no use. An entry logged by this block has
-     *   100 ms of its own, so the call around it can take several times that.
+     * @param fields run once for each entry some sink takes, or that a hold keeps, on the thread that logs it. Threads
+     *   that log at the same time run it at the same time, so what it reads must be safe to read from several. Only what
+     *   it adds to its [FieldsScope] counts, not its last value. The log call takes as long as this block does, so read
+     *   values that are at hand and do not wait for another thread: one that logs through this logger runs the block
+     *   too, and may wait in turn. A throw from this block is caught and logged with its stack trace, once for each class
+     *   of throw for the life of the block; the logger never throws. Each entry is still logged, with
+     *   `<fields threw ...>` under the key `fields` in place of all this block added, and every other field. An entry
+     *   that this block itself logs through this logger has `<fields skipped, ...>` there.
      */
     public fun fields(fields: FieldsScope.() -> Unit): TaggedLogger =
         TaggedLogger(tag, logger, bound.orNone() + FieldsBlock(fields))

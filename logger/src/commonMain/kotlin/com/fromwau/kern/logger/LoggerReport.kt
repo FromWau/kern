@@ -58,12 +58,6 @@ public sealed interface LoggerReport {
         override val text: String,
     ) : LoggerReport
 
-    /** An entry tagged [tag] was logged without the fields of a [TaggedLogger.fields] block that took too long. */
-    public data class FieldsLeftOut(
-        val tag: String,
-        override val text: String,
-    ) : LoggerReport
-
     /** Why a sink lost entries. */
     public sealed interface Loss {
         /** Its queue of [capacity] entries is full. [SinkHealth.dropped] counts how many it lost. */

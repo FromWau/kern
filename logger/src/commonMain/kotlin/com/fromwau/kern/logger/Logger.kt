@@ -23,7 +23,6 @@ import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.plusAssign
 import kotlin.jvm.JvmField
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -32,9 +31,6 @@ import kotlin.time.TimeSource
 
 /** How long a sink must have dropped nothing before its next drop is reported on standard error again. */
 private inline val DROP_REPORT_QUIET: Duration get() = 1.minutes
-
-/** How long a log call waits in all for its fields blocks that run on other threads, before it logs without them. */
-private inline val FIELDS_WAIT: Duration get() = 100.milliseconds
 
 /** How many entries [Logger.holdUntilConfigured] holds; past that the oldest give way. */
 private const val MAX_HELD = 1024
@@ -52,8 +48,8 @@ private const val MAX_KEPT_ERRORS = 16
  * Sends each entry to the [LogSink]s in its [config]. A log call checks the levels, builds the message and queues the
  * entry for each sink that takes it, then returns. It never suspends, never throws and never waits for a sink to
  * write, unless that sink's [LogSink.drop] is [DropPolicy.Wait]; it may wait briefly for a lock while it queues the
- * entry or during a hold, and up to 100 ms for a [TaggedLogger.fields] block that runs on another thread. Each sink
- * writes on its own worker, so a slow disk or a failing network holds up nothing but that sink.
+ * entry or during a hold. Each sink writes on its own worker, so a slow disk or a failing network holds up nothing but
+ * that sink.
  *
  * Logging catches what your code throws, so a logger never ends an app and keeps logging up to a crash: a message
  * block, a sink's write or close, a field value's `toString()`, a throwable's message. Each throw is logged with its
@@ -92,11 +88,6 @@ public class Logger {
     internal var workerDispatcher: () -> CoroutineDispatcher = ::sinkDispatcher
 
     internal val dropReportQuiet = AtomicReference(DROP_REPORT_QUIET)
-
-    internal val fieldsWait = AtomicReference(FIELDS_WAIT)
-
-    /** Runs in a log call that found a run of its fields block under way, before it waits for that run. */
-    internal var beforeFieldsWait: (() -> Unit)? = null
 
     /** Runs at each [Step], so a test can throw there what a full stack or heap would. */
     internal var failAt: ((Step) -> Unit)? = null
@@ -840,16 +831,7 @@ public class Logger {
         }
         val kept = bound?.with(
             own,
-            FieldsWait(fieldsWait.load(), beforeFieldsWait),
             onThrow = { e -> reports += entryThrew("fields", tag, e) },
-            onSkip = {
-                reportFailure(
-                    "an entry tagged \"$tag\" lacks the fields of a fields block that another thread was still " +
-                        "running after the ${fieldsWait.load()} a call waits for all of its fields blocks. The block " +
-                        "is slow, waits for another thread, or needs a lock that a thread holds while it logs. Let " +
-                        "it only read values that are at hand. This is told once for each block",
-                ) { LoggerReport.FieldsLeftOut(tag, it) }
-            },
         ) ?: own
 
         failAt?.invoke(Step.BUILDING)

@@ -56,7 +56,6 @@ internal fun useEverythingOnce() {
     log.e(IllegalStateException()) { error("unseen") }
     val _ = LoggerReport.SinkFailed("unseen", SinkError.ClosedAlready, "unseen")
     val _ = LoggerReport.SinkTrouble("unseen", SinkError.ClosedAlready, "unseen")
-    val _ = LoggerReport.FieldsLeftOut("unseen", "unseen")
     val losses = listOf(
         LoggerReport.Loss.QueueFull(0),
         LoggerReport.Loss.CloseTimedOut(0),
