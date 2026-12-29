@@ -55,6 +55,15 @@ internal inline fun Sent.noteLostWake() {
     if (runner != null) runner.wakeBrokeOff()
 }
 
+/** Runs [offer] of this for a caller that knows nothing of it, and where that throws does [noteLostWake] first. */
+internal inline fun <T> Sent.notingLostWake(offer: () -> T): T = orWithoutRoom(
+    call = offer,
+    failed = { thrown ->
+        noteLostWake()
+        throw thrown
+    },
+)
+
 /** Begins to offer the entry to the sinks whose [NoRoomCounts.cells] are [cells], where [row] is the entry's. */
 internal fun Sent.startWith(cells: IntArray, row: Int) {
     next = 0

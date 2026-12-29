@@ -866,7 +866,10 @@ public class Logger {
         }
         val kept = bound?.with(own, onThrow = { e -> reports += entryThrew("fields", tag, e) }) ?: own
         var waits: WaitsForRoom? = null
-        reports.forEach { waits = holdOrOffer(it, waits, Sent(sent.writer)) }
+        reports.forEach { report ->
+            val ofReport = Sent(sent.writer)
+            waits = ofReport.notingLostWake { holdOrOffer(report, waits, ofReport) }
+        }
         val entry = LogEntry(time, tag, level, text, kept.withTextKeys(), throwable, error)
         waits = holdOrOffer(entry, waits, sent)
         waits?.await()
@@ -886,7 +889,9 @@ public class Logger {
         failed: SinkError? = null,
         sink: InstalledSink? = from,
     ) {
-        holdOrOffer(throwReport(message, thrown, sink, failed), waits = null, Sent(from))?.await()
+        val report = throwReport(message, thrown, sink, failed)
+        val sent = Sent(from)
+        val _ = sent.notingLostWake { holdOrOffer(report, waits = null, sent)?.await() }
     }
 
     /** [throwReport] for the [part] of an entry that threw [thrown]. */

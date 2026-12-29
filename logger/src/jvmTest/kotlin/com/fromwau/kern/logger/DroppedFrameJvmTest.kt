@@ -35,6 +35,9 @@ import kotlinx.coroutines.runBlocking
 private const val FINE = "fine"
 private const val NOTHING_ENDED = "nothing ended"
 
+/** Has the JIT make one method of more of a log call, so that more of the logger ends with it. */
+private val DEEP_INLINING = listOf("-XX:MaxInlineLevel=40", "-XX:InlineSmallCode=20000", "-XX:MaxInlineSize=325")
+
 /** How long to look for a program in which a method did end. One alone takes seconds, on a busy machine far longer. */
 private val mostTime = 5.minutes
 
@@ -51,6 +54,10 @@ internal object DroppedLoggerFrameProgram {
 
     private const val SHARED = "shared"
     private const val ENDS = "ends"
+    private const val THREW = "<message threw IllegalStateException>"
+
+    // One for all, as filling in a stack trace takes far longer than the call.
+    private val thrownByBlock = IllegalStateException("from the block")
 
     private class Counting : LogSink {
         override val name = "counting"
@@ -70,7 +77,7 @@ internal object DroppedLoggerFrameProgram {
             if (place == EndedAt.WRITE.name) DroppedFrames.trap(entry)
             written += 1
             if (entry.message == SHARED) shared += 1
-            if (entry.message == ENDS) hasEnds.store(true)
+            if (entry.message == ENDS || entry.message == THREW) hasEnds.store(true)
             last.store(entry)
             return done
         }
@@ -79,7 +86,7 @@ internal object DroppedLoggerFrameProgram {
     /** What a log call that wakes the worker comes to last. The worker has its task on the way back out of it. */
     private class Trapping(private val behind: CoroutineDispatcher) : CoroutineDispatcher() {
         override fun dispatch(context: CoroutineContext, block: Runnable) {
-            if (place == EndedAt.WAKING.name) DroppedFrames.trap(block)
+            if (place == EndedAt.WAKING.name || place == EndedAt.THROWING.name) DroppedFrames.trap(block)
             behind.dispatch(context, block)
             if (place == EndedAt.WOKEN.name) DroppedFrames.trap(block)
         }
@@ -87,6 +94,10 @@ internal object DroppedLoggerFrameProgram {
 
     private val done = Ok(Unit)
     private var place = ""
+
+    /** Logs a line whose block throws where that is to be ended, so that the report of that wakes the worker. */
+    private fun logWaking(log: TaggedLogger, message: String) =
+        log.i { if (place == EndedAt.THROWING.name) throw thrownByBlock else message }
 
     /** How many of the threads the worker shares with the app's own coroutines get a line to [sink]. */
     private fun linesFromSharedThreads(log: TaggedLogger, sink: Counting, logger: Logger): Int {
@@ -120,7 +131,7 @@ internal object DroppedLoggerFrameProgram {
             val _ = logger.flush(10.seconds)
             repeat(WAKES) {
                 val before = sink.written.load()
-                log.i { "warm" }
+                logWaking(log, "warm")
                 while (sink.written.load() == before || !installed.isAsleep) Thread.yield()
                 // It counts as asleep a moment before it is, and a line that comes in that moment wakes nothing.
                 LockSupport.parkNanos(20_000)
@@ -130,7 +141,8 @@ internal object DroppedLoggerFrameProgram {
         }
         val _ = logger.flush(10.seconds)
         val lostBefore = installed.health.value.dropped
-        val _ = DroppedFrames.endOne { log.i { ENDS } }
+        sink.hasEnds.store(false)
+        val _ = DroppedFrames.endOne { logWaking(log, ENDS) }
 
         val wrong = mutableListOf<String>()
         if (!DroppedFrames.hasEnded) return println(NOTHING_ENDED).also { exitProcess(0) }
@@ -154,27 +166,28 @@ internal object DroppedLoggerFrameProgram {
 
 /**
  * Where a method that ends leaves something undone that the logger has to repair, so a run fails without that repair:
- * before and after a log call hands its sink's worker a task, and in a write. Inside the queue there is no code of a
- * test's to end one, so for the steps before and after an entry is queued `FullHeapCountProgram` alone fills the heap.
+ * before and after a log call hands its sink's worker a task, before it does so for the report of a block that threw,
+ * and in a write. Inside the queue there is no code of a test's to end one, so for the steps before and after an entry
+ * is queued `FullHeapCountProgram` alone fills the heap.
  */
-private enum class EndedAt { WAKING, WOKEN, WRITE }
+private enum class EndedAt { WAKING, WOKEN, THROWING, WRITE }
 
 class DroppedFrameJvmTest {
     /**
      * Runs two programs for each of [places], and two more for each where no method ended: on a busy machine the JIT
      * leaves nothing out at a place in many of them, and such a run says nothing about the logger.
      */
-    private fun assertGoesOn(vararg places: EndedAt) {
+    private fun assertGoesOn(vararg places: EndedAt, jvmArgs: List<String> = emptyList()) {
         val end = TimeSource.Monotonic.markNow() + mostTime
         var untested = places.toSet()
         while (untested.isNotEmpty()) {
             assertTrue(end.hasNotPassedNow(), "nothing to test at $untested: no method ended there in $mostTime")
-            untested -= endedIn(untested)
+            untested -= endedIn(untested, jvmArgs)
         }
     }
 
     /** Those of [places] where a method ended in one of two programs, none of which may find anything wrong. */
-    private fun endedIn(places: Set<EndedAt>): Set<EndedAt> {
+    private fun endedIn(places: Set<EndedAt>, jvmArgs: List<String>): Set<EndedAt> {
         val runs = places.flatMap { listOf(it, it) }
 
         val outputs = outputsOf(
@@ -182,7 +195,7 @@ class DroppedFrameJvmTest {
             heap = "64m",
             limit = 90.seconds,
             withStandardError = false,
-            jvmArgs = DROPPED_FRAME_ARGS,
+            jvmArgs = DROPPED_FRAME_ARGS + jvmArgs,
         ).map { it?.trim() }
 
         assertEquals(emptyList(), outputs.filterNot { it == FINE || it == NOTHING_ENDED })
@@ -192,6 +205,10 @@ class DroppedFrameJvmTest {
     @Test
     fun `the logger goes on after a full heap ended a log call that woke its sink without its finally`() =
         assertGoesOn(EndedAt.WAKING, EndedAt.WOKEN)
+
+    @Test
+    fun `the logger goes on after a full heap ended the report of a throwing block without its finally`() =
+        assertGoesOn(EndedAt.THROWING, jvmArgs = DEEP_INLINING)
 
     @Test
     fun `the logger goes on after a full heap ended a write of its worker without its finally`() =
