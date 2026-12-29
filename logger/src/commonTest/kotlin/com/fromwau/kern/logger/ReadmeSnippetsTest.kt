@@ -352,7 +352,8 @@ class ReadmeSnippetsTest {
         val sent = mutableListOf<String>()
         var room = 1
         // Stands in for navigator.sendBeacon.
-        fun beacon(entry: LogEntry): Boolean = (room > 0).also { hasRoom ->
+        fun isTooLarge(entry: LogEntry) = entry.message.length > 64 * 1024
+        fun beacon(entry: LogEntry): Boolean = (room > 0 && !isTooLarge(entry)).also { hasRoom ->
             if (hasRoom) {
                 sent += entry.message
                 room--
@@ -361,7 +362,11 @@ class ReadmeSnippetsTest {
         val remote = Recorder("remote")
         val log = Log.tag("App")
         val beacons = LogSink("beacons", onFailure = SinkFailure.Retry()) { entry, _ ->
-            if (beacon(entry)) Ok(Unit) else Err(SinkError.Dropped(BeaconFull))
+            when {
+                beacon(entry) -> Ok(Unit)
+                isTooLarge(entry) -> Err(SinkError.Rejected(BeaconFull))
+                else -> Err(SinkError.Dropped(BeaconFull))
+            }
         }
         Log.configure { config ->
             config.copy(
@@ -385,5 +390,14 @@ class ReadmeSnippetsTest {
 
         assertEquals(listOf("slow", "failed"), sent.toList())
         assertEquals(listOf("opened"), remote.messages)
+
+        // One for the entry behind the large one, and one for the warning that tells of the loss.
+        room = 2
+        log.w { "x".repeat(64 * 1024 + 1) }
+        log.w { "behind it" }
+        val _ = Log.flush()
+
+        assertEquals("behind it", sent.last())
+        assertEquals(1, Log.sinks.value.single { it.name == "beacons" }.health.value.dropped)
     }
 }

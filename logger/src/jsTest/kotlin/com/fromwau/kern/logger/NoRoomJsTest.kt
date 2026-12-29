@@ -5,12 +5,31 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.eventually
+import kotlin.js.js
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+
+class OwnRangeErrorJsTest {
+    @Test
+    fun `a configure whose block throws a RangeError of its own returns NoRoom`() {
+        val logger = testLogger()
+
+        assertEquals(Err(ConfigError.NoRoom), logger.configure { js("'x'.repeat(-1)") })
+        assertEquals(emptyList(), logger.sinks.value)
+    }
+
+    // The example that the docs give.
+    @Test
+    fun `a configure whose block makes an array of a negative size returns NoRoom`() {
+        val logger = testLogger()
+
+        assertEquals(Err(ConfigError.NoRoom), logger.configure { config -> config.also { val _ = ByteArray(-1) } })
+    }
+}
 
 /** Calls to the logger from each of the innermost frames of a few full stacks. */
 class NoRoomEvenJsTest : NoRoomJsTest(firstStack = 0)

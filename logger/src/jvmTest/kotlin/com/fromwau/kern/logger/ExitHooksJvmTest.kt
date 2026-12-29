@@ -17,7 +17,7 @@ internal object ExitHooksProgram {
     private fun installShutdownHook() {
         Runtime.getRuntime().addShutdownHook(
             thread(start = false) {
-                Log.close().onError { failed -> System.err.println("log entries lost: ${failed.errors}") }
+                Log.close().onError { error -> System.err.println("log entries lost: $error") }
             },
         )
     }

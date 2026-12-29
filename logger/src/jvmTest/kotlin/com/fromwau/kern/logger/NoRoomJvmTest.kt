@@ -5,6 +5,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -397,6 +398,64 @@ internal object ConfigureNoRoomProgram {
 }
 
 /** What a full stack costs: the entry of a log call, counted, or the answer of a flush or close. */
+/** Uses [Log] first where there is no stack to make it, then with room, and prints whether that made one that works. */
+@OptIn(ExperimentalAtomicApi::class)
+internal object FirstUseNoRoomProgram {
+    // Kept without a call, as it is caught with no room for one.
+    private var inMaking: StackOverflowError? = null
+    private var isMade = false
+
+    private fun fill(): Int {
+        val depth = try {
+            fill() + 1
+        } catch (_: StackOverflowError) {
+            0
+        }
+        // From the innermost frame outwards, until there is room.
+        if (!isMade) {
+            try {
+                val _ = Log
+                isMade = true
+            } catch (e: StackOverflowError) {
+                inMaking = e
+            }
+        }
+        return depth
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        // Loads the classes, as one that first loads on a full stack can stay broken.
+        val _ = Logger().configure { LoggerConfig(emptyList()) }
+        val _ = MakingLog.made.load()
+        val retry: SinkFailure = SinkFailure.Retry()
+        val _ = retry.backoff
+
+        val deep = Thread(null, { val _ = fill() }, "deep", 300_000L)
+        deep.start()
+        deep.join(20_000)
+
+        val written = mutableListOf<String>()
+        val sink = LogSink("list") { entry, _ ->
+            written += entry.message
+            Ok(Unit)
+        }
+        Log.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        Log.tag("app").i { "after" }
+        val flushed = Log.flush()
+        val makers = inMaking?.stackTrace.orEmpty().map { it.methodName }
+        println(
+            when {
+                "makeLog" !in makers -> "no first use failed as it made the logger: $makers"
+                !isMade -> "no use made the logger"
+                flushed != Ok(Flushed.FullyWritten) || written != listOf("after") -> "$flushed $written"
+                else -> "fine"
+            },
+        )
+        exitProcess(0)
+    }
+}
+
 class NoRoomJvmTest {
     private fun assertFine(vararg program: String) {
         val outputs =
@@ -416,6 +475,18 @@ class NoRoomJvmTest {
     @Test
     fun `a configure on a full stack changes nothing or all and its removed sinks end`() =
         assertFine(ConfigureNoRoomProgram::class.java.name)
+
+    @Test
+    fun `the use of Log after a first one on a full stack makes it`() =
+        assertFine(FirstUseNoRoomProgram::class.java.name)
+
+    @Test
+    fun `a configure whose block throws a VirtualMachineError of its own returns NoRoom`() {
+        val logger = testLogger()
+
+        assertEquals(Err(ConfigError.NoRoom), logger.configure { throw InternalError("the app's own") })
+        assertEquals(emptyList(), logger.sinks.value)
+    }
 
     @Test
     fun `an entry of a hold counts once however little stack its log call found`() =
