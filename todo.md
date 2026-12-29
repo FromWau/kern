@@ -346,10 +346,17 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
 **macOS JVM job of `8b70eca5` (run 52195244387): the first on a Mac since `fs` came there.** 11 tests fail, on both JDKs.
 
 - [ ] `FileSinkLoadingJvmTest`: on macOS a `FileSink` loads classes after it was made, so a full heap could break it.
-- [ ] By their messages the other ten, all in `fs`, rest on Linux in the test itself: `unshare`, `statx`, `/proc`, a
-  socket path too long for macOS, a name not in UTF-8 (two), a JVM that cannot start in such a folder, `ReadOnly` for
-  `/` where Linux says `Denied`, the XDG folders, and an extra line that says a name was skipped. Read each before
-  changing it.
+- [ ] The other ten, all in `fs`, rested on Linux in the test itself. Changed 2026-12-29 (`9a61e8e1` to `c1b8add3`,
+  tests only, not yet seen on a Mac): six check their promise on macOS (descriptors found by `fstat`, sockets bound
+  through a short link as macOS takes 104 bytes, `ReadOnly` for `/`, the config folder under a scratch `user.home`, a
+  new test that shuts the folder after the JVM started), four are skipped there by `assumeTrue` (`unshare`, `statx`,
+  two names not in UTF-8). Least certain on a Mac: relative `fs` calls once a folder above is shut.
+  - [ ] Three tests still report a pass on macOS without checking (`return println(ONLY_UTF8_NAMES)` in
+    `NonUtf8NameJvmTest` and `ReadmeSnippetsJvmTest`).
+  - [ ] `env`: the `workingDirectory()` KDoc and `env/README.md` say that below a folder that may not be searched
+    `getcwd` names the folder the process started in; on macOS `getcwd` failed there in CI.
+  - The old `GettingStartedJvmTest` wrote `settings.toml` into the real `~/Library/Application Support/myapp` on a
+    Mac, as `HOME` does not move the JVM's home; fixed with `-Duser.home`.
 
 - **W2: A** (2026-12-23). On Node `awaitFlushed` and `awaitClosed` wait until Node has handed the lines over, up to their
   timeout, then `TimedOut`. `flush` and `close` stay, with the limit documented. Built
