@@ -10,6 +10,7 @@ import com.fromwau.kern.test.support.DroppedFrames
 import com.fromwau.kern.test.support.becomesTrue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.LockSupport
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
@@ -121,6 +122,8 @@ internal object DroppedLoggerFrameProgram {
                 val before = sink.written.load()
                 log.i { "warm" }
                 while (sink.written.load() == before || !installed.isAsleep) Thread.yield()
+                // It counts as asleep a moment before it is, and a line that comes in that moment wakes nothing.
+                LockSupport.parkNanos(20_000)
             }
             // The JIT compiles beside this.
             Thread.sleep(300)
