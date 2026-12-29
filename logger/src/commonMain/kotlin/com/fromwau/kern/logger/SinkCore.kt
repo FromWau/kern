@@ -74,10 +74,20 @@ internal sealed interface Phase {
 
 /** One call into the sink, known by its identity: a retry of the same batch is another call. */
 internal sealed interface Call {
-    /** @param failures how many tries of [batch] failed in a row before this one. */
-    class Write(val batch: Batch, val failures: Int) : Call
+    /**
+     * One element: whether the call counts as failed where it breaks off, and is not made again. So from when a worker
+     * begins to make it, or a flush or close on a full stack has handed the sink what it is for.
+     */
+    val isMade: BooleanArray
 
-    class Close : Call
+    /** @param failures how many tries of [batch] failed in a row before this one. */
+    class Write(val batch: Batch, val failures: Int) : Call {
+        override val isMade: BooleanArray = BooleanArray(1)
+    }
+
+    class Close : Call {
+        override val isMade: BooleanArray = BooleanArray(1)
+    }
 }
 
 /** What a sink was told to do beyond writing what is logged. */

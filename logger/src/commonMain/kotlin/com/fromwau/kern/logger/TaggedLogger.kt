@@ -36,7 +36,7 @@ public class TaggedLogger internal constructor(
     private val bound: BoundFields? = null,
 ) {
     @JvmField
-    internal val noRoom: Array<NoRoomCounts> = logger.noRoomInForce
+    internal val noRoom: Array<IntArray> = logger.noRoomInForce
 
     internal val levels: Array<LogLevel> = logger.levels
 
@@ -295,7 +295,7 @@ public class TaggedLogger internal constructor(
     ) {
         orWithoutRoom(
             call = { send(levels[severity], throwable, error, fields, message) },
-            failed = { countNoRoom(noRoom[0][severity]) },
+            failed = { countNoRoom(noRoom[0], noRoomCell(severity)) },
         )
     }
 
@@ -353,7 +353,7 @@ public fun <S, E : ResultError> Result<S, E>.logError(
     // TaggedLogger.log.
     orWithoutRoom(
         call = { if (this is Result.Error) log.send(log.levels[Severity.ERROR], null, error, fields, message) },
-        failed = { if (isErrorWithoutCall) countNoRoom(log.noRoom[0][Severity.ERROR]) },
+        failed = { if (isErrorWithoutCall) countNoRoom(log.noRoom[0], noRoomCell(Severity.ERROR)) },
     )
     return this
 }
@@ -378,7 +378,7 @@ public fun <S, E : ResultError> Result<S, E>.logError(
 ): Result<S, E> {
     orWithoutRoom(
         call = { if (this is Result.Error) log.send(level, null, error, fields, message) },
-        failed = { if (isErrorWithoutCall) countNoRoom(log.noRoom[0][severityIn(log.levels, level)]) },
+        failed = { if (isErrorWithoutCall) countNoRoom(log.noRoom[0], noRoomCell(severityIn(log.levels, level))) },
     )
     return this
 }
@@ -418,7 +418,7 @@ public fun <S, E : ResultError> Result<S, E>.logError(
         failed = {
             // At the level of an error whose level could not be picked.
             val severity = picked?.let { severityIn(log.levels, it) } ?: Severity.ERROR
-            if (isErrorWithoutCall) countNoRoom(log.noRoom[0][severity])
+            if (isErrorWithoutCall) countNoRoom(log.noRoom[0], noRoomCell(severity))
         },
     )
     return this

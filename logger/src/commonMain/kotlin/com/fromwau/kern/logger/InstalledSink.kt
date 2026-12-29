@@ -242,25 +242,9 @@ public class InstalledSink internal constructor(
 
     /** Tells the logger's [Reporter] what the runner says. */
     private inner class Host : SinkHost {
-        override fun <T> inside(call: () -> T): T = stepping {
-            val before = currentWriter
-            currentWriter = this@InstalledSink
-            try {
-                call()
-            } finally {
-                currentWriter = before
-            }
-        }
+        override fun <T> inside(call: () -> T): T = stepping { marked(Mark.WRITER, this@InstalledSink, call) }
 
-        override fun <T> stepping(step: () -> T): T {
-            val before = steppingSink
-            steppingSink = this@InstalledSink
-            try {
-                return step()
-            } finally {
-                steppingSink = before
-            }
-        }
+        override fun <T> stepping(step: () -> T): T = marked(Mark.STEPPING, this@InstalledSink, step)
 
         override fun wrote() = owner.reporter.wrote(name, terms.dropReportQuiet)
 
@@ -303,12 +287,9 @@ public class InstalledSink internal constructor(
         override fun ended() = owner.forgetOver()
 
         /** [report] for a runner that nothing may be thrown at, as where the heap has no room for the text. */
-        private fun reporting(report: () -> Unit) = stepping {
-            try {
-                report()
-            } catch (_: Throwable) {
-                // The counters have it.
-            }
+        private fun reporting(report: () -> Unit) {
+            // The counters have what is not reported.
+            orWithoutRoom(call = { stepping(report) }, failed = {})
         }
     }
 }

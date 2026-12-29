@@ -7,7 +7,8 @@ import kotlin.time.Instant
  * the sink's lock.
  */
 internal class Losses {
-    private val byCause = LongArray(DropCause.entries.size)
+    /** How many entries were lost to each cause, by its ordinal. What [with] gives is put in here. */
+    val byCause = LongArray(DropCause.entries.size)
 
     // How many of all lost entries the warnings that were written told of. The counters themselves only grow.
     private var told = 0L
@@ -24,14 +25,34 @@ internal class Losses {
 
     operator fun get(cause: DropCause): Long = byCause[cause.ordinal]
 
-    // On a full heap neither count makes an object, not even an iterator: one that failed halfway would lose entries or
-    // count them again.
-    fun count(cause: DropCause, entries: List<LogEntry>) {
+    // None of the counts makes an object on a full heap, not even an iterator, and the number itself is the last thing
+    // each changes: one that failed halfway would lose entries or count them again.
+
+    /**
+     * How many entries were lost to [cause] once [entries] are too, for the caller to put in [byCause] when nothing
+     * may fail any more.
+     */
+    fun with(cause: DropCause, entries: List<LogEntry>): Long {
         for (index in entries.indices) {
             val at = entries[index].timestamp
             widen(at, at)
         }
-        byCause[cause.ordinal] += entries.size.toLong()
+        return byCause[cause.ordinal] + entries.size
+    }
+
+    fun count(cause: DropCause, entries: List<LogEntry>) {
+        byCause[cause.ordinal] = with(cause, entries)
+    }
+
+    /** Counts what a queue dropped as it was full, and what as it had ended, all logged between [from] and [to]. */
+    fun countDropped(full: Long, atEnd: Long, from: Instant, to: Instant) {
+        val byFull = DropCause.QUEUE_FULL.ordinal
+        val byEnd = DropCause.CLOSED.ordinal
+        val inAllFull = byCause[byFull] + full
+        val inAllAtEnd = byCause[byEnd] + atEnd
+        widen(from, to)
+        byCause[byFull] = inAllFull
+        byCause[byEnd] = inAllAtEnd
     }
 
     /** Counts [count] entries logged between [from] and [to]. */
@@ -70,8 +91,8 @@ internal class Losses {
 
     /** Says that a warning about [count] entries, logged at [at], counted as written and was not. */
     fun notWritten(count: Long, at: Instant) {
-        told = (told - count).coerceAtLeast(0)
         widen(at, at)
+        told = (told - count).coerceAtLeast(0)
     }
 
     /** The counters as [SinkHealth.droppedBy] shows them. */

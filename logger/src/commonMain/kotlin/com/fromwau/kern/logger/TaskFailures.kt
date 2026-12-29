@@ -51,7 +51,8 @@ internal fun CoroutineScope.launchTask(
     // On the JVM a full heap can end a call into onReport without its finally, in a task before this one or in this
     // one. What the logger reports later from this pooled thread would then never reach onReport. Without threads a flush
     // inside onReport may run this in place, where clearing the mark would let onReport call itself.
-    if (hasThreads) isReporting = false
+    val marks = threadMarks()
+    if (hasThreads) marks[Mark.REPORTING] = null
     val failures = coroutineContext[CoroutineExceptionHandler] as? TaskFailures ?: return@launch block()
     failures.reportKept(scope = this@launchTask)
     try {
@@ -61,6 +62,6 @@ internal fun CoroutineScope.launchTask(
     } catch (e: Throwable) {
         failures.report(e)
     } finally {
-        if (hasThreads) isReporting = false
+        if (hasThreads) marks[Mark.REPORTING] = null
     }
 }

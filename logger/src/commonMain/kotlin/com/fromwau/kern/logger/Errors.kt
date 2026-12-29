@@ -99,7 +99,11 @@ public sealed interface ConfigError : ResultError {
         val reason: String,
     ) : ConfigError
 
-    /** The stack or the memory was full before the change. */
+    /**
+     * The stack or the memory was full before the change. Or the block of [Logger.configure], or a property of a new
+     * sink, threw what looks the same: a `VirtualMachineError` on the JVM and Android, a `RangeError` on JS, which
+     * `"x".repeat(-1)` throws too, or an `OutOfMemoryError` on native.
+     */
     public data object NoRoom : ConfigError
 }
 

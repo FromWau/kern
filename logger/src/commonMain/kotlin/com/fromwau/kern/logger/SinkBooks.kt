@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.update
  * @param tellsGivenUp whether the sink is told what it is not handed again, by whoever calls [takeGivenUp].
  * @param sends whether the sink suspends in its calls, which it then knows as sends.
  * @param gather how long entries wait for more to be written with them.
- * @param noRoom how many log calls had no room to queue their entry, counted without a lock.
+ * @param noRoom how many log calls had no room to queue their entry.
  */
 internal class SinkBooks(
     private val queue: EntryQueue,
@@ -30,13 +30,16 @@ internal class SinkBooks(
     private val sends: Boolean,
     private val gather: Duration,
     private val host: SinkHost,
-    private val noRoom: () -> Int,
+    private val noRoom: NoRoomOfSink,
 ) {
     // Guards every field below. The queue has a lock of its own, for the log calls, which is only ever taken inside.
     private val lock = Lock()
     private var core = SinkCore()
     private val losses = Losses()
     private var failures = Failures()
+
+    // The last call that was to be made again. Only of whoever makes the calls, one at a time.
+    private var again: Call? = null
 
     // How many of noRoom the losses count already: noRoom itself is never set back, as log calls add to it meanwhile.
     private var countedNoRoom = 0
@@ -55,11 +58,27 @@ internal class SinkBooks(
     // The throws reported so far, by what threw.
     private val reportedThrows = mutableMapOf<ThrowSource, MutableSet<String>>()
 
-    // Whether health does not show the latest yet, so that a write that changes nothing in it makes no new one.
-    private var isHealthStale = false
+    // What has changed and is not told of yet, by the constants of News, for [announce], which runs without the lock.
+    // An array, set in the same go as what it tells of, so that a change is told of later where that finds no room.
+    private val news = BooleanArray(News.COUNT)
 
-    // Whether the queue dropped entries that the host was not told of yet, which is never called under the lock.
-    private var hasNewDrops = false
+    // How many of the entries that closes gave up on were reported.
+    private var reportedClosed = 0L
+
+    // Whether the end of the sink was reported, with all it lost.
+    private var isEndReported = false
+
+    // Made ahead, as every write looks for what the queue dropped.
+    private val countDrops = object : CountDropped {
+        override fun count(dropped: Gap, atEnd: Long) {
+            val asFull = dropped.count - atEnd
+            val hasFull = asFull > 0
+            val news = news
+            losses.countDropped(asFull, atEnd, dropped.from, dropped.to)
+            news[News.HEALTH] = true
+            if (hasFull) news[News.DROPS] = true
+        }
+    }
 
     private val publishedHealth = MutableStateFlow(SinkHealth())
     private val publishedState = MutableStateFlow<SinkState>(SinkState.Active)
@@ -75,14 +94,28 @@ internal class SinkBooks(
         val start: FailedStart? = null,
     )
 
+    private object News {
+        /** [health] does not show the latest. A write that changes nothing in it so makes no new one. */
+        const val HEALTH = 0
+        const val STATE = 1
+
+        /** The queue dropped entries as it was full. */
+        const val DROPS = 2
+
+        /** The sink has died, or a close gave up on entries. */
+        const val LOSS = 3
+        const val END = 4
+        const val COUNT = 5
+    }
+
     private class FailedStart(val error: SinkError, val since: Instant)
 
     val state: StateFlow<SinkState> = publishedState
 
-    /** Counts what a full queue dropped first, so that what is read is the latest. */
+    /** Counts what a full queue dropped first, so that what is read is the latest, where there is room for that. */
     val health: StateFlow<SinkHealth>
         get() {
-            host.stepping { publishedHealth.update { currentHealth() } }
+            orWithoutRoom(call = { host.stepping { publishedHealth.update { currentHealth() } } }, failed = {})
             return publishedHealth
         }
 
@@ -126,7 +159,7 @@ internal class SinkBooks(
 
     /** Whether a flush, a close or a deadline waits for the sink. */
     val isWaitedFor: Boolean
-        get() = lock.withLock { waits.isNotEmpty() }
+        get() = lock.withLock { waits.any { it.answer == null } }
 
     /** Whether a close or a removal waits for the sink, for as long as its time goes on. */
     val isAwaited: Boolean
@@ -150,9 +183,9 @@ internal class SinkBooks(
      * a [Todo.Watch] at most once and outermost; never [Todo.Take], [Todo.Lose] or [Todo.LoseQueued].
      */
     fun tell(action: Action): Todo {
-        val step = lock.withLock { step(action) }
-        announce(step)
-        return step.todo
+        val todo = lock.withLock { step(action) }
+        announce()
+        return todo
     }
 
     /** Has what is queued written at once, a retry included, and gives what waits for that. */
@@ -179,7 +212,7 @@ internal class SinkBooks(
             waits += wait
             Begun(wait, target, step(choose()))
         }
-        announce(begun.step)
+        announce()
         return begun
     }
 
@@ -187,9 +220,13 @@ internal class SinkBooks(
      * Takes no entry from now on, has the rest written within [by] and the sink closed for good. The caller is to
      * [announce] what came of it. May be told again where it failed before.
      */
-    fun remove(by: ComparableTimeMark): Step = lock.withLock {
-        queue.refuse()
-        step(Action.Remove(by), isNews = true)
+    fun remove(by: ComparableTimeMark) {
+        lock.withLock {
+            queue.refuse()
+            // Told of though the state may show it already, as where this is told again.
+            news[News.STATE] = true
+            val _ = step(Action.Remove(by))
+        }
     }
 
     /** Waits until [mark] is no longer when the sink gives up. */
@@ -211,6 +248,10 @@ internal class SinkBooks(
         countDropped()
         wait.end()
     }
+
+    /** Has the losses count what [counts] has for this sink at [place] too, which is to replace [inForce]. */
+    fun countIn(counts: NoRoomCounts, place: Int, inForce: NoRoomCounts) =
+        lock.withLock { noRoom.follow(counts, place, inForce) }
 
     fun isSettled(target: Long): Boolean = queue.isSettled(target)
 
@@ -241,7 +282,7 @@ internal class SinkBooks(
                 )
             }
             if (hasTaken && failures.since != null) failures = failures.copy(since = null)
-            if (failures !== before) isHealthStale = true
+            if (failures !== before) news[News.HEALTH] = true
             true
         }
         publishHealth()
@@ -253,8 +294,7 @@ internal class SinkBooks(
     fun transformed(call: Call.Write, kept: List<LogEntry>, lost: List<LogEntry>): Boolean {
         val isCurrent = lock.withLock {
             if (runningPhase?.call !== call) return@withLock false
-            count(DropCause.OTHER, lost)
-            call.batch.transformedTo(kept)
+            losing(DropCause.OTHER, lost) { call.batch.transformedTo(kept) }
             true
         }
         publishHealth()
@@ -275,7 +315,7 @@ internal class SinkBooks(
     fun lostBySink(count: Long, from: Instant, to: Instant) {
         lock.withLock {
             losses.count(DropCause.OTHER, count, from, to)
-            isHealthStale = true
+            news[News.HEALTH] = true
         }
         publishHealth()
     }
@@ -290,7 +330,7 @@ internal class SinkBooks(
                 losses.count(DropCause.FAILED, listOf(entry))
             }
             failures = failures.copy(count = failures.count + 1, last = error)
-            isHealthStale = true
+            news[News.HEALTH] = true
         }
         publishHealth()
     }
@@ -314,7 +354,7 @@ internal class SinkBooks(
             failures = failures.copy(
                 start = FailedStart(SinkError.Dropped(Thrown(thrown)), failures.start?.since ?: now()),
             )
-            isHealthStale = true
+            news[News.HEALTH] = true
         }
         publishHealth()
     }
@@ -323,15 +363,16 @@ internal class SinkBooks(
         lock.withLock {
             if (failures.start == null) return
             failures = failures.copy(start = null)
-            isHealthStale = true
+            news[News.HEALTH] = true
         }
         publishHealth()
     }
 
     /**
      * Ends a call that nobody makes any more, as whoever did died in it, as failed with [error], but for the entries
-     * the sink had answered for. Returns what is left to do, [Todo.Ask] for no such call. Only for whoever makes the
-     * calls, while making none: anyone else could end one that has just begun.
+     * the sink had answered for. Returns what is left to do, [Todo.Ask] for no such call, and once the call itself
+     * where it is not [Call.isMade]. Only for whoever makes the calls, while making none: anyone else could end one
+     * that has just begun.
      */
     fun endBrokenCall(error: () -> SinkError.Dropped): Todo {
         val call = lock.withLock {
@@ -341,6 +382,13 @@ internal class SinkBooks(
                 is Phase.Between, is Phase.Retrying, is Phase.Dead.Closed -> null
             }
         } ?: return Todo.Ask
+        if (!call.isMade[0] && again !== call && isCurrent(call)) {
+            again = call
+            return when (call) {
+                is Call.Write -> Todo.Write(call)
+                is Call.Close -> Todo.Close(call)
+            }
+        }
         val broken = error()
         val batch = (call as? Call.Write)?.batch
         val notTaken = batch?.notTaken()
@@ -355,25 +403,13 @@ internal class SinkBooks(
     }
 
     /** A wait that began, with what is left to do for it and the newest entry it is for. */
-    class Begun<T : Any>(val wait: SinkWait<T>, val target: Long, val step: Step)
+    class Begun<T : Any>(val wait: SinkWait<T>, val target: Long, val todo: Todo)
 
-    // Everything below runs under lock, but for currentHealth, publishHealth and announce.
+    // Everything below runs under lock, but for currentHealth and what tells the host or updates a flow.
 
-    /** What came of an action: all that is to be done and said of it once the lock is given back. */
-    class Step(
-        val todo: Todo,
-        val answered: List<SinkWait<*>>,
-        val loss: LossReport?,
-        val hasNewState: Boolean,
-        val hasEnded: Boolean,
-        val isHealthStale: Boolean,
-    )
-
-    /** @param isNews whether to tell of the state though it did not change just now. */
-    private fun step(action: Action, isNews: Boolean = false): Step {
+    /** Moves the sink on by [action]. What there is to tell of that is left for [announce]. */
+    private fun step(action: Action): Todo {
         countDropped()
-        val before = core
-        val droppedBefore = losses[DropCause.CLOSED]
         var watched: ComparableTimeMark? = null
         var todo = move(action)
         while (true) {
@@ -382,33 +418,42 @@ internal class SinkBooks(
                 // One that was queued since the state looked does not wake a worker that is not asleep yet.
                 Todo.Sleep -> if (core.phase is Phase.Between && !queue.isIdle()) move(Action.Ask) else break
                 is Todo.Watch -> now.then.also { watched = now.mark }
-                is Todo.Lose -> {
-                    count(now.cause, now.entries)
-                    if (tellsGivenUp) givenUp += now.entries
-                    now.then
-                }
-                is Todo.LoseQueued -> now.then.also { loseQueued(now.cause) }
                 else -> break
             }
         }
-        val answered = waits.filter { it.isAnsweredBy(action) }
-        waits -= answered.toSet()
-        return Step(
-            todo = watched?.let { Todo.Watch(it, todo) } ?: todo,
-            answered,
-            loss = lossOf(dropped = losses[DropCause.CLOSED] - droppedBefore, before.phase),
-            hasNewState = isNews || shown(core) != shown(before),
-            hasEnded = before.phase !is Phase.Dead && core.phase is Phase.Dead,
-            isHealthStale,
-        )
+        waits.forEach { val _ = it.isAnsweredBy(action) }
+        return watched?.let { Todo.Watch(it, todo) } ?: todo
     }
 
+    /**
+     * The state after [action], with the entries that loses counted. Where this breaks off nothing has changed but what
+     * is counted already, and the same action may be told again.
+     */
     private fun move(action: Action): Todo {
         val next = next(core, action, onFailure, viewOfQueue(), TimeSource.Monotonic.markNow())
-        val before = core.batchInHand
-        core = next.core
-        if (before != null && before !== core.batchInHand) queue.settle(before)
-        return next.todo
+        val following = next.core
+        val lost = next.todo as? Todo.Lose
+        val afterLost = if (lost == null) next.todo else lost.then
+        val lostQueued = afterLost as? Todo.LoseQueued
+        if (lostQueued != null) loseQueued(lostQueued.cause, following.order)
+        val todo = if (lostQueued == null) afterLost else lostQueued.then
+        val hasNewState = shown(following) != shown(core)
+        val hasEnded = core.phase !is Phase.Dead && following.phase is Phase.Dead
+        val allGivenUp = if (lost != null && tellsGivenUp) givenUp + lost.entries else givenUp
+        val news = news
+        val batch = core.batchInHand
+        losing(lost?.cause ?: DropCause.OTHER, lost?.entries.orEmpty()) {
+            if (batch != null && batch !== following.batchInHand) queue.settle(batch)
+        }
+        // Plain fields from the count on, as nothing may fail once one of them has changed.
+        givenUp = allGivenUp
+        core = following
+        if (hasNewState) news[News.STATE] = true
+        if (hasEnded) {
+            news[News.LOSS] = true
+            news[News.END] = true
+        }
+        return todo
     }
 
     /** A batch that left the queue as there was no room to go on with it, so that nothing has it in hand. */
@@ -436,56 +481,64 @@ internal class SinkBooks(
     private fun isToGather(oldest: Long): Boolean =
         gather.isPositive() && core.order == Order.None && oldest > urgentUpTo
 
-    private fun loseQueued(cause: DropCause) {
-        strandedBatch?.let {
-            count(cause, it.entries)
-            queue.settle(it)
-        }
-        if (core.order is Order.Remove && cause == DropCause.CLOSED) {
+    private fun loseQueued(cause: DropCause, order: Order) {
+        strandedBatch?.let { batch -> losing(cause, batch.entries) { queue.settle(batch) } }
+        if (order is Order.Remove && cause == DropCause.CLOSED) {
             // With the log calls that wait for room, which nobody makes room for any more.
             val _ = queue.end()
             countDropped()
         } else {
-            queue.drain { count(cause, it) }
+            queue.drain(
+                object : CountLost {
+                    override fun count(entries: List<LogEntry>) = losing(cause, entries) {}
+                },
+            )
         }
     }
 
-    private fun count(cause: DropCause, entries: List<LogEntry>) {
-        if (entries.isEmpty()) return
-        losses.count(cause, entries)
-        isHealthStale = true
+    /**
+     * Counts [entries] as lost to [cause] once [leave] has taken them from where they were, in one go: where [leave]
+     * throws they are still there and not counted, and nothing after it may fail.
+     */
+    private inline fun losing(cause: DropCause, entries: List<LogEntry>, leave: () -> Unit) {
+        val news = news
+        val counts = losses.byCause
+        val place = cause.ordinal
+        val count = losses.with(cause, entries)
+        val hasLost = entries.isNotEmpty()
+        val isOfClose = hasLost && cause == DropCause.CLOSED
+        leave()
+        counts[place] = count
+        if (hasLost) news[News.HEALTH] = true
+        if (isOfClose) news[News.LOSS] = true
     }
 
     /** Counts what the queue dropped by itself and the log calls that had no room. */
     private fun countDropped() {
-        queue.takeDropped()?.let { dropped ->
-            val refused = queue.takenAtEnd
-            losses.count(DropCause.QUEUE_FULL, dropped.count - refused, dropped.from, dropped.to)
-            losses.count(DropCause.CLOSED, refused, dropped.from, dropped.to)
-            isHealthStale = true
-            if (dropped.count > refused) hasNewDrops = true
-        }
-        val calls = noRoom()
+        queue.takeDropped(countDrops)
+        val calls = noRoom.total
         if (calls != countedNoRoom) {
             // Fewer than before where a thread that was stopped while it added one wrote back an old value.
             if (calls > countedNoRoom) {
                 val now = now()
                 losses.count(DropCause.NO_ROOM, (calls - countedNoRoom).toLong(), now, now)
-                isHealthStale = true
+                news[News.HEALTH] = true
             }
             countedNoRoom = calls
         }
     }
 
     /**
-     * What to report of [dropped] entries that a close just gave up on, or of all that a sink lost whose removal just
-     * ended; null for nothing.
+     * What to report of the entries that a close gave up on since the last report, or of all that a sink lost whose
+     * removal just ended; null for nothing.
      */
-    private fun lossOf(dropped: Long, before: Phase): LossReport? {
+    private fun lossToReport(): LossReport? {
         val phase = core.phase
         val inAll = losses.total
-        return when {
-            before is Phase.Dead -> null
+        val closed = losses[DropCause.CLOSED]
+        val dropped = closed - reportedClosed
+        val report = when {
+            isEndReported -> null
             phase is Phase.Dead.LetGo -> LossReport(
                 LoggerReport.Loss.Abandoned(inAll),
                 "was let go of in a ${nameOf(phase.call)} that does not return: ${entries(inAll)} lost",
@@ -503,6 +556,9 @@ internal class SinkBooks(
                 "dropped ${entries(dropped)}: a close ran out of time",
             )
         }
+        isEndReported = phase is Phase.Dead
+        reportedClosed = closed
+        return report
     }
 
     private fun nameOf(call: Call): String = when (call) {
@@ -555,27 +611,40 @@ internal class SinkBooks(
 
     private fun currentHealth(): SinkHealth = lock.withLock {
         countDropped()
-        isHealthStale = false
         madeHealth()
     }
 
-    private fun publishHealth() {
-        if (lock.withLock { isHealthStale }) host.stepping { publishedHealth.update { currentHealth() } }
+    // An update that another thread overtakes looks again, so neither flow goes back to something older.
+    private fun publishHealth() = telling(News.HEALTH) {
+        host.stepping { publishedHealth.update { currentHealth() } }
     }
 
-    private fun tellDrops() {
-        if (lock.withLock { hasNewDrops.also { hasNewDrops = false } }) host.dropped()
-    }
+    private fun tellDrops() = telling(News.DROPS) { host.dropped() }
 
-    /** Says what came of [step], which may run code of the app's. */
-    fun announce(step: Step) {
-        // An update that another thread overtakes looks again, so neither flow goes back to something older.
-        if (step.isHealthStale) host.stepping { publishedHealth.update { currentHealth() } }
-        if (step.hasNewState) host.stepping { publishedState.update { lock.withLock { shown(core) } } }
+    /** Says what came of the actions told since this last ran, which may run code of the app's. */
+    fun announce() {
+        publishHealth()
+        telling(News.STATE) { host.stepping { publishedState.update { lock.withLock { shown(core) } } } }
         tellDrops()
-        step.loss?.let(host::lost)
-        if (step.hasEnded) host.ended()
-        step.answered.forEach { val _ = it.over.complete() }
+        telling(News.LOSS) { lock.withLock { lossToReport() }?.let(host::lost) }
+        telling(News.END) { host.ended() }
+        val answered = lock.withLock { waits.filter { it.answer != null } }
+        if (answered.isEmpty()) return
+        answered.forEach { val _ = it.over.complete() }
+        lock.withLock { waits -= answered.toSet() }
+    }
+
+    /** Runs [tell] if there is [what] to tell of, which stays to be told where there was no room for it. */
+    private inline fun telling(what: Int, tell: () -> Unit) {
+        val news = news
+        if (!lock.withLock { news[what].also { news[what] = false } }) return
+        orWithoutRoom(
+            call = tell,
+            failed = { thrown ->
+                news[what] = true
+                throw thrown
+            },
+        )
     }
 }
 

@@ -94,17 +94,21 @@ internal class Asked<T : Any>(
     }
 
     /** As [await], on this thread. */
-    fun block(): T? = try {
-        if (hasThreads) {
-            if (!wait.over.isCompleted) parkUntilEnded(until, wait.over)
-            endWaited()
-        } else {
-            runHere()
-        }
-    } catch (_: Throwable) {
-        val _ = end()
-        null
-    }
+    fun block(): T? = orWithoutRoom(
+        call = {
+            if (hasThreads) {
+                if (!wait.over.isCompleted) parkUntilEnded(until, wait.over)
+                endWaited()
+            } else {
+                runHere()
+            }
+        },
+        failed = {
+            // Where there is no room for this either, the sink lets go of the wait once it has an answer.
+            orWithoutRoom(call = { val _ = end() }, failed = {})
+            null
+        },
+    )
 
     /** Where a wait broke off before its time, as it does without room, the answer so far would name a timeout. */
     private fun endWaited(): T? {

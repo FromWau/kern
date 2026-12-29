@@ -96,15 +96,14 @@ internal class Reporter(
         } catch (_: Throwable) {
             return write(message)
         }
-        isReporting = true
-        try {
-            onReport(report)
-        } catch (e: Throwable) {
-            keepInterrupt(e)
-            write(message)
-            write("onReport threw\n${e.stackTraceOrPlaceholder()}")
-        } finally {
-            isReporting = false
+        marked(Mark.REPORTING, true) {
+            try {
+                onReport(report)
+            } catch (e: Throwable) {
+                keepInterrupt(e)
+                write(message)
+                write("onReport threw\n${e.stackTraceOrPlaceholder()}")
+            }
         }
     }
 

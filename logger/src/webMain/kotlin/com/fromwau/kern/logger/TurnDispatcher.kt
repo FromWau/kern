@@ -1,0 +1,49 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
+package com.fromwau.kern.logger
+
+import kotlin.coroutines.CoroutineContext
+import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.js
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
+
+/** How many tasks run in a row before anything else in the program gets a turn. */
+private const val TASKS_IN_A_ROW = 16
+
+/**
+ * Runs each task once whatever runs now has returned, in their order. Not Dispatchers.Default: a dispatch that finds
+ * the stack full just as it asks for a turn leaves that believing it has one, and it runs nothing any more for as long
+ * as the program lives, of the app's neither.
+ */
+internal object TurnDispatcher : CoroutineDispatcher() {
+    private val tasks = ArrayDeque<Runnable>()
+    private var hasTurn = false
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        // The turn first, as one with nothing to do does no harm, and a task without one waits for the next.
+        if (!hasTurn) {
+            runSoon(::run)
+            hasTurn = true
+        }
+        tasks.addLast(block)
+    }
+
+    private fun run() {
+        try {
+            repeat(TASKS_IN_A_ROW) { (tasks.removeFirstOrNull() ?: return).run() }
+        } finally {
+            hasTurn = false
+            if (tasks.isNotEmpty()) {
+                runLater(::run)
+                hasTurn = true
+            }
+        }
+    }
+}
+
+/** Before any timer or input. */
+private fun runSoon(task: () -> Unit): Unit = js("queueMicrotask(() => task())")
+
+/** After whatever else is due. */
+private fun runLater(task: () -> Unit): Unit = js("{ setTimeout(() => task(), 0); }")

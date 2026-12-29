@@ -85,17 +85,12 @@ internal class FieldsBlock(private val read: FieldsScope.() -> Unit) : FieldsPar
 
     /** Adds the fields of the block to [all], none when it throws; false when it is skipped. */
     fun addTo(all: MutableMap<String, Any?>): Boolean {
-        val outer = fieldsRun?.orOuterUnderWay()
+        val outer = fieldsRun
         if (outer != null && (outer.depth == MAX_NESTED_RUNS || outer.includes(this))) return false
-        val run = FieldsRun(this, outer)
-        try {
-            fieldsRun = run
+        marked(Mark.FIELDS, FieldsRun(this, outer)) {
             val scope = FieldsScope()
             scope.read()
             all.putAll(scope.added)
-        } finally {
-            run.isOver = true
-            fieldsRun = outer
         }
         return true
     }
@@ -129,17 +124,7 @@ internal class FieldsRun(
 ) {
     val depth: Int = (outer?.depth ?: 0) + 1
 
-    /**
-     * Set as the run ends, by itself and without a call: a full stack may have no room to take the run off its thread,
-     * whose blocks would otherwise be skipped for good.
-     */
-    @JvmField
-    var isOver: Boolean = false
-
     fun includes(block: FieldsBlock): Boolean = this.block === block || outer?.includes(block) == true
-
-    /** This run, or the innermost around it that is not over: a full stack can leave one that is on its thread. */
-    fun orOuterUnderWay(): FieldsRun? = if (isOver) outer?.orOuterUnderWay() else this
 }
 
 // Made at each use, as this file must have no initializer: it loads when a block throws, which may be on a full heap.

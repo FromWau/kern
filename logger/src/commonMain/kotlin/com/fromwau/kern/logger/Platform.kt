@@ -45,21 +45,6 @@ internal expect fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: (
  */
 internal expect suspend fun withinLimit(limit: Duration, wait: suspend () -> Unit)
 
-/** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
-internal expect var currentWriter: InstalledSink?
-
-/**
- * The sink whose runner this thread runs a step of, a call into the sink or anything around it: a flush or close asked
- * for here would wait for that step, and is refused.
- */
-internal expect var steppingSink: InstalledSink?
-
-/** Whether this thread runs an app's [LoggerConfig.onReport]. */
-internal expect var isReporting: Boolean
-
-/** The innermost run of a [TaggedLogger.fields] block on this thread; null outside of one. */
-internal expect var fieldsRun: FieldsRun?
-
 /** Clears the interrupt of the calling thread (JVM), for [interruptAgain] to set later. False where there was none. */
 internal expect fun takeInterrupt(): Boolean
 

@@ -24,23 +24,22 @@ internal class Delivery(
     @JvmField
     val taking: Array<InstalledSink> = sinks.toTypedArray()
 
-    private val counters = sinks.map { it.runner.noRoom }
+    private val levels = TagLevels(config.sinks.map { it.config })
 
-    private val levels = SinkLevels(IntArray(sinks.size) { config.sinks[it].config.level.severity }, counters)
-
-    /** Null when no sink has a level for a tag, which spares each log call the look at its tag. */
-    private val byTag = config.sinks
-        .map { it.config }
-        .let { configs -> if (configs.any { it.tags.isNotEmpty() }) TagLevels(configs, counters) else null }
-
-    /** The least severe level each sink takes for any tag, for a failed call with no room to look at its tag. */
-    val allLevels: SinkLevels = byTag?.leastSevere ?: levels
+    /** What log calls that find no room count their entries in while this is in force. */
+    val noRoom: NoRoomCounts = levels.noRoom
 
     /** The least severe level any sink takes for any tag, so a call below it returns without a look at its tag. */
     @JvmField
-    val lowest: Int = allLevels.lowest
+    val lowest: Int = levels.leastSevere.lowest
 
     private val senders = AtomicInt(0)
+
+    /**
+     * One number: how many log calls had no room to [exit] and so are still among those sending. Two threads that count
+     * at the same moment may count as one, and then this ends when its time is over.
+     */
+    val missedExits = IntArray(1)
 
     /** What to do once no log call sends through this any more; null until it is replaced, and once that is done. */
     private val atEnd = AtomicReference<(() -> Unit)?>(null)
@@ -72,7 +71,15 @@ internal class Delivery(
     val ended: CompletableJob = Job()
 
     /** The least severe level each sink takes for [tag]. */
-    fun levelsOf(tag: String): SinkLevels = byTag?.of(tag) ?: levels
+    fun levelsOf(tag: String): SinkLevels = levels.of(tag)
+
+    /** The place of [sink] in [taking]; -1 for none, or where it is not in there. */
+    fun placeOf(sink: InstalledSink?): Int {
+        if (sink == null) return -1
+        var index = taking.size - 1
+        while (index >= 0 && taking[index] !== sink) index--
+        return index
+    }
 
     /** Runs [block] for every sink whose level in [levels] takes [severity], with its place in [taking]. */
     inline fun forEachTaking(
@@ -91,8 +98,11 @@ internal class Delivery(
         senders += 1
     }
 
+    /** Throws only where it had no room to leave, for the caller to count in [missedExits]. */
     fun exit() {
-        if (senders.decrementAndFetch() == 0) endIfDue()
+        val left = senders.decrementAndFetch()
+        // What it had no room to end ends with the time it has.
+        if (left <= missedExits[0]) orWithoutRoom(call = { endIfDue() }, failed = {})
     }
 
     /** Keeps this from ending before [other], which it is to replace: a call may still send to its sinks there. */
@@ -123,7 +133,7 @@ internal class Delivery(
 
     // Read after atEnd is set and after the one before has ended: whoever comes last of the three finds it due.
     private fun isDue(): Boolean =
-        atEnd.load() != null && senders.load() <= 0 && before.load()?.ended?.isCompleted != false
+        atEnd.load() != null && senders.load() <= missedExits[0] && before.load()?.ended?.isCompleted != false
 
     /** Ends this if it is replaced, whatever calls still send through it, and then those that waited for it. */
     fun end() {
@@ -136,19 +146,41 @@ internal class Delivery(
     fun finish() {
         val then = unfinished ?: return
         unfinished = null
-        orWithoutRoom(call = then, failed = { unfinished = then })
+        orWithoutRoom(
+            call = {
+                then()
+                complete()
+                val waiting = next
+                if (waiting != null) waiting.endIfDue()
+            },
+            failed = { unfinished = then },
+        )
     }
 
     /** False where it is in force, or has ended already. */
     private fun endAlone(): Boolean {
         if (atEnd.load() == null) return false
         val then = atEnd.exchange(null) ?: return false
-        // Those after it must not wait for ever, and an exit must not throw into a log call.
-        orWithoutRoom(call = then, failed = { unfinished = then })
+        orWithoutRoom(
+            call = {
+                then()
+                complete()
+            },
+            failed = {
+                unfinished = then
+                // Those after it must not wait for that, and an exit must not throw into a log call.
+                orWithoutRoom(call = { complete() }, failed = {})
+            },
+        )
+        return true
+    }
+
+    private fun complete() {
+        // One that still sends may yet count an entry here.
+        if (senders.load() <= missedExits[0]) noRoom.isFinal = true
         val _ = ended.complete()
         // It would keep the sinks of that in memory.
         before.store(null)
-        return true
     }
 }
 
@@ -160,17 +192,25 @@ internal class Delivery(
  * @param writer the sink whose write logged the entry, which does not get it.
  */
 internal class Sent(val writer: InstalledSink?) {
-    /**
-     * One number: the place of the first sink that may still lack the entry, past all of them once it is held. The
-     * sink's queue moves it on.
-     */
-    val next = IntArray(1)
+    /** Three numbers, by the constants of [At]: the first alone is what a sink's queue moves on. */
+    val at = IntArray(At.COUNT).also { it[At.FIRST_TAKER] = Int.MAX_VALUE }
 
-    /** One number: the place of the first sink that takes the entry, set before it is offered to that. */
-    val firstTaker = IntArray(1) { Int.MAX_VALUE }
+    /** One element: the [NoRoomCounts.cells] of the config the entry goes to. Null until the call offers it. */
+    val cells = arrayOfNulls<IntArray>(1)
 
-    /** One element: the counters of the sinks that are to get the entry. Null until the call begins to offer it. */
-    val takers = arrayOfNulls<Array<IntArray?>>(1)
+    object At {
+        /** The place of the first sink that may still lack the entry; [ALL] once none does, or once it is held. */
+        const val NEXT = 0
+
+        /** The place of the first sink that takes the entry, set before it is offered to that. */
+        const val FIRST_TAKER = 1
+
+        /** The [SinkLevels.noRoomRow] of the entry in [cells]. */
+        const val ROW = 2
+        const val COUNT = 3
+
+        const val ALL = Int.MAX_VALUE
+    }
 
     /**
      * Runs [offer], which offers a held entry with this. Where that breaks off, counts the entry for the sinks still
@@ -178,23 +218,23 @@ internal class Sent(val writer: InstalledSink?) {
      */
     inline fun offerHeld(offer: () -> Unit) {
         // Looked up first, as there may be no room for a call once it broke off.
-        val counter = writer?.runner?.noRoom
-        val begun = takers
-        val next = next
-        val firstTaker = firstTaker
+        val begun = cells
+        val at = at
         orWithoutRoom(
             call = offer,
             failed = { thrown ->
                 val known = begun[0]
-                if (known == null || next[0] <= firstTaker[0]) throw thrown
-                countNoRoom(known, next[0], counter)
+                if (known == null || at[At.NEXT] <= at[At.FIRST_TAKER]) throw thrown
+                if (at[At.NEXT] != At.ALL) countNoRoom(known, at[At.ROW] + at[At.NEXT])
             },
         )
     }
 
-    fun startWith(takers: Array<IntArray?>) {
-        next[0] = 0
-        firstTaker[0] = Int.MAX_VALUE
-        this.takers[0] = takers
+    /** Begins to offer the entry to the sinks whose [NoRoomCounts.cells] are [cells], where [row] is the entry's. */
+    fun startWith(cells: IntArray, row: Int) {
+        at[At.NEXT] = 0
+        at[At.FIRST_TAKER] = Int.MAX_VALUE
+        at[At.ROW] = row
+        this.cells[0] = cells
     }
 }

@@ -39,7 +39,12 @@ class EntryQueueJvmTest {
     private fun bytesToTakeDropped(): Long {
         val queue = EntryQueue(capacity = 1, DropPolicy.Newest, onDropped = {})
         repeat(2) { val _ = queue.offer(entry("same")) }
-        return bytesOf { queue.takeDropped() }
+        var taken: Gap? = null
+        val count = CountDropped { dropped, _ -> taken = dropped }
+        return bytesOf {
+            queue.takeDropped(count)
+            taken
+        }
     }
 
     // On a full heap it could fail once the count was gone, which health then never showed.

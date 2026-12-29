@@ -203,8 +203,10 @@ internal class SinkCalls(
         if (!books.isCurrent(call)) return SinkError.ClosedAlready
         val config = configured.load().config
         val answer = answerOf(call, entries)
-        return answered(call, entries, answer) {
+        val isMade = isMadeOf(call, entries)
+        return answered(call, entries, answer, isMade) {
             host.inside {
+                isMade[0] = true
                 val result = if (batches == null) {
                     sink.write(entries.single(), config)
                 } else {
@@ -221,6 +223,14 @@ internal class SinkCalls(
         val batch = (call as? Call.Write)?.batch
         return if (batch != null && entries.last() === batch.entries.last()) batch.answer else arrayOfNulls(1)
     }
+
+    /** Where to note that the sink is handed [entries]: with [call], unless they are only a warning. */
+    private fun isMadeOf(call: Call, entries: List<LogEntry>): BooleanArray =
+        if (call is Call.Write && entries.last() === call.batch.entries.last()) {
+            call.isMade
+        } else {
+            booleanArrayOf(call.isMade[0])
+        }
 
     private suspend fun send(sink: SuspendingSink, call: Call, entries: List<LogEntry>): SinkError? {
         if (!books.isCurrent(call)) return SinkError.ClosedAlready
@@ -246,18 +256,20 @@ internal class SinkCalls(
 
     /**
      * Notes the answer of [ask], a part of [call] that hands the sink [entries] and puts what it returns in [answer],
-     * and returns it.
+     * and returns it. Throws where there was no room to get as far as the sink, if [isMade] tells of that.
      */
     private inline fun answered(
         call: Call,
         entries: List<LogEntry>,
         answer: Array<EmptyResult<SinkError>?>,
+        isMade: BooleanArray? = null,
         ask: () -> SinkError?,
     ): SinkError? {
         var thrown: Throwable? = null
         val error = try {
             ask()
         } catch (e: Throwable) {
+            if (isMade != null && !isMade[0] && e.isNoRoom) throw e
             val returned = answer[0]
             if (returned != null) {
                 // It broke off after the sink returned, for want of stack or memory.
@@ -284,9 +296,14 @@ internal class SinkCalls(
 
     private fun closeSink(call: Call.Close): SinkError? {
         var thrown: Throwable? = null
+        val isMade = call.isMade
         val error = try {
-            host.inside { sink.close().errorOrNull() }
+            host.inside {
+                isMade[0] = true
+                sink.close().errorOrNull()
+            }
         } catch (e: Throwable) {
+            if (!isMade[0] && e.isNoRoom) throw e
             thrown = e
             SinkError.Dropped(Thrown(e))
         }

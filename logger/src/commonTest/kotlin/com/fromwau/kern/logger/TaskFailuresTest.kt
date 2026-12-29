@@ -70,16 +70,16 @@ class TaskFailuresTest {
         }
         var isMarked: Boolean? = null
         try {
-            isReporting = true
+            threadMarks()[Mark.REPORTING] = true
             val _ = scope.launchTask(here) {
                 isMarked = isReporting
-                isReporting = true
+                threadMarks()[Mark.REPORTING] = true
             }
 
             // Without threads a flush inside onReport runs the task in place, and onReport must not call itself.
             assertEquals(listOf<Boolean?>(!hasThreads, !hasThreads), listOf(isMarked, isReporting))
         } finally {
-            isReporting = false
+            threadMarks()[Mark.REPORTING] = null
         }
     }
 

@@ -10,13 +10,3 @@ internal actual inline fun <T> orWithoutRoom(call: () -> T, failed: (Throwable) 
 
 internal actual inline val Result<*, *>.isErrorWithoutCall: Boolean
     get() = this is Result.Error
-
-@Suppress("NOTHING_TO_INLINE")
-internal actual inline fun countNoRoom(counters: Array<IntArray?>, first: Int, writer: IntArray?) {
-    var index = first
-    while (index < counters.size) {
-        val counter = counters[index]
-        if (counter != null && counter !== writer) counter[0]++
-        index++
-    }
-}

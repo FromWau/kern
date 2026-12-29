@@ -214,7 +214,7 @@ class SinkRunnerTest {
             sends = false,
             gather = Duration.ZERO,
             host = HostRecorder(),
-            noRoom = { 0 },
+            NoRoomOfSink(IntArray(1)),
         )
         val _ = queue.offer(testEntry("1"), behindOwn = false, mayWait = false, next = null)
         val write = assertIs<Todo.Write>(books.tell(Action.Ask))

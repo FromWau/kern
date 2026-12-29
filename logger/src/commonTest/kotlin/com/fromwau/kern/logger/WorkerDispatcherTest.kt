@@ -18,13 +18,13 @@ class WorkerDispatcherTest {
 
     @AfterTest
     fun cleanup() {
-        isReporting = false
+        threadMarks()[Mark.REPORTING] = null
     }
 
     // On the JVM a full heap can end the call into onReport without the finally that clears the mark.
     @Test
     fun `a report that ended halfway leaves the thread free for the next one`() {
-        dispatcher.dispatch(EmptyCoroutineContext, Runnable { isReporting = true })
+        dispatcher.dispatch(EmptyCoroutineContext, Runnable { threadMarks()[Mark.REPORTING] = true })
 
         assertFalse(isReporting)
     }
@@ -35,7 +35,7 @@ class WorkerDispatcherTest {
             dispatcher.dispatch(
                 EmptyCoroutineContext,
                 Runnable {
-                    isReporting = true
+                    threadMarks()[Mark.REPORTING] = true
                     error("for a test")
                 },
             )

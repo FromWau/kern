@@ -15,13 +15,3 @@ internal actual inline val Result<*, *>.isErrorWithoutCall: Boolean
 @Suppress("UnusedReceiverParameter")
 internal actual inline val Throwable.isNoRoom: Boolean
     get() = false
-
-@Suppress("NOTHING_TO_INLINE")
-internal actual inline fun countNoRoom(counters: Array<IntArray?>, first: Int, writer: IntArray?) {
-    var index = first
-    while (index < counters.size) {
-        val counter = counters[index]
-        if (counter != null && counter !== writer) counter[0]++
-        index++
-    }
-}

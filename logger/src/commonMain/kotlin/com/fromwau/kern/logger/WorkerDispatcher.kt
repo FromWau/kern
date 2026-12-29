@@ -40,23 +40,21 @@ internal class WorkerDispatcher(
             if (hasRun) return
             hasRun = true
             if (next === this) next = null
-            var writer: InstalledSink? = null
-            var wasReporting = false
+            val marks = threadMarks()
+            val writer = marks[Mark.WRITER]
+            val reporting = marks[Mark.REPORTING]
             try {
-                writer = currentWriter
-                wasReporting = isReporting
                 block.run()
             } catch (e: Throwable) {
                 stopped(context)
-                currentWriter = writer
-                isReporting = wasReporting
                 throw e
+            } finally {
+                // On the JVM a full heap can end a call into the sink or into onReport without its finally. What the
+                // app logs later on this thread, which it shares with the worker, would then never reach the sink, and
+                // what the logger reports from it never onReport.
+                marks[Mark.WRITER] = writer
+                marks[Mark.REPORTING] = reporting
             }
-            // On the JVM a full heap can end a call into the sink or into onReport without its finally. What the app
-            // logs later on this thread, which it shares with the worker, would then never reach the sink, and what
-            // the logger reports from it never onReport.
-            if (currentWriter !== writer) currentWriter = writer
-            if (isReporting != wasReporting) isReporting = wasReporting
         }
     }
 

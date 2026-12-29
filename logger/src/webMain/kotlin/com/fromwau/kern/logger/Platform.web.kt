@@ -9,11 +9,10 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.TimeMark
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-internal actual fun sinkDispatcher(): CoroutineDispatcher = Dispatchers.Default
+internal actual fun sinkDispatcher(): CoroutineDispatcher = TurnDispatcher
 
 internal actual val hasThreads: Boolean = false
 
@@ -44,14 +43,10 @@ private fun startTimerThatKeepsNothingRunning(millis: Int, onEnd: () -> Unit): J
 
 private fun stopTimer(timer: JsAny): Unit = js("clearTimeout(timer)")
 
-// One thread, and a sink's write never suspends, so no other write can run while this is set.
-internal actual var currentWriter: InstalledSink? = null
+private val marks = arrayOfNulls<Any>(Mark.COUNT)
 
-internal actual var steppingSink: InstalledSink? = null
-
-internal actual var isReporting: Boolean = false
-
-internal actual var fieldsRun: FieldsRun? = null
+// One thread, and a sink's write never suspends, so no other write can run while a mark of it is set.
+internal actual fun threadMarks(): Array<Any?> = marks
 
 internal actual fun keepInterrupt(thrown: Throwable): Unit = Unit
 

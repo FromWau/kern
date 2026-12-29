@@ -13,6 +13,13 @@ class EntryQueueThreadedTest {
 
     private fun entry(message: String) = LogEntry(Instant.DISTANT_PAST, "app", LogLevel.INFO, message)
 
+    /** How many entries the queue dropped since this last looked. */
+    private fun EntryQueue.newlyDropped(): Long {
+        var count = 0L
+        takeDropped { dropped, _ -> count = dropped.count }
+        return count
+    }
+
     @Test
     fun `a second entry of one log call stays behind the first when other calls stopped waiting meanwhile`() {
         val _ = queue.offer(entry("queued"))
@@ -44,7 +51,7 @@ class EntryQueueThreadedTest {
         val taken = generateSequence { queue.take(limit = 1)?.also(queue::settle)?.entries?.single()?.message }
         assertEquals(listOf("of a lost call", "next"), taken.toList())
         assertEquals(Offered.Outcome.DroppedFirst, lost.outcome)
-        assertEquals(2L, queue.takeDropped()?.count)
+        assertEquals(2L, queue.newlyDropped())
     }
 
     @Test
@@ -55,8 +62,8 @@ class EntryQueueThreadedTest {
         assertEquals(2, queue.end())
 
         assertEquals(Offered.Outcome.DroppedAtEnd, waiting.outcome)
-        assertEquals(2L, queue.takeDropped()?.count)
+        assertEquals(2L, queue.newlyDropped())
         assertEquals(Offered.Outcome.DroppedAtEnd, queue.offer(entry("late")))
-        assertEquals(1L, queue.takeDropped()?.count)
+        assertEquals(1L, queue.newlyDropped())
     }
 }
