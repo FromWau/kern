@@ -43,8 +43,8 @@ val remote = LogSink("remote", onFailure = SinkFailure.Drop(backoff = 30.seconds
 }
 ```
 
-The same object cannot be added back while its stuck call still runs: `configure` returns `ConfigError.StillInUse`. So
-build a new sink instance on reload.
+The same object cannot be added back while its stuck call, or the `close()` after it, still runs: `configure` returns
+`ConfigError.StillInUse`. So build a new sink instance on reload.
 
 ## A sink that suspends
 

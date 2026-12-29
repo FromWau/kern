@@ -42,7 +42,7 @@ the new list, and its function for entries.
 `configure` returns at once, on every platform. The removed sink takes no further entries, writes what it had queued and
 is then closed, all in the background. **It has five seconds for that in all**, counted from the removal. A
 [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) has a second longer than its `timeout` if that is more, so
-eleven seconds by default.
+eleven seconds by default. A `close()` that begins only when that time is over may take one second more.
 
 - A failed write under `Retry` is tried again at once, and then after its backoff.
 - What is not written when the time is over is lost and counted. The sink is still closed.
@@ -50,12 +50,14 @@ eleven seconds by default.
   `Abandoned`, and the entries in that call count as lost too. [A write that hangs](your-own-sink.md#a-write-that-hangs)
   says what follows.
 - When the sink lost entries, from when it was added, their number is reported once as it ends, in a line on standard
-  error or to [`onReport`](failures.md#in-your-own-words). No later `flush` or `close` tells of it again.
+  error or to [`onReport`](failures.md#in-your-own-words). A sink that the logger let go of is reported in any case,
+  also with 0 entries lost. No later `flush` or `close` tells of it again.
 - A `flush` or `close` in the meantime waits for the sink too, and counts what it lost under its name. A `close` with a
   shorter timeout does not shorten the sink's own time.
 - `close()` on its `InstalledSink` is refused from the removal on, with `SinkError.ClosedAlready`.
-- A log call under way during the change still reaches the sink. One that stands still for longer than the sink's time,
-  such as on a thread that a debugger holds, loses its entry to that sink, which counts it.
+- A log call under way during the change still reaches the sink. One that stands still for longer than five seconds,
+  such as on a thread that a debugger holds, loses its entry to that sink, which counts it. That holds for a
+  `SuspendingSink` with a longer `timeout` too.
 
 ### Adding a sink back
 
@@ -66,7 +68,8 @@ time. The object is free again:
 - once the state of its old `InstalledSink` is `Closed`. On Node.js, Node may still hold
   [console lines](shutdown.md#console-lines-on-nodejs) of it for a pipe then. In that case the object is free once Node
   has written them, or failed to.
-- once the call that hung has returned, for one that is `Abandoned`.
+- once the call that hung has returned, for one that is `Abandoned`. When that was not its `close()`, the logger calls
+  `close()` next, and the object is free once that has returned too.
 
 A new object is never refused, also under the name of the removed one. So build your sinks anew on a reload.
 

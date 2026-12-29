@@ -129,11 +129,13 @@ written with its stack trace to standard error and to every other sink, as an `E
 `configure` is setup, not logging, and what you throw there reaches you. The one exception is an error that says
 [the stack or the memory is full](docs/full-memory.md#flush-close-and-configure).
 
-A log call never suspends and never throws, from any thread. It never waits for a sink to write, unless you give that
-sink [`DropPolicy.Wait`](docs/failures.md#waiting-for-room). It may wait briefly for a lock while it queues the entry,
-and while a hold is on. One that finds the stack or the memory full returns too: its entry
-[counts as dropped](docs/full-memory.md), and the next call works as usual. What the logger cannot catch is what fails
-before it is called, such as making the message block or a field on a full heap.
+A log call never suspends, and it never throws, from any thread, unless the stack or the memory is full. It never waits
+for a sink to write, unless you give that sink [`DropPolicy.Wait`](docs/failures.md#waiting-for-room). It may wait
+briefly for a lock while it queues the entry, and while a hold is on.
+
+A log call that finds the stack or the memory full nearly always returns too: its entry
+[counts as dropped](docs/full-memory.md#a-log-call), and the next call works as usual. In a few cases an error can still
+reach you, such as when your own line has no memory left to make the message block.
 
 Use `Log` once as your program starts, such as to configure it. The JVM then loads the logger while there is room for
 it.

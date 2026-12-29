@@ -245,7 +245,8 @@ whole count, whatever was reported before, since no later `flush` or `close` tel
 kern.logger: sink "remote" was removed and closed: 3 entries lost in all
 ```
 
-For a sink that [hangs](your-own-sink.md#a-write-that-hangs) it says that the logger let go of it.
+For a sink that [hangs](your-own-sink.md#a-write-that-hangs) the line says that the logger let go of it. That one comes
+in any case, also with 0 entries lost.
 
 ### In your own words
 

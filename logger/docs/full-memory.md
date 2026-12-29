@@ -10,26 +10,32 @@ That holds for the classes of the logger, of its sinks and of every library. Wha
 
 ## A log call
 
-A log call that finds the stack or the memory full drops its entry and returns:
+A log call that finds the stack or the memory full drops its entry and returns, but for the rare cases further down:
 
 - The entry counts for every sink that would have taken it, as `DropCause.NO_ROOM` in
   [`health`](failures.md#watching-a-sinks-health). `flush` and `close` report it as lost.
-- The next write of such a sink begins with a warning that says how many it lost.
+- A later write of such a sink begins with a warning that says how many it lost. A sink gets
+  [at most one such warning a second](failures.md#the-warning-in-the-log).
 - The next call that has room works as usual.
 
-Two limits of the count:
+A call can also have room to queue its entry and none to wake the sink. The entry is not lost then. It can stay queued
+until the next log call that this sink takes, or the next `flush` or `close`, that has room.
+
+The count has its limits:
 
 - When the stack is so full that the call cannot look at its tag, the entry also counts for a sink that takes its level
   for other tags only.
 - Two threads that drop an entry in the same moment can count as one.
 
-The logger can catch only what happens inside its call. Two things come before that, and nothing is counted when they
-fail:
+In these cases an error can reach you, and the entry may not be counted:
 
-- Your line of code makes the fields and the message block first. On a full heap it can throw an `OutOfMemoryError`
-  there.
+- Your line of code makes the fields and the message block before it calls the logger. On a full heap it can throw an
+  `OutOfMemoryError` there.
 - The call itself needs a piece of the stack. Where not even that is left, the platform throws its own error at you, as
   for any call of yours: a `StackOverflowError` on the JVM and Android, a `RangeError` on JS.
+- On a full heap the JVM can end a method that it has compiled without running its `catch` and `finally`. In rare cases
+  that hits a log call, which then throws an `OutOfMemoryError` from inside the logger, and its entry may be neither
+  written nor counted. The logger goes on, and the next call that has room works as usual.
 
 ## flush, close and configure
 
@@ -46,7 +52,7 @@ of a new sink, throws one of these itself:
 
 - a `VirtualMachineError` on the JVM and Android, which `StackOverflowError` and `OutOfMemoryError` are,
 - an `OutOfMemoryError` on Kotlin/Native,
-- a `RangeError` on JS. `"x".repeat(-1)` throws one as well, so a plain mistake in the block can end as `NoRoom`.
+- a `RangeError` on JS. `ByteArray(-1)` throws one as well, so a plain mistake in the block can end as `NoRoom`.
 
 ## Where the logger cannot help
 
@@ -57,8 +63,8 @@ That sink then stays silent, with its entries in `queued`, and every `flush` and
 add a new one.
 
 **Kotlin/Native.** On a full stack the system ends the process, and no code of the program runs any more, the logger's
-neither. Where the system gives the program no more memory, Kotlin's runtime ends it as well. The logger can only handle
-what the runtime throws as an `OutOfMemoryError`.
+neither. So give a thread that logs 128 KB of stack or more. Where the system gives the program no more memory, Kotlin's
+runtime ends it as well. The logger can only handle what the runtime throws as an `OutOfMemoryError`.
 
 **Wasm, a full stack.** Kotlin code cannot catch the engine's error. A log call, `flush` or `close` can end with it, and
 then nothing is counted.

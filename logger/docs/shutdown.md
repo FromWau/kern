@@ -193,7 +193,9 @@ other coroutines waiting until they return.
 The sinks stay configured and take the next entry, so call `close` to shut down, not to stop logging. To stop logging
 to a sink, remove it with `configure`.
 
-The sinks' workers never keep a process alive, and they do not wait for a thread your app holds.
+On the JVM, Android and native, the sinks' workers never keep a process alive, and they do not wait for a thread your
+app holds. Node.js goes on running [while a sink that suspends gathers or sends](#on-js-and-wasm) and
+[while it holds console lines](#console-lines-on-nodejs).
 
 ### From inside a sink
 
@@ -202,8 +204,10 @@ that sink, and does nothing: no sink is flushed or closed. That goes for all for
 included, when they are called:
 
 - from a sink's `write`, `close()` or `send`, or from [its function](sinks.md#a-function-for-a-sinks-entries),
-- from `onReport` for a report about that sink,
-- from a collector of the logger's flows that [is resumed in place](failures.md#watching-a-sinks-health).
+- from `onReport` for a report about that sink, other than the one that Node.js could not write its lines
+  (`Loss.NotWritten`),
+- from a collector of that sink's `state` or `health` that its worker
+  [resumes in place](failures.md#watching-a-sinks-health).
 
 The logger tells it by the thread. When a `write` hands the call to another thread and waits for that, both wait until
 the call's timeout is over. So do not flush or close in any code a sink waits for.
@@ -283,8 +287,9 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
   lives. After a `close` they do so until its `timeout` is over. Then what is left is dropped and counted, and with
   `Duration.ZERO` that is at once. `awaitFlushed` and `awaitClosed` wait for the sends.
 
-End a Node.js program with `Log.awaitClosed()`, or with `Log.close()` when `main` then returns. After either, a sink
-that suspends goes on sending, retries included, for up to `timeout`.
+End a Node.js program with `Log.awaitClosed()`, or with `Log.close()` when `main` then returns. `awaitClosed` waits
+for what a sink that suspends still sends. After `close` such a sink goes on sending, retries included, for up to
+`timeout`.
 
 Without either, the program can lose what a sink failed to write: the backoff of a `Retry` sink does not keep it
 running, so the failed entries and those queued behind them go with it, without a report. Entries a `SuspendingSink`
@@ -299,7 +304,11 @@ not suspend, so a plain `LogSink` can call it, and `flush()` has it called for a
 
 ```kotlin
 val beacons = LogSink("beacons", onFailure = SinkFailure.Retry()) { entry, _ ->
-    if (beacon(entry)) Ok(Unit) else Err(SinkError.Dropped(BeaconFull))   // your own ResultError
+    when {
+        beacon(entry) -> Ok(Unit)
+        isTooLarge(entry) -> Err(SinkError.Rejected(BeaconFull))   // never: go on with the next
+        else -> Err(SinkError.Dropped(BeaconFull))                 // maybe later: try again
+    }
 }
 Log.configure { config ->
     config.copy(
@@ -319,6 +328,10 @@ fun onHidden() {
 - **All beacons under way together take 64 KiB.** So send only what matters that way, here `WARN` and above. The rest
   goes to `remote`, your `SuspendingSink`.
 - Under `Retry` an entry that a beacon had no room for stays queued and is tried again, as long as the page lives.
+- An entry that alone takes more than 64 KiB never fits. `isTooLarge` is your check for that, on the bytes you send.
+  Such an entry is lost and counted. Without the check it would hold up every entry behind it. To keep it, send a
+  shortened one.
+- `BeaconFull` is a `ResultError` of your own.
 
 ### Console lines on Node.js
 
