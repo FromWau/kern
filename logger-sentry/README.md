@@ -391,7 +391,8 @@ Lines logged before consent are not sent. An app that wants them calls
 
 A flush that runs out of time returns `Ok(Flushed.StillQueued(...))`, not an error. What it still held is dropped
 when Sentry closes. The logger reports that once, as the removed sink is done, so pick a timeout that fits what your
-app logs.
+app logs. More than five seconds gain nothing, as
+[a removed sink has no longer to write](../logger/docs/sinks.md#removing-a-sink).
 
 Once a sink has lost an entry, such as in a flood that filled its queue, the flush can return
 `Err(FlushError.Lost(...))` instead, also when that was long before the revoke. The recipe's check warns in both cases.

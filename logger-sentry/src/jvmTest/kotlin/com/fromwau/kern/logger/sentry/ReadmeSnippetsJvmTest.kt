@@ -33,8 +33,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 // The README's snippets, kept here so they compile against the real API and do what the README says.
@@ -42,11 +40,13 @@ class ReadmeSnippetsJvmTest {
     private var inits = 0
     private val events = CopyOnWriteArrayList<SentryEvent>()
     private val logs = CopyOnWriteArrayList<SentryLog>()
+    private var beforeEvent: () -> Unit = {}
 
     // Not in the README: counts each init and records each event and log instead of sending it.
     private fun record(options: SentryOptions) {
         inits++
         options.beforeSend = { event ->
+            beforeEvent()
             events += event
             null
         }
@@ -67,10 +67,10 @@ class ReadmeSnippetsJvmTest {
             .onError { error -> Log.tag("App").w(error) { "not logging to Sentry" } }
     }
 
-    private fun revokeConsent(flushTimeout: Duration = 5.seconds) {
+    private fun revokeConsent() {
         Log.configure { c -> c.copy(sinks = c.sinks.filterNot { it.sink is SentrySink }) }
             .onError { error -> Log.tag("App").w(error) { "still logging to Sentry" } }
-        val flushed = Log.flush(flushTimeout)
+        val flushed = Log.flush(5.seconds)
         if (flushed != Ok(Flushed.FullyWritten)) Log.tag("App").w { "revoke left $flushed" }
         SentrySink.clearBreadcrumbs()
         io.sentry.Sentry.configureScope(ScopeType.GLOBAL) { it.user = null }
@@ -158,14 +158,14 @@ class ReadmeSnippetsJvmTest {
         grantConsent("https://key@127.0.0.1/1")
         val sentry = Log.sinks.value.single { it.sink is SentrySink }
 
-        // Enough that a Sentry.close() not waiting for the sink lands while it still writes.
-        repeat(2000) { Log.tag("App").e { "entry $it" } }
-        // A timeout that fits 2000 entries, as the README asks, on a machine slowed by a parallel build.
-        revokeConsent(flushTimeout = 1.minutes)
+        // So a Sentry.close() not waiting for the sink lands while it still writes. Few, as it has 5 seconds in all.
+        beforeEvent = { if (events.isEmpty()) Thread.sleep(300) }
+        repeat(100) { Log.tag("App").e { "entry $it" } }
+        revokeConsent()
 
         assertEquals(0, sentry.health.value.dropped)
         assertEquals(Ok(Unit), Log.close())
-        assertEquals((0..<2000).map { "entry $it" }, events.map { it.message?.formatted })
+        assertEquals((0..<100).map { "entry $it" }, events.map { it.message?.formatted })
     }
 
     @Test
