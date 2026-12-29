@@ -269,6 +269,18 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     starts about 4,000 threads per program. Also with it: every caller that waits in a flush or close can start a
     thread of its own (`Waiter.add`, `SinkThread.run`), which then idles up to 10 s; only one stays serving, but
     nothing bounds the peak below the number of callers (277 for 1,000 flushes on Windows CI, 54 on Linux here).
+    **Evidence (2026-12-29, branch `b1-sink-threads`, `83773fb4`, not merged):** reproduced for a full stack on
+    coroutines 1.11.0 and all 9 JDKs here. `LockFreeTaskQueueCore.addLast` moves the tail, then stores the task by a
+    call; where that call overflows, the slot stays empty, threads spin on it until more tasks come, and then nothing
+    queued on that pool runs. Bare dispatches broke the pool in 78 of 144 JVMs (JIT) and 131 of 144 (`-Xint`); real
+    log calls with sinks on the shared pool in 42 of 45 and 45 of 45, with own threads in 0 of 90; 0 of 72 once the
+    dispatch path was compiled. Not reproduced for a full heap as worded (0 of 144), though there a sink on the
+    shared pool went silent in 6 of 96 runs, 0 of 96 with own threads. `PoolStackOverflowJvmTest` pins both sides in
+    about 7 s. The one line fails 8 tests of the logger's promises; a stack check before the shared pool fails 2.
+    The shared pool does not bound the peak of waiting callers either. The KDoc of `SinkDispatcher` needs its
+    "spinning for ever" and its heap half reworded. Android, Windows and macOS not covered.
+  - [ ] `ManyStacksJsTest` leaves its sinks ending for the next test: in WebKit the first test after it takes 10 to
+    11 s, and one with a 5 s wait placed there would fail as `NoRoomJsTest` did in CI (fixed there, `179531b9`).
   - [ ] **Owner to decide:** a log call to a sink that does nothing is about 17 % slower than before the rebuild
     (measured, JDK 25.0.3, loaded machine: `logCallWithoutFields` 207 to 219 against 236 to 276 ns; `drain` 695 against
     1207 bytes an entry). It is the objects the immutable state makes per step. A call into a file sink or a full
