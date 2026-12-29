@@ -334,8 +334,10 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     can go out twice); or catch what `withContext` throws and, where the send never began, have the worker replaced.
     A prototype of the last was silent in 0 of 200 against 21 of 200; it needs a test and a review.
     The other failure of this test, `main` out of memory in its own `join` loop (Linux arm64), is fixed (`cb087f1e`).
-  - [ ] `NoRoomOddJsTest` "an entry of a hold counts once however little stack the flush that ends it found" passed
-    Mocha's 2 s on macOS CI (`9e9e5250`); others of the class take 1 to 2 s there.
+  - [x] `NoRoomOddJsTest` "an entry of a hold counts once however little stack the flush that ends it found" passed
+    Mocha's 2 s on macOS CI (`9e9e5250`). `testLogger()` copied a map of every logger made so far; changed in place
+    (`5525f65c`), and the full stacks are split over more tests with the same stacks in total (`5ebb7dd4`). To be
+    seen on macOS.
   - [ ] A removal without time after a worker died reports `CLOSED`, not `FAILED` (counted, wrong cause).
   - [ ] Tests to add: branches of the step function not pinned (a batch taken during a call, a drop after an expired
     close, `Rejected` in a close); several threads out of room at once; S1 on Android; the `try` in `Waiter.resume`;
