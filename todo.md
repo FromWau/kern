@@ -261,7 +261,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     where a late answer for a call the state has left changes nothing. Its guess: 2,500 to 3,000 main lines.
 - [ ] **Logger core, left after the rebuild** (2026-12-29; found by the reviews of branch `logger-core`, each by
   reading unless it says measured or run).
-  - [ ] **Owner to decide, B1:** the logger's own daemon threads on the JVM (`SinkThreads.jvmAndroid.kt`, 173 lines)
+  - [x] **Decided, B1 (2026-12-29): keep the own threads**, with `PoolStackOverflowJvmTest` as their reason
+    (merged) and the KDoc reworded. Was: the logger's own daemon threads on the JVM (`SinkThreads.jvmAndroid.kt`, 173 lines)
     replaced `Dispatchers.IO.limitedParallelism(1)`. The reason given, a dispatch on a full stack breaking that pool
     for the whole app, was not reproduced by the reviewer and has no test. Prove it with a test and keep them, keep
     them as they are, or go back to the shared pool. Waiting on it: new threads inherit thread locals and priority; a
@@ -279,6 +280,15 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     about 7 s. The one line fails 8 tests of the logger's promises; a stack check before the shared pool fails 2.
     The shared pool does not bound the peak of waiting callers either. The KDoc of `SinkDispatcher` needs its
     "spinning for ever" and its heap half reworded. Android, Windows and macOS not covered.
+  - [ ] **Planned (owner, 2026-12-29): the app can pass where sinks run.** The logger runs on threads of its own by
+    default on every platform that has threads, and a public `dispatcher` in `Logger.configure` replaces it. To
+    design: a `CoroutineDispatcher` only, no whole context (a `Job` or handler in it would tangle with the logger's
+    shutdown and reports); a passed pool is narrowed with `limitedParallelism(1)` for the order of entries; a passed
+    dispatcher loses the full-stack promise and the docs say so; native runs on `Dispatchers.IO.limitedParallelism(1)`
+    today (`Blocking.native.kt:8`), so own threads there are new code (whether a stack overflow can be caught there
+    at all is unchecked). The seam is `SinkTerms.dispatchers`, internal. Still open from B1: new threads inherit
+    thread locals and priority; `SinkThreadsJvmTest` starts about 4,000 threads; no bound on the peak of threads of
+    waiting callers.
   - [ ] `ManyStacksJsTest` leaves its sinks ending for the next test: in WebKit the first test after it takes 10 to
     11 s, and one with a 5 s wait placed there would fail as `NoRoomJsTest` did in CI (fixed there, `179531b9`).
   - [ ] **Owner to decide:** a log call to a sink that does nothing is about 17 % slower than before the rebuild
