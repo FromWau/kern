@@ -313,7 +313,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     deadline watch), so about 1,000 of them fill the pool the app shares; for the planned dispatcher of the app.
   - [ ] Windows JVM CI (`83bf05bb`, run 52549639069): child programs that fill their stack ended with `0xC00000FD`
     (Windows' stack overflow, before Java threw its own) in `NoRoomJvmTest`, `ColdStackOverflowJvmTest` and
-    `NewProcessJvmTest`; same image and JDKs as the green run before, only test code changed. Cause unknown.
+    `NewProcessJvmTest`; same image and JDKs as the green run before, only test code changed. The rerun of the
+    same commit passed, so it goes with the machine or chance; the job now prints its processor.
   - [ ] `ManyStacksJsTest` leaves its sinks ending for the next test: in WebKit the first test after it takes 10 to
     11 s, and one with a 5 s wait placed there would fail as `NoRoomJsTest` did in CI (fixed there, `179531b9`).
   - [ ] **Owner to decide:** a log call to a sink that does nothing is about 17 % slower than before the rebuild

@@ -44,6 +44,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-build
+      # Full stack tests once ended with 0xC00000FD on one runner alone: tells which processor such a run had.
+      - shell: pwsh
+        run: (Get-CimInstance Win32_Processor).Name
       - shell: pwsh
         run: >-
           .\gradlew.bat jvmTest jvmTestOnTarget
