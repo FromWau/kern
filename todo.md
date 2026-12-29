@@ -335,7 +335,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   - [ ] Full heap on the JVM, where a method can end without its `catch`: news taken for telling is lost, so a
     waiting flush or close answers only at its deadline and a removed sink's `state` may never show its end
     (`SinkBooks`, the telling of news); `isReplaying` can stay set until the next hold ends.
-  - [ ] **Owner to decide:** `FullHeapJvmTest` fails about 1 in 100: the coroutine library loses a suspended send on
+  - [ ] **Decided, H1 (2026-12-29): the sink recovers by itself** (the last option below; being built on branch
+    `logger-lost-send`). `FullHeapJvmTest` fails about 1 in 100: the coroutine library loses a suspended send on
     a full heap and its sink stays silent. Measured 2026-12-29: 4 silent in about 860 runs of one suspending sink;
     today's logger changes did not raise it (eight sinks per JVM, GraalVM 25: 18, 19 and 16 of 200 before, between and
     after). Cause (coroutines 1.11.0): `withContext` in `SinkCalls.send` runs out of memory as it starts, already
