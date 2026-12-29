@@ -51,16 +51,25 @@ class TextNameTwinsTest {
         twins(text = { realName(it) }, units = { realName(it) })
     }
 
+    // Several tests, as together the writes can take longer on Windows than Mocha gives one.
     @Test
-    fun `the writes answer alike`() {
+    fun `the writes of text and bytes answer alike`() {
         twins(text = { writeText(it, "t") }, units = { writeText(it, "t") })
         twins(text = { writeBytes(it, byteArrayOf(1)) }, units = { writeBytes(it, byteArrayOf(1)) })
         twins(
             text = { writeBytesWith(it, byteArrayOf(1), Permissions(OWNER_READ_WRITE)) },
             units = { writeBytesWith(it, byteArrayOf(1), Permissions(OWNER_READ_WRITE)) },
         )
+    }
+
+    @Test
+    fun `the copies and appends answer alike`() {
         twins(text = { copyFrom(byText.source, it) }, units = { copyFrom(byUnits.source, it) })
         twins(text = { openAppend(it) }, units = { openAppend(it) })
+    }
+
+    @Test
+    fun `the new folders and their writers answer alike`() {
         twins(text = { createDirectories(it) }, units = { createDirectories(it) })
         twins(text = { writer(it) }, units = { writer(it) })
         twins(text = { privateWriter(it) }, units = { privateWriter(it) })
