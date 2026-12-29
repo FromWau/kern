@@ -226,6 +226,17 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
         (targets.map { it.logger } + logger).forEach { it.removeAll() }
     }
 
+    /** Runs [test], then has its targets end: the next test shares their dispatcher, and its waits have a limit. */
+    private fun targetTest(test: suspend () -> Unit) = runTest {
+        test()
+        endTargets()
+    }
+
+    private suspend fun endTargets() {
+        targets.forEach { it.logger.removeAll() }
+        eventually { targets.all { it.hasEnded } }
+    }
+
     /** Fills the stack, then makes calls in the innermost frames on the way back, as [apart] says. */
     private fun fillThenCall(): Int = try {
         fillThenCall() + 1
@@ -360,30 +371,30 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
 
     @Test
     fun `an entry pending as a flush meets a full stack is written once`() =
-        runTest { assertCountsOnce(FLUSH) { Target(entries = 1) } }
+        targetTest { assertCountsOnce(FLUSH) { Target(entries = 1) } }
 
     @Test
     fun `an entry pending as a close meets a full stack is written once`() =
-        runTest { assertCountsOnce(CLOSE) { Target(entries = 1) } }
+        targetTest { assertCountsOnce(CLOSE) { Target(entries = 1) } }
 
     @Test
     fun `an entry pending as a close of its sink meets a full stack is written once`() =
-        runTest { assertCountsOnce(CLOSE_SINK) { Target(entries = 1) } }
+        targetTest { assertCountsOnce(CLOSE_SINK) { Target(entries = 1) } }
 
     @Test
     fun `an entry of a hold counts once however little stack the flush that ends it found`() =
-        runTest { assertCountsOnce(FLUSH) { Target(isHeld = true, entries = 3) } }
+        targetTest { assertCountsOnce(FLUSH) { Target(isHeld = true, entries = 3) } }
 
     @Test
     fun `an entry of a hold counts once however little stack the close that ends it found`() =
-        runTest { assertCountsOnce(CLOSE) { Target(isHeld = true, entries = 3) } }
+        targetTest { assertCountsOnce(CLOSE) { Target(isHeld = true, entries = 3) } }
 
     @Test
     fun `an entry of a hold that a first sink does not take reaches the others once`() =
-        runTest { assertCountsOnce(FLUSH) { Target(isHeld = true, entries = 2, hasDeafSink = true) } }
+        targetTest { assertCountsOnce(FLUSH) { Target(isHeld = true, entries = 2, hasDeafSink = true) } }
 
     @Test
-    fun `a flush with room goes on after one that met a full stack`() = runTest {
+    fun `a flush with room goes on after one that met a full stack`() = targetTest {
         makeTargets { Target(entries = 1) }
         callOnFullStack(FLUSH)
 
@@ -394,15 +405,17 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
     }
 
     @Test
-    fun `a flush on a full stack begins no write that has no room`() = runTest { assertWritesOrKeeps() }
+    fun `a flush on a full stack begins no write that has no room`() = targetTest { assertWritesOrKeeps() }
 
     @Test
-    fun `a flush near a full stack begins no write that has no room`() = runTest {
+    fun `a flush near a full stack begins no write that has no room`() = targetTest {
         apart = 10
         assertWritesOrKeeps()
     }
 
-    /** That a flush has the entry written, by a sink that needs some stack too, or leaves it queued for the next one. */
+    /**
+     * That a flush has the entry written, by a sink that needs some stack too, or leaves it queued for the next one.
+     */
     private fun assertWritesOrKeeps() {
         makeTargets { Target(entries = 1, onWrite = { val _ = descend(SINK_FRAMES) }) }
         callOnFullStack(FLUSH)
@@ -415,7 +428,7 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
     }
 
     @Test
-    fun `an entry whose write ran out of stack halfway is lost once and to that`() = runTest {
+    fun `an entry whose write ran out of stack halfway is lost once and to that`() = targetTest {
         apart = 25
         makeTargets { Target(entries = 1, onWrite = { val _ = descend(DEEP_SINK_FRAMES) }) }
         callOnFullStack(FLUSH)
@@ -434,18 +447,17 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
     private fun descend(frames: Int): Int = if (frames == 0) 0 else descend(frames - 1) + 1
 
     @Test
-    fun `an entry pending as a flush meets a full stack is not lost by a removal`() = runTest {
+    fun `an entry pending as a flush meets a full stack is not lost by a removal`() = targetTest {
         makeTargets { Target(entries = 1) }
         callOnFullStack(FLUSH)
 
-        targets.forEach { it.logger.removeAll() }
-        eventually { targets.all { it.hasEnded } }
+        endTargets()
 
         assertEquals(emptyList(), targets.flatMap { it.wrong() })
     }
 
     @Test
-    fun `a configure on a full stack changes nothing or all and its removed sinks end`() = runTest {
+    fun `a configure on a full stack changes nothing or all and its removed sinks end`() = targetTest {
         makeTargets { Target(entries = 1) }
         callOnFullStack(CONFIGURE)
 
