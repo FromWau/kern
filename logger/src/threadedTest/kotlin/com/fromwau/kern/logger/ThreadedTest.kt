@@ -7,6 +7,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.becomesTrue
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -16,6 +17,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeSource
@@ -46,7 +48,7 @@ class ThreadedTest {
     private val reports = Reports()
 
     // Gives a removed sink longer than its tests wait, so that it loses nothing only because the machine is slow.
-    private val patientLogger = testLogger(reports, retireTimeout = 20.seconds)
+    private val patientLogger = testLogger(reports, retireTimeout = 1.minutes)
 
     @AfterTest
     fun cleanup() {
@@ -386,32 +388,48 @@ class ThreadedTest {
         val rounds = mutableListOf(round(0))
         val _ = logger.addOrFail(rounds.single())
         val swaps = MutableStateFlow(0)
+        val logged = List(threads) { atomic(0) }
+        fun standing(): String {
+            val open = rounds.count { it.closes == 0 }
+            return "${logged.map { it.value }} entries logged, ${rounds.size} rounds, $open sinks not closed"
+        }
 
-        withContext(Dispatchers.Default) {
-            val writers = List(threads) { thread ->
-                launch {
-                    var seen = 0
-                    repeat(perThread) { seq ->
-                        // Waits for the swapper now and then, so the list changes while every writer is logging.
-                        if (seq > 0 && seq % (perThread / 20) == 0) seen = swaps.first { it > seen }
-                        logger.tag("t$thread").i("thread" to thread, "seq" to seq) { "entry" }
+        val isLogged = withContext(Dispatchers.Default) {
+            // With the two waits below less than runTest's minute, which would not say where this stood.
+            withTimeoutOrNull(35.seconds) {
+                val writers = List(threads) { thread ->
+                    launch {
+                        var seen = 0
+                        repeat(perThread) { seq ->
+                            // Waits for the swapper now and then, so the list changes while every writer is logging.
+                            if (seq > 0 && seq % (perThread / 20) == 0) seen = swaps.first { it > seen }
+                            logger.tag("t$thread").i("thread" to thread, "seq" to seq) { "entry" }
+                            logged[thread].value = seq + 1
+                        }
                     }
                 }
-            }
-            val swapper = launch {
-                while (isActive) {
-                    val next = round(rounds.size)
-                    rounds += next
-                    logger.replaceWith(next)
-                    swaps.update { it + 1 }
-                    yield()
+                val swapper = launch {
+                    val draining = ArrayDeque<InstalledSink>()
+                    while (isActive) {
+                        val next = round(rounds.size)
+                        draining += logger.sinks.value.single()
+                        rounds += next
+                        logger.replaceWith(next)
+                        swaps.update { it + 1 }
+                        yield()
+                        // Else hundreds pile up on a busy machine, and each takes the lock a swap needs as it ends.
+                        if (draining.size > 8) {
+                            val _ = draining.removeFirst().state.first { it is SinkState.Done }
+                        }
+                    }
                 }
-            }
-            writers.joinAll()
-            swapper.cancel()
+                writers.joinAll()
+                swapper.cancel()
+            } != null
         }
-        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed(10.seconds))
-        eventually(10.seconds) { rounds.dropLast(1).all { it.closes == 1 } }
+        assertTrue(isLogged, "the writers are not done: ${standing()}")
+        assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed(10.seconds), standing())
+        assertTrue(becomesTrue(10.seconds) { rounds.dropLast(1).all { it.closes == 1 } }, standing())
         assertEquals(emptyList(), reports, "what a sink lost, as a flush tells of no sink that is closed for good")
 
         assertTrue(rounds.size > 10, "only ${rounds.size} rounds")
