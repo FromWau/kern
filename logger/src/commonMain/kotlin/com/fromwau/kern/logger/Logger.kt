@@ -93,10 +93,9 @@ public class Logger {
     // Guards the fields below. No code of the app's runs under it, or that code could block all logging.
     private val lock = Lock()
 
-    // Removed sinks that may still call their sink, or hold lines at Node.js, oldest removal first.
-    private var retiring = emptyList<InstalledSink>()
+    private val removedSinks = RemovedSinks(lock, scope) { isAnyBehind = true }
 
-    // Whether one of those may lack a task that could not be started, or unsettled found no room. A field, as every
+    // Whether a removed sink may lack a task that could not be started, or unsettled found no room. A field, as every
     // entry sent looks at it.
     @Volatile
     private var isAnyBehind = false
@@ -104,7 +103,7 @@ public class Logger {
     // The last change of the config, until all that follows from it is done. Set and cleared under lock. A log call, a
     // flush or a close looks at it only where isAnyBehind.
     @Volatile
-    private var unsettled: Change? = null
+    private var unsettled: RemovedSinks.Change? = null
 
     private val held = HeldEntries(lock) { entry, sent ->
         val _ = offer(entry, waits = null, sent, mayWait = false)
@@ -262,11 +261,11 @@ public class Logger {
         progress: Progress,
     ): Result<Unit, ConfigError> {
         // The next change has no place to note what is left of this one.
-        unsettled?.let { if (!retire(it)) return noRoomToConfigure }
+        unsettled?.let { if (!removedSinks.retire(it)) return noRoomToConfigure }
         val names = mutableSetOf<String>()
         planned.forEach { if (!names.add(it.name)) return Err(ConfigError.NameTaken(it.name)) }
         planned.forEach { plan ->
-            if (plan is Settings && isInUse(plan.sink)) return Err(ConfigError.StillInUse(plan.name))
+            if (plan is Settings && removedSinks.isInUse(plan.sink)) return Err(ConfigError.StillInUse(plan.name))
         }
         val installed = planned.mapIndexed { index, plan ->
             when (plan) {
@@ -275,17 +274,15 @@ public class Logger {
             }
         }
         val following = Delivery(next, installed)
-        val removed = current.sinks.filter { it !in installed }
-        val change = Change(current, removed, terms.retireTimeout)
+        val change = RemovedSinks.Change(current, current.sinks.filter { it !in installed }, terms.retireTimeout)
         // Of no effect while current is in force.
         following.follow(current)
         val noRoom = following.noRoom.cells
         val replacedCounts = current.noRoom
         installed.forEachIndexed { place, sink -> sink.runner.countIn(following.noRoom, place, replacedCounts) }
         lock.withLock {
-            val nowRetiring = retiring.filterNot { it.isOver } + removed
+            removedSinks.add(change.removed)
             // Plain fields from here on, as nothing may fail once one of them has changed.
-            retiring = nowRetiring
             unsettled = change
             inForce = following
             // After that, whose write has the counters seen whole by a log call that reads this without a lock.
@@ -301,8 +298,8 @@ public class Logger {
      * Has the sinks and the flows follow the config in force, of which [change] is the last. Every step looks at what
      * is in force now, so this may be done again, and by any thread.
      */
-    private fun settle(change: Change) {
-        var isDone = retire(change)
+    private fun settle(change: RemovedSinks.Change) {
+        var isDone = removedSinks.retire(change)
         orWithoutRoom(
             call = {
                 configureRunners()
@@ -329,74 +326,13 @@ public class Logger {
         } while (inForce !== current)
     }
 
-    /** Has the config that [change] replaced end, and its removed sinks with it. False where there is no room. */
-    private fun retire(change: Change): Boolean {
-        if (change.isRetired) return true
-        orWithoutRoom(
-            call = {
-                val replaced = change.replaced
-                change.removed.forEach { it.markRemoved() }
-                replaced.retire(change.endBy) {
-                    change.removed.forEach { it.remove(change.removedAt) }
-                    if (change.removed.any { it.runner.isBehind }) isAnyBehind = true
-                }
-                replaced.finish()
-                if (replaced.isFirstOfWaiting || replaced.isUnfinished) endLater(replaced)
-                change.isRetired = !replaced.isUnfinished
-            },
-            failed = {},
-        )
-        return change.isRetired
-    }
-
-    /** That a config took the place of [replaced], and [removed] are the sinks it does not have. */
-    private class Change(
-        val replaced: Delivery,
-        val removed: List<InstalledSink>,
-        retireTimeout: Duration,
-    ) {
-        val removedAt = TimeSource.Monotonic.markNow()
-        val endBy = removedAt + (removed.minOfOrNull { it.terms.retireTimeout } ?: retireTimeout)
-
-        /** Whether the end of [replaced] is certain. */
-        @Volatile
-        var isRetired = false
-    }
-
-    /** Whether a handle removed before may still call [sink], which allows only one call at a time. */
-    private fun isInUse(sink: LogSink): Boolean = lock.withLock { retiring.any { it.sink === sink && !it.isOver } }
-
-    /**
-     * Ends [first] and those that wait for it in time, though a log call that sends through one stands still, or ended
-     * without leaving it. One task for all of them, as thousands may wait for one call.
-     */
-    private fun endLater(first: Delivery) {
-        try {
-            // Not on the scope's own dispatcher, whose thread the reports need.
-            val _ = scope.launch(sinkDispatcher()) {
-                var list: Delivery? = first
-                while (list != null) {
-                    val by = list.endBy ?: return@launch
-                    waitInTask(list.ended, by)
-                    list.end()
-                    list.finish()
-                    list = list.next
-                }
-            }
-        } catch (_: Throwable) {
-            first.end()
-        }
-    }
-
     /** Does what a change of the config and the removal of a sink had no room for. */
     private fun catchUp() {
         isAnyBehind = false
         orWithoutRoom(
             call = {
                 unsettled?.let(::settle)
-                val behind = lock.withLock { retiring }.filter { it.runner.isBehind }
-                behind.forEach { it.runner.catchUp() }
-                if (behind.any { it.runner.isBehind }) isAnyBehind = true
+                if (removedSinks.catchUp()) isAnyBehind = true
             },
             failed = { isAnyBehind = true },
         )
@@ -410,8 +346,8 @@ public class Logger {
     /** Lets go of the removed sinks that are over, and of what was reported under names no sink has any more. */
     internal fun forgetOver() {
         val names = lock.withLock {
-            retiring = retiring.filterNot { it.isOver }
-            (inForce.sinks + retiring).mapTo(mutableSetOf()) { it.name }
+            removedSinks.forgetOver()
+            (inForce.sinks + removedSinks.all).mapTo(mutableSetOf()) { it.name }
         }
         reporter.forgetAllBut(names)
     }
@@ -649,7 +585,7 @@ public class Logger {
 
     /** The configured sinks, and the removed ones that are not done. What a done one lost was reported then. */
     private fun sinksToWaitFor(): List<InstalledSink> = lock.withLock {
-        inForce.sinks + retiring.filter { !it.runner.isDead || it.heldByNode > 0 }
+        inForce.sinks + removedSinks.all.filter { !it.runner.isDead || it.heldByNode > 0 }
     }
 
     /** @param asked null where there was no room to ask. */
