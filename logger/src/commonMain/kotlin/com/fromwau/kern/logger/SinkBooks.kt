@@ -167,7 +167,11 @@ internal class SinkBooks(
 
     /** Whether a close or a removal waits for the sink, for as long as its time goes on. */
     val isAwaited: Boolean
-        get() = lock.withLock { core.deadline != null }
+        get() = deadline != null
+
+    /** When the close or the removal in force is over; null for none. */
+    val deadline: ComparableTimeMark?
+        get() = lock.withLock { core.deadline }
 
     /** Whether the time of a close or a removal is over. */
     val isOutOfTime: Boolean

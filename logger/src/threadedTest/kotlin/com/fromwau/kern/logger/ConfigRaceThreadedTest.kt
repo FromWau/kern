@@ -29,9 +29,11 @@ class ConfigRaceThreadedTest {
     private val logger = testLogger(retireTimeout = 20.seconds)
     private val log = logger.tag("app")
     private val app = CoroutineScope(Dispatchers.IO)
+    private val mayWrite = Gate()
 
     @AfterTest
     fun cleanup() {
+        mayWrite.open()
         logger.removeAll()
         app.cancel()
     }
@@ -65,7 +67,6 @@ class ConfigRaceThreadedTest {
 
     @Test
     fun `a caller that goes on in place after its flush may flush and close`() = runTest {
-        val mayWrite = Gate()
         val sink = Recorder("slow", onWrite = { mayWrite.await(20.seconds) })
         val _ = logger.addOrFail(sink)
         log.i { "one" }
@@ -116,6 +117,48 @@ class ConfigRaceThreadedTest {
         collecting.forEach { it.join() }
 
         assertTrue(slowest.value < 250.milliseconds, "a change took ${slowest.value}")
+    }
+
+    @Test
+    fun `a hanging sink is let go of in time though a close begins its watch as the sink is removed`() = runTest {
+        val turns = List(2) { Turn() }
+        val asked = atomic(0)
+        val isRacing = atomic(false)
+        val sink = Recorder("hangs", onWrite = { mayWrite.await(20.seconds) })
+        val test = RunnerUnderTest(
+            sink,
+            dispatchers = {
+                // The first two tasks from here on are the watch of the close and the word of the removal.
+                if (isRacing.value) turns.getOrNull(asked.getAndIncrement())?.take()
+                sinkDispatcher()
+            },
+        )
+        test.log("one")
+        eventually { sink.attempts == 1 }
+        isRacing.value = true
+
+        val closing = app.launch { val _ = test.runner.close(within(20.seconds)) }
+        eventually { turns[0].hasCome.isOpen }
+        val removing = app.launch { test.remove(moment) }
+        eventually { turns[1].hasCome.isOpen }
+        turns[0].mayGoOn.open()
+        closing.join()
+        turns[1].mayGoOn.open()
+        removing.join()
+
+        eventually { test.runner.isDead }
+        assertEquals(SinkState.Done.Abandoned, test.runner.stateNow)
+    }
+
+    /** One thread that stands still where it was told to until it may go on. */
+    private class Turn {
+        val hasCome = Gate()
+        val mayGoOn = Gate()
+
+        fun take() {
+            hasCome.open()
+            mayGoOn.await()
+        }
     }
 
     @Test
