@@ -266,7 +266,9 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     for the whole app, was not reproduced by the reviewer and has no test. Prove it with a test and keep them, keep
     them as they are, or go back to the shared pool. Waiting on it: new threads inherit thread locals and priority; a
     mark left set on a pooled thread after a full heap sends its later reports to standard error; `SinkThreadsJvmTest`
-    starts about 4,000 threads per program.
+    starts about 4,000 threads per program. Also with it: every caller that waits in a flush or close can start a
+    thread of its own (`Waiter.add`, `SinkThread.run`), which then idles up to 10 s; only one stays serving, but
+    nothing bounds the peak below the number of callers (277 for 1,000 flushes on Windows CI, 54 on Linux here).
   - [ ] **Owner to decide:** a log call to a sink that does nothing is about 17 % slower than before the rebuild
     (measured, JDK 25.0.3, loaded machine: `logCallWithoutFields` 207 to 219 against 236 to 276 ns; `drain` 695 against
     1207 bytes an entry). It is the objects the immutable state makes per step. A call into a file sink or a full
@@ -291,6 +293,10 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   - [ ] Tests to add: branches of the step function not pinned (a batch taken during a call, a drop after an expired
     close, `Rejected` in a close); several threads out of room at once; S1 on Android; the `try` in `Waiter.resume`;
     the queue's break-off tests on Wasm. Tests that rest on 20 ms.
+  - [ ] A wake of a sink's worker that a full JVM heap ends without its `catch` is noted as lost since `e538e81c`
+    (CI on arm64 and Windows found it). Without a test of their own: the report of a throw that reaches no block's
+    `catch` (`reportThrow`), and the wake after a wait for room (provoked 3 of 86 on the old code with JIT flags that
+    name private methods, 0 of 160 after; too rare for a test).
   - [ ] Small: `Waiter.awaitEnded` takes a list for one job; `FullStack` and `Sent` twice in `stdioMain` and
     `wasmJsMain`; `FileAppender`'s flags and two test-only counters, and `forkRootScopes` in `logger-sentry` (both
     older than the rebuild); the KDoc of `state` should say a `close` can return a moment before `state` shows it.
