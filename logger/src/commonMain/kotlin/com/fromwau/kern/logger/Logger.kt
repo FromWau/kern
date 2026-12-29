@@ -182,15 +182,16 @@ public class Logger {
      * That one is of a full stack or memory: then this returns [ConfigError.NoRoom] with nothing changed, or it makes
      * the change, and what it had no room to do for a removed sink is done by the next flush or close, or the next log
      * call that some sink takes. The same throw of your own cannot be told from it. So every `VirtualMachineError` on
-     * the JVM and Android, every `OutOfMemoryError` on native and every `RangeError` on JS, such as that of
-     * `ByteArray(-1)`, becomes [ConfigError.NoRoom] where it comes out of [transform] or such a property.
+     * the JVM and Android, every `OutOfMemoryError` on native, and on JS every `RangeError`, such as that of
+     * `ByteArray(-1)`, and Firefox's `InternalError` become [ConfigError.NoRoom] where they come out of [transform] or
+     * such a property.
      *
      * @param transform makes the new config from the current one. It runs once, and one call at a time, so two calls
      *   from different threads never undo each other's change. Only another configure waits for it: until it returns,
      *   logging goes on to the old sinks, and a [flush] or [close] covers those alone. A configure called from inside
      *   it applies at once, and then what the outer one returns replaces it. A throw from this block is not caught,
      *   but for what looks like a full stack or memory: a `VirtualMachineError` on the JVM and Android, an
-     *   `OutOfMemoryError` on native and a `RangeError` on JS become [ConfigError.NoRoom].
+     *   `OutOfMemoryError` on native and a `RangeError` or Firefox's `InternalError` on JS become [ConfigError.NoRoom].
      * @return [ConfigError.NameTaken] when two sinks in the new list share a name, the same sink listed twice
      *   included, [ConfigError.StillInUse] when a new sink was removed from this logger and is still in use, or
      *   [ConfigError.Invalid] when a new sink's capacity is below one, its backoff is negative, its [DropPolicy.Wait]
@@ -505,7 +506,8 @@ public class Logger {
      * sinks. Those it still holds as the time runs out are reported as [Pending.TimedOut], and may yet be written.
      * Those it could not write, as to a pipe whose reader is gone, are reported as lost.
      *
-     * On a full stack on JS it may throw the engine's `RangeError`, where [flush] returns [FlushError.NoRoom].
+     * On a full stack on JS it may throw the engine's error, a `RangeError` or Firefox's `InternalError`, where [flush]
+     * returns [FlushError.NoRoom].
      *
      * @return what [flush] returns.
      */
@@ -599,7 +601,8 @@ public class Logger {
      * withContext(NonCancellable) { Log.awaitClosed() }
      * ```
      *
-     * On a full stack on JS it may throw the engine's `RangeError`, where [close] returns [CloseError.NoRoom].
+     * On a full stack on JS it may throw the engine's error, a `RangeError` or Firefox's `InternalError`, where [close]
+     * returns [CloseError.NoRoom].
      *
      * @return what [close] returns.
      */

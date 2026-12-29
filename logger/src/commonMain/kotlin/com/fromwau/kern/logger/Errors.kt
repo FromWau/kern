@@ -105,8 +105,8 @@ public sealed interface ConfigError : ResultError {
 
     /**
      * The stack or the memory was full before the change. Or the block of [Logger.configure], or a property of a new
-     * sink, threw what looks the same: a `VirtualMachineError` on the JVM and Android, a `RangeError` on JS, which
-     * `ByteArray(-1)` throws too, or an `OutOfMemoryError` on native.
+     * sink, threw what looks the same: a `VirtualMachineError` on the JVM and Android, an `OutOfMemoryError` on
+     * native, or on JS a `RangeError`, which `ByteArray(-1)` throws too, or Firefox's `InternalError`.
      */
     public data object NoRoom : ConfigError
 }

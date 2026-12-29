@@ -31,6 +31,32 @@ class OwnRangeErrorJsTest {
     }
 }
 
+class StackTracesNodeTest {
+    private val traces = StackTraces()
+
+    @AfterTest
+    fun cleanup() = traces.reset()
+
+    @Test
+    fun `Node tells the frames in which a leak is looked for`() {
+        traces.limitTo(frames = 2)
+
+        assertTrue(traces.tellsFrames())
+    }
+}
+
+class FullConfigureJsTest {
+    private fun fill(): Int = fill() + 1
+
+    @Test
+    fun `a configure whose block fills the stack returns NoRoom`() {
+        val logger = testLogger()
+
+        assertEquals(Err(ConfigError.NoRoom), logger.configure { config -> config.also { val _ = fill() } })
+        assertEquals(emptyList(), logger.sinks.value)
+    }
+}
+
 /** Calls to the logger from each of the innermost frames of a few full stacks. */
 class NoRoomEvenJsTest : NoRoomJsTest(firstStack = 0)
 
@@ -158,10 +184,12 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
     /**
      * Where a call threw from the inside, or null. The engine throws before the first step of a function that has no
      * room for its own frame, which nothing in that can catch: the function called is then the innermost of the trace,
-     * right above the caller, and in the first line of it. A throw further down came from its `catch`.
+     * right above the caller, and in the first line of it. A throw further down came from its `catch`. Null also where
+     * the engine does not tell that much of a trace.
      */
     private fun leak(): String? {
         js("Error").prepareStackTrace = { _: dynamic, frames: dynamic ->
+        if (!traces.tellsFrames()) return null
             val steps = frames[0].getLineNumber() - frames[0].getEnclosingLineNumber()
             "${frames[0].getFunctionName()} +$steps < ${frames[1].getFunctionName()}"
         }

@@ -32,7 +32,8 @@ In these cases an error can reach you, and the entry may not be counted:
 - Your line of code makes the fields and the message block before it calls the logger. On a full heap it can throw an
   `OutOfMemoryError` there.
 - The call itself needs a piece of the stack. Where not even that is left, the platform throws its own error at you, as
-  for any call of yours: a `StackOverflowError` on the JVM and Android, a `RangeError` on JS.
+  for any call of yours: a `StackOverflowError` on the JVM and Android, on JS a `RangeError`, or an
+  `InternalError` in Firefox.
 - On a full heap the JVM can end a method that it has compiled without running its `catch` and `finally`. In rare cases
   that hits a log call, which then throws an `OutOfMemoryError` from inside the logger, and its entry may be neither
   written nor counted. The logger goes on, and the next call that has room works as usual.
@@ -52,7 +53,8 @@ of a new sink, throws one of these itself:
 
 - a `VirtualMachineError` on the JVM and Android, which `StackOverflowError` and `OutOfMemoryError` are,
 - an `OutOfMemoryError` on Kotlin/Native,
-- a `RangeError` on JS. `ByteArray(-1)` throws one as well, so a plain mistake in the block can end as `NoRoom`.
+- a `RangeError` on JS, or Firefox's `InternalError`. `ByteArray(-1)` throws a `RangeError` as well, so a plain mistake
+  in the block can end as `NoRoom`.
 
 ## Where the logger cannot help
 
@@ -72,7 +74,8 @@ then nothing is counted.
 **Node.js, a full heap.** The engine ends the process, and no `catch` runs.
 
 **JS, a full stack.** `flush` and `close` return `NoRoom` once they have begun. `awaitFlushed` and `awaitClosed` can
-throw the engine's `RangeError` also after that, from the code that Kotlin makes of a suspending function.
+throw the engine's error, a `RangeError` or Firefox's `InternalError`, also after that, from the code that Kotlin makes
+of a suspending function.
 
 How often the engine refused a call before any code of the logger ran was measured on Node.js 26.2.0. Each call was
 made on a full stack, from one of the innermost 40 frames, where hardly anything has room. These numbers are

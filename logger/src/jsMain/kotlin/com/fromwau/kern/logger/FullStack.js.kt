@@ -8,8 +8,10 @@ internal actual inline fun <T> orWithoutRoom(call: () -> T, failed: (Throwable) 
     failed(e)
 }
 
+// Firefox throws an InternalError, which no other engine has.
 internal actual inline val Throwable.isNoRoom: Boolean
-    get() = asDynamic().constructor === js("RangeError")
+    get() = asDynamic().constructor === js("RangeError") ||
+        js("typeof InternalError !== 'undefined'") && asDynamic().constructor === js("InternalError")
 
 internal actual inline val Result<*, *>.isErrorWithoutCall: Boolean
     get() = asDynamic().constructor === Result.Error::class.js

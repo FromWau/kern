@@ -16,6 +16,16 @@ internal class StackTraces {
     private val prepare: dynamic = js("Error").prepareStackTrace
     private val limit: dynamic = js("Error").stackTraceLimit
 
+    /**
+     * Whether the engine hands `prepareStackTrace` the frames of a trace and tells where the function of each begins,
+     * as V8 does. Changes the settings, for [reset] to put back.
+     */
+    fun tellsFrames(): Boolean {
+        js("Error").prepareStackTrace = { _: dynamic, frames: dynamic -> frames }
+        val frames = js("new Error().stack")
+        return js("Array.isArray(frames)") && js("typeof frames[0].getEnclosingLineNumber === 'function'")
+    }
+
     fun limitTo(frames: Int) {
         js("Error").prepareStackTrace = undefined
         js("Error").stackTraceLimit = frames
