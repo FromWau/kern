@@ -380,7 +380,7 @@ internal class SinkRunner(
 
         /** Whether nothing of it runs any more, or will. It is cancelled only once another has its place. */
         val isStopped: Boolean
-            get() = job.isCompleted || job.isCancelled || isBroken || isOverdue && place.load() === asleep
+            get() = job.isCompleted || job.isCancelled || isBroken || place.load() === asleep && isOverdue
 
         /** Whether no other has taken its place. */
         val hasPlace: Boolean
