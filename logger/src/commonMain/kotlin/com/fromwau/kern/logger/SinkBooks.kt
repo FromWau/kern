@@ -360,9 +360,9 @@ internal class SinkBooks(
 
     /**
      * Ends a call that nobody makes any more, as whoever did died in it, as failed with what the sink threw, or with
-     * [error] where that is not known, but for the entries the sink had answered for. Returns what is left to do, [Todo.Ask] for no such call, and once the call itself
-     * where it is not [Call.isMade]. Only for whoever makes the calls, while making none: anyone else could end one
-     * that has just begun.
+     * [error] where that is not known, but for the entries the sink had answered for. Returns what is left to do,
+     * [Todo.Ask] for no such call, and once the call itself where it is not [Call.isMade]. Only for whoever makes the
+     * calls, while making none: anyone else could end one that has just begun.
      */
     fun endBrokenCall(error: () -> SinkError.Dropped): Todo {
         val call = lock.withLock {
