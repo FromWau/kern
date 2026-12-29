@@ -14,7 +14,7 @@ So stop your server, thread pools and coroutines, wait until they have ended, an
 ```kotlin
 workers.shutdown()
 workers.awaitTermination(10, TimeUnit.SECONDS)
-Log.close().onError { failed -> System.err.println("log entries lost: ${failed.errors}") }
+Log.close().onError { error -> System.err.println("log entries lost: $error") }
 ```
 
 **The logger has no exit hook of its own.** Entries still queued when the process ends are lost. A `finally` in `main`
@@ -23,7 +23,7 @@ does not run when the program is ended by Ctrl-C, `kill` or `exitProcess`. On th
 ```kotlin
 Runtime.getRuntime().addShutdownHook(
     thread(start = false) {
-        Log.close().onError { failed -> System.err.println("log entries lost: ${failed.errors}") }
+        Log.close().onError { error -> System.err.println("log entries lost: $error") }
     },
 )
 ```
@@ -51,8 +51,7 @@ runs first. With a `SentrySink`, use
 ## A command line tool
 
 A terminal may stop reading, as after Ctrl-S, and `Log.close()` would then wait its whole five seconds for the console.
-So close the log file first, with the time it needs. Then give everything else a short `idle`, the time a sink may take
-nothing:
+So close the log file first, with the time it needs. Then give everything else a short time:
 
 ```kotlin
 val console = StderrSink(drop = DropPolicy.Wait(1.seconds))
@@ -60,7 +59,7 @@ val file = FileSink(Path(arg), onFailure = SinkFailure.Drop(), drop = DropPolicy
 
 fun closeLogs(): Boolean {
     val closed = Log.sinks.value.single { it.sink === file }.close(5.seconds)
-    val failed = Log.close(timeout = 60.seconds, idle = 300.milliseconds).errorOrNull()?.errors.orEmpty()
+    val failed = (Log.close(300.milliseconds).errorOrNull() as? CloseError.Failed)?.errors.orEmpty()
     if (closed.isError() && console.name !in failed) System.err.println("the log file is not complete: $closed")
     return !closed.isError()
 }
@@ -76,8 +75,8 @@ fun main() {
 }
 ```
 
-- A console that takes nothing for 300 milliseconds is given up on. One that is only slow, such as a pipe into a slow
-  program, gets every line, for up to a minute.
+- The console has 300 milliseconds after the file is done. Lines it has not taken by then are lost, also when it is only
+  slow, such as a pipe into a slow program. Give it more time where those lines matter.
 - It prints only while the console still takes lines, since [a print of your own](#closing) to a stuck one waits for
   ever.
 - For Ctrl-C and `kill`, call `closeLogs()` in the handler of
@@ -105,38 +104,24 @@ in its own `close()`, and your thread may be interrupted. JS and Wasm are the ex
   exception waits for ever on a pipe that nobody reads, and your program with it. On native an uncaught exception
   writes to both streams: its first words, `Uncaught Kotlin exception:`, go to stdout and the trace to stderr. So a
   stuck stdout holds up that end even when stderr is read.
-- Each call closes every sink again, even an idle one. Calls that overlap may share one close of a sink and its result.
-
-**Slow or stuck:** `close(timeout, idle)` gives a sink that still takes entries the whole `timeout`, and one that takes
-nothing only `idle`:
-
-```kotlin
-Log.close(timeout = 60.seconds, idle = 300.milliseconds)
-```
-
-- `idle` starts over with each write the sink answers, by taking the entries or by rejecting them, and with each entry
-  the sink's [function](sinks.md#a-function-for-a-sinks-entries) is done with, skipped ones included.
-- A write that fails, the backoff before the next try and entries dropped from a full queue do not count. So choose
-  `idle` longer than one write of your slowest sink takes, and than the backoff of a `Retry` you want to wait for.
-- The sink's own `close()` gets no longer than `idle` either.
-- `flush`, `awaitFlushed`, `awaitClosed` and the `close` of a single sink take it too. Without it there is only
-  `timeout`.
-- On JS and Wasm the blocking `flush` and `close` write on your thread, so there `idle` changes nothing but for a
-  `SuspendingSink`.
+- A sink stays closed until something is written to it. A `close` that finds it closed returns the result of the close
+  before and does not call the sink again. One that finds it closing waits for that.
+- Of two calls that wait at the same time, the shorter timeout holds for both.
 
 What `close` waits for:
 
-- It also waits for a sink you removed with `configure`, while that sink still writes what it had queued.
+- It also waits for a sink you removed with `configure` that is [still writing](sinks.md#removing-a-sink).
 - A sink in a `Retry` backoff tries again at once.
 - A `Retry` write that fails while close waits is tried again after the sink's backoff. That goes on until it is
   written or the time runs out.
+- Entries logged after the call are not waited for.
 
 With no time, as in `close(Duration.ZERO)`, it drops what is queued before it returns and starts no write of it:
 
 - Only a write already under way goes on. It counts in `TimedOut`, as the dropped entries do.
 - The sink is still closed. The warning that says how many entries it dropped may be written before its `close()`.
-- `awaitClosed(Duration.ZERO)` does the same. The one exception is a blocking close of a `SuspendingSink`
-  [on JS and Wasm](#on-js-and-wasm), which starts one send.
+- `awaitClosed(Duration.ZERO)` does the same.
+- A removed sink that is not done yet keeps its own time and goes on writing.
 
 `close` returns `Ok` only when every sink did all of this:
 
@@ -153,34 +138,41 @@ exitOnShutdownRequest { if (Log.close(4.seconds).isError()) 3 else 0 }
 ```
 
 Dropping an entry is a failure,
-[whatever dropped it](failures.md#watching-a-sinks-health), an earlier close that ran out of time included. A sink you
-removed with `configure` counts too, after it was closed, when it dropped entries or its close failed.
+[whatever dropped it](failures.md#watching-a-sinks-health), an earlier close that ran out of time included. Every later
+`close` reports it again. A sink you removed with `configure` counts until it is done. What it lost is
+[reported as it ends](sinks.md#removing-a-sink), and no later `close` tells of it.
 
-Otherwise `close` returns `CloseError`. Its `errors` map the name of each sink that failed to its `SinkError`s, in this
-order:
+Otherwise `close` returns a `CloseError`:
+
+- `CloseError.Failed(errors)` when a sink did not do all of the above. `errors` maps its name to its `SinkError`s.
+- `CloseError.CalledFromSink(sink)` when it was [called from inside a sink](#from-inside-a-sink). Nothing was closed.
+- `CloseError.NoRoom` when [the stack or the memory is full](full-memory.md#flush-close-and-configure).
+
+The errors of a sink come in this order:
 
 - `TimedOut(pending)` when the time ran out. `pending` counts every entry not yet written, a write still running
   included. All but the running write are dropped. That write may yet land, and the sink is closed once it returns.
   When the process gave the logger no thread in time to drop them, they stay queued and may yet be written too.
   `TimedOut(0)` means that nothing is left in the queue, but the sink's own `close()` did not return in time, and it
-  prints that. Entries lost before are in `Lost`. Where the stack is nearly full, `close` changes nothing and answers
-  `TimedOut` for every sink: nothing is dropped, and each sink stays open. See [full memory](full-memory.md).
+  prints that.
 - The sink's own error when its close failed. One case is a `FileSink` that could not write lines again after its
   file was deleted. Another is an error when the warning for entries the sink dropped could not be written. A sink that
   [rejects](your-own-sink.md#what-a-server-refuses) that warning has closed cleanly all the same.
-- `Lost(count)` when `count` entries were lost under that name since it was first added, a sink removed and added back
-  included. Every close reports the whole count, including a loss an earlier flush or close reported.
+- `Lost(count, lastError)` when the sink lost entries. `count` is all it lost since it was added, those that this close
+  dropped included. `lastError` is what the sink failed with last, or null if it never failed.
 
-The entries a timed-out close drops are counted in its `TimedOut`. From the next close on they are in `Lost`. Of two
-closes running at once, both may count the same dropped entries in their `TimedOut`.
+So a close that runs out of time with three entries queued reports `TimedOut(3)` and `Lost(3)`. The next one reports
+`Lost(3)` alone.
 
-Each name is one entry. A sink removed with `configure` adds into the entry of its name, while it drains and after it
-was closed. Each sink's own [`health`](failures.md#watching-a-sinks-health) counts only what it dropped. The list for
-a name then has one `TimedOut` and one `Lost`, each summed over those sinks. Look a sink up by its name:
+Each name is one entry. A removed sink that is not done yet adds into the entry of its name, with one `TimedOut` and one
+`Lost`, each summed over those sinks. Each sink's own [`health`](failures.md#watching-a-sinks-health) counts only what
+it dropped. Look a sink up by its name:
 
 ```kotlin
-Log.close().onError { failed ->
-    failed.errors["file:app.log"]?.let { errors -> System.err.println("app.log: $errors") }
+Log.close().onError { error ->
+    if (error is CloseError.Failed) {
+        error.errors["file:app.log"]?.let { errors -> System.err.println("app.log: $errors") }
+    }
 }
 ```
 
@@ -201,43 +193,60 @@ other coroutines waiting until they return.
 The sinks stay configured and take the next entry, so call `close` to shut down, not to stop logging. To stop logging
 to a sink, remove it with `configure`.
 
-The workers never keep a JVM or Android process alive. Each sink runs on its own view of `Dispatchers.IO`, whose
-threads are daemon threads. Neither do they wait for a thread your app holds: a view has threads beyond the limit of
-`Dispatchers.IO`, and the logger uses no thread of `Dispatchers.Default` there.
+The sinks' workers never keep a process alive, and they do not wait for a thread your app holds.
+
+### From inside a sink
+
+A `flush` or `close` that a sink calls would wait for itself. So it returns `CalledFromSink` at once, with the name of
+that sink, and does nothing: no sink is flushed or closed. That goes for all forms, `close()` on an `InstalledSink`
+included, when they are called:
+
+- from a sink's `write`, `close()` or `send`, or from [its function](sinks.md#a-function-for-a-sinks-entries),
+- from `onReport` for a report about that sink,
+- from a collector of the logger's flows that [is resumed in place](failures.md#watching-a-sinks-health).
+
+The logger tells it by the thread. When a `write` hands the call to another thread and waits for that, both wait until
+the call's timeout is over. So do not flush or close in any code a sink waits for.
+
+A sink that a `configure` removes from inside its own `write` is removed at once. It is closed once that write returns.
 
 ## Flushing
 
 A flush waits for the queues without closing anything. Use it to check that entries were written.
 
-`flush(timeout)` waits the same way, five seconds by default, for configured and removed sinks alike. It keeps every
-entry queued. It fails only when a sink lost entries, with `FlushError.Lost(lost, stillQueued)`.
+`flush(timeout)` waits the same way, five seconds by default, for configured and removed sinks alike. It drops nothing
+when its time is over: every entry stays queued. It succeeds with one of two `Flushed` values:
 
-- `lost` says how many entries each sink name lost since the last flush or close.
-- `stillQueued` maps each sink name still holding entries to its `Pending`, as `StillQueued` below does. It is empty
-  when every sink wrote everything.
+- `FullyWritten` when every sink wrote everything queued before the call, and never lost an entry since it was added.
+- `StillQueued(pending)` when some sinks still hold entries and nothing is lost. Each name has a `Pending`. The sink
+  writes those entries as its `onFailure` says.
 
-Both maps are keyed by sink name, and each name is one entry. A sink removed while still draining adds into the entry
-of its name. So does one that lost entries before it was removed:
+Otherwise it returns a `FlushError`:
+
+- `FlushError.Lost(lost, stillQueued)` once a sink has lost entries. `lost` maps the name of each such sink to its
+  `SinkError.Lost(count, lastError)`, as [`close`](#closing) reports it. `stillQueued` maps each sink name still holding
+  entries to its `Pending`. It is empty when every sink wrote everything.
+- `FlushError.CalledFromSink(sink)` when it was [called from inside a sink](#from-inside-a-sink). Nothing was flushed.
+- `FlushError.NoRoom` when [the stack or the memory is full](full-memory.md#flush-close-and-configure). What is queued
+  stays queued.
 
 ```kotlin
 Log.flush().onError { error ->
     when (error) {
-        is FlushError.Lost -> error.lost.forEach { (val name = key, val count = value) ->
-            System.err.println("$name lost $count")
+        is FlushError.Lost -> error.lost.forEach { (val name = key, val lost = value) ->
+            System.err.println("$name lost ${lost.count}")
         }
+        is FlushError.CalledFromSink, FlushError.NoRoom -> System.err.println("not flushed: $error")
     }
 }
 ```
 
-A flush reports each loss once. The next flush reports only what was lost after it, while `close` still counts it. A
-close resets it too: a flush after a close reports only what was lost since that close. A flush that was already waiting
-when a close dropped entries reports those as lost as well.
+**`count` is all the sink lost since it was added**, not since the last flush. So once a sink has lost an entry, every
+later flush and close returns an error and tells the whole count again. To learn what was lost in between, compare the
+counts of two calls.
 
-Otherwise flush succeeds with one of two `Flushed` values:
-
-- `FullyWritten` when every sink wrote everything queued before the call.
-- `StillQueued(pending)` when some sinks still hold entries and nothing is lost. Each name has a `Pending`. The sink
-  writes those entries as its `onFailure` says.
+Both maps are keyed by sink name, and each name is one entry. A removed sink that is not done yet adds into the entry of
+its name.
 
 A `Pending` is one of two:
 
@@ -245,11 +254,8 @@ A `Pending` is one of two:
   sink at once. A write that was already running when you called is tried again first.
 - `TimedOut(count)` for a sink still writing when the time ran out.
 
-Where the stack is nearly full, a flush changes nothing and answers `StillQueued` with `TimedOut` for each sink that has
-something left. A count of 0 then means a loss that the next flush reports. See [full memory](full-memory.md).
-
-When a removed sink still draining shares the name, the counts add up. The entry is then a `GaveUp` if any of them gave
-up, with the configured sink's error before a removed one's.
+When a removed sink that is not done yet shares the name, the counts add up. The entry is then a `GaveUp` if any of them
+gave up, with the configured sink's error before a removed one's.
 
 A test or an audit that needs every entry written compares with `Ok(Flushed.FullyWritten)`. `isError()` is not that
 check. It is false for `StillQueued`, where nothing is lost but some entries are not written yet.
@@ -272,58 +278,47 @@ return. Your `main` can end with `Log.close()` as it does on the JVM.
   pipe that nobody reads the program waits in that write, `close` or not. `PlatformSink` does not wait there, as
   [below](#console-lines-on-nodejs).
 - Your page or server does nothing else meanwhile. `awaitFlushed` and `awaitClosed` let other coroutines run.
-- A [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) cannot be waited for. Both calls start its send before
-  they return, with `Duration.ZERO` too, unless one is under way already. That one send takes the oldest entries, up to
-  the sink's `batch`, so with more than that queued the last lines are not in it. Only a send that ends without waiting
-  is followed by the next at once, which [a web page that closes](#a-web-page-that-closes) can use. They report what
-  is not sent by then as not written. After `close` it goes on sending in the background until `timeout` is over. Then
-  what is left is dropped and counted: the next flush reports it, and every later close as `Lost`. The warning about
-  it goes out with the next entry. So a server that never answers keeps Node running no longer than that and the one
-  call still under way.
+- A [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) cannot be waited for, so neither call starts a send.
+  `flush` reports its entries as `StillQueued`, `close` as `TimedOut`. They still go out while the page or program
+  lives. After a `close` they do so until its `timeout` is over. Then what is left is dropped and counted, and with
+  `Duration.ZERO` that is at once. `awaitFlushed` and `awaitClosed` wait for the sends.
 
-End a Node.js program with `Log.awaitClosed()`, or with `Log.close()` when `main` then returns. Both have the sinks try
-again for up to `timeout`.
-Without either, it can lose what a sink failed to write: the backoff of a `Retry` sink does not keep the program
+End a Node.js program with `Log.awaitClosed()`, or with `Log.close()` when `main` then returns. After either, a sink
+that suspends goes on sending, retries included, for up to `timeout`.
+
+Without either, the program can lose what a sink failed to write: the backoff of a `Retry` sink does not keep it
 running, so the failed entries and those queued behind them go with it, without a report. Entries a `SuspendingSink`
 still gathers and a send under way do keep it running.
 
 ### A web page that closes
 
-Nothing in a page runs once it is closed, so a request that waits for its answer may never leave. Hand the entries to
-`navigator.sendBeacon` instead, which takes the data at once and sends it after the page is gone. As it does not wait,
-one `flush()` brings it the whole queue, batch by batch, oldest first:
+Nothing in a page runs once it is closed, so a request that waits for its answer may never leave. A
+[`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) loses what it still holds then. Send the entries that must get
+out through `navigator.sendBeacon` instead, which takes the data at once and sends it after the page is gone. It does
+not suspend, so a plain `LogSink` can call it, and `flush()` has it called for all that is queued before it returns:
 
 ```kotlin
-private var isLeaving = false
-
-val remote = SuspendingSink("remote") { entries, _ ->
-    when {
-        !isLeaving -> post(entries)
-        beaconWarnings(entries) -> Ok(Unit)
-        else -> Err(SinkError.Dropped(BeaconFull))   // your own ResultError
-    }
+val beacons = LogSink("beacons", onFailure = SinkFailure.Retry()) { entry, _ ->
+    if (beacon(entry)) Ok(Unit) else Err(SinkError.Dropped(BeaconFull))   // your own ResultError
 }
-
-private fun beaconWarnings(entries: List<LogEntry>): Boolean {
-    val warnings = entries.filter { it.level >= LogLevel.WARN }
-    return warnings.isEmpty() || beacon(warnings)
-}
+Log.configure { config ->
+    config.copy(
+        sinks = config.sinks +
+            ConfiguredSink(beacons, SinkConfig(level = LogLevel.WARN)) +
+            ConfiguredSink(remote) { entry -> entry.takeIf { it.level < LogLevel.WARN } },
+    )
+}.onError { error -> log.w(error) { "no remote log" } }
 
 // from the page's visibilitychange event, when document.visibilityState is "hidden"
 fun onHidden() {
-    isLeaving = true
     val _ = Log.flush()
-    isLeaving = false
 }
 ```
 
 - `beacon` is your call to `navigator.sendBeacon`, which returns false when it takes no more.
-- **All beacons together take 64 KiB.** The oldest go first, so without the filter many small lines can leave no room
-  for the crash at the end.
-- **The filter costs you the lines below `WARN` that wait at that moment,** also when the user only switched tabs and
-  the page lives on: they count as written and are never sent. Leave the filter out if you need them more.
-- **A request already under way blocks the rest.** A flush starts no second call beside it, so what waits behind it goes
-  out only if the page lives on.
+- **All beacons under way together take 64 KiB.** So send only what matters that way, here `WARN` and above. The rest
+  goes to `remote`, your `SuspendingSink`.
+- Under `Retry` an entry that a beacon had no room for stays queued and is tried again, as long as the page lives.
 
 ### Console lines on Node.js
 
@@ -372,8 +367,3 @@ or wait for its own threads.
   out of time.
 - A `TimedOut(pending)` also counts a write still running, which is dropped only if it then fails, so `pending` can be
   one more than what that close added to `health.dropped`.
-- Called from inside a sink's own write, `flush()` and `close()` do not wait for that sink. They report it as pending at
-  once, and `close()` leaves it open.
-- A sink removed with `configure` from inside its own write is removed at once. It is closed once that write returns.
-- A sink you added back while an earlier call into the same object still hangs is reported as `TimedOut`: its `close()`
-  cannot run before that call returns. Remove it again and it is let go of like a sink that hangs itself.

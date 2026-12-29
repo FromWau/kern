@@ -51,7 +51,8 @@ val log = Log.tag("Checkout").fields {
   `fields { putAll(session.labels) }`.
 - The block runs once for each entry, on the thread that logs, whatever the number of sinks.
 - It runs only when some sink takes the entry's level, or during a hold.
-- One thread at a time runs it. Others that log through the same logger wait for their turn.
+- Several threads can run it at the same time, and no log call waits for another. So what it reads must be safe to
+  read from several threads.
 - The entry copies a map given to `putAll`, so you may change that map later.
 - Both forms can follow each other in any order, and the later call wins.
 
@@ -63,41 +64,23 @@ block that throws halfway adds none of its fields, not even those before the thr
 
 ## What a block may do
 
-Read values that are at hand, such as a property, a `ThreadLocal` or the `MDC`. A block must not wait for the pool it is
-logged from. Do not wait in it for any other thread or coroutine either, nor for a lock that a thread may hold while it
-logs, such as that of a `@Synchronized` property. The log call waits for the block.
+Read values that are at hand, such as a property, a `ThreadLocal` or the `MDC`. Every log call that some sink takes
+waits for the block, so keep it short.
 
-An entry can be logged while the block runs already:
+**A block must not wait for another thread that may log through the same logger**, nor for a pool or a coroutine that
+does. That thread runs the block too, which waits for yet another one, until every thread of the pool waits and none
+goes on. The same goes for a lock that a thread may hold while it logs.
 
-- **On the thread that runs the block**, when the block itself logs. The block is not run again for that entry. The same
-  happens when the block calls `runBlocking`, which runs other coroutines on that thread meanwhile: their entries lack
-  the fields too, although they have nothing to do with the block. An entry logged through a logger with another block
-  has the fields of that one, up to four blocks inside each other.
-- **On another thread.** The block runs on one thread at a time, so the call waits for its turn. After 100 ms in all,
-  for every `fields { }` of the logger together, kern gives up on waiting and logs the entry without the fields of that
-  block. The first time this happens for a block, a line on standard error says so and names the likely causes.
+An entry can be logged on the thread that is running the block already. The block is not run again for it. The entry
+keeps its message, the fields of its call and those of the other blocks, and has
+`fields=<fields skipped, their block was running already>` in place of the missing ones. This happens:
 
-No entry is lost for this. One without the fields of a block has
-`fields=<fields skipped, their block was running already>` in their place, and keeps its message, the fields of its call
-and those of the blocks that did run. When one block uses up the 100 ms, the call no longer waits for the next ones: it
-skips each that another thread is running at that moment, and runs the others.
+- when the block itself logs through its own logger,
+- when the block calls `runBlocking`, which runs other coroutines on that thread meanwhile. Their entries lack the
+  fields too, although they have nothing to do with the block.
 
-The 100 ms are the time of one log call. An entry that a block logs itself has 100 ms of its own, so the call around it
-can take several times that. A pause of the whole program longer than 100 ms, such as a long garbage collection, can
-cost an entry these fields too.
-
-Kern cannot help with a block that waits for other threads in every case. These can still hang your app:
-
-- The block waits for work on the pool it is logged from, and that pool has one thread. With several blocks that do so,
-  a pool with no more threads than there are blocks can hang too. A `fields { }` called for each request makes
-  a new block each time, so there a block must never wait for the pool it is logged from, however many threads that
-  pool has.
-- The block makes a new logger each time, with a new block that does the same on yet another thread.
-
-A run that hangs costs each call on another thread the 100 ms at first. From a second after a call first gave up on it,
-calls skip the block without waiting, until that run is over. They also do so for a run that 1,000 threads wait for
-already. Standard error tells only of a call that waited until its 100 ms were used up, not of one that skipped the
-block without waiting.
+An entry that a block logs through a logger with another block has the fields of that one, up to four blocks inside
+each other. A fifth is skipped in the same way.
 
 ## Fields of a request
 

@@ -12,21 +12,21 @@ A sink that talks to a disk or a network can get stuck in one call.
 The logger never interrupts a write. While the sink is configured, it never times one out either. A call that hangs
 holds up that sink's queue. Every flush or close waits for it until its own timeout.
 
-A sink you removed with `configure` gets five seconds per call: a `write`, its `close()`, or one run of
-[the function for its entries](sinks.md#a-function-for-a-sinks-entries). A [`SuspendingSink`](#a-sink-that-suspends)
-with a longer `timeout` gets more. Once one call has run that long without returning, the sink is `Abandoned`. That
-holds whether the call started before or after the removal. Then:
+A sink you removed with `configure` has [five seconds in all](sinks.md#removing-a-sink) to write what it holds and to
+close, and a [`SuspendingSink`](#a-sink-that-suspends) with a longer `timeout` has more. When a call is still running
+then, the logger lets go of the sink. It does not matter whether the call started before or after the removal. It can be
+a `write`, a `send`, its `close()`, or a run of
+[the function for its entries](sinks.md#a-function-for-a-sinks-entries). Then:
 
-- The entries in that call and those still queued count as lost under its name.
-- No flush or close waits for it from then on. A flush or close already waiting stops waiting for it at that moment.
-- The sink leaves `Log.draining`. It is listed in `Log.abandoned` until its stuck call returns.
+- The state of its `InstalledSink` is `Abandoned`.
+- The entries in that call and those still queued count as lost.
+- No flush or close waits for it from then on. One that is waiting already stops waiting for it at that moment.
 
-If a write returns later, its result is ignored and the sink's `close()` runs. Entries it wrote then still count in
-`Lost`, since they were counted when it was abandoned. A removed sink whose writes keep returning, however slowly,
-writes its whole queue.
+If a write returns later, its result is ignored and the sink's `close()` runs. Entries it wrote then still count as
+lost, since they were counted when the logger let go.
 
-On the JVM and native, a call that hangs holds its own thread until it returns. That is never a thread that other sinks
-or your app need, so other sinks go on writing, and your own `Dispatchers.IO` work goes on running.
+A call that hangs never holds a thread that other sinks or your app need, so other sinks go on writing, and your own
+`Dispatchers.IO` work goes on running. JS and Wasm have one thread, so there a call that never returns stops everything.
 
 A client that suspends goes into a [`SuspendingSink`](#a-sink-that-suspends), which has a timeout. For one that blocks,
 set the client's own timeout. When a call fails, return `Err(SinkError.Dropped(reason))`. Use your own
@@ -43,11 +43,8 @@ val remote = LogSink("remote", onFailure = SinkFailure.Drop(backoff = 30.seconds
 }
 ```
 
-Say you add an abandoned sink back while its stuck call still runs. The same object gets a new handle at once. That
-handle makes no call into it until the abandoned call and its `close()` have returned. Until then its queue fills and
-drops as its `drop` says.
-
-So when the old sink may be stuck, build a new sink instance on reload. Do not add the same object back.
+The same object cannot be added back while its stuck call still runs: `configure` returns `ConfigError.StillInUse`. So
+build a new sink instance on reload.
 
 ## A sink that suspends
 
@@ -76,8 +73,8 @@ have taken the entries all the same, so under `Retry` it can get them twice. `at
   returns in the end. After a late `Ok` its entries count as written.
 - Code that blocks its thread cannot be cancelled. It holds up this sink, as [a write that hangs](#a-write-that-hangs)
   does, but no close past its own timeout.
-- A removed sink is let go of once one call has run for five seconds, or a second longer than `timeout` if that is more.
-  So a call that can be cancelled is cancelled first.
+- A removed sink has five seconds for all it still holds, or a second longer than `timeout` if that is more. So a call
+  that can be cancelled is cancelled before the logger lets go of the sink.
 
 A server that refuses a batch for good needs [`Rejected`](#what-a-server-refuses), or `Retry` sends it for ever.
 
@@ -88,16 +85,13 @@ without `by`: there every write fails. To change the entries, give the `Configur
 
 **When the client logs** through a dispatcher of its own, see [A sink that logs](#a-sink-that-logs).
 
-**On JS and Wasm** `Log.flush()` and `Log.close()` cannot wait for a call that suspends. They start it on your thread
-and return once it first suspends, so a request it makes before that is on its way.
+**On JS and Wasm** `Log.flush()` and `Log.close()` cannot wait for a call that suspends, so they start none.
 
-- While a call is under way already, they start no second one.
-- When the sink has dropped entries and a full batch is waiting, or it has rejected a call before, the call they start
-  brings only the logger's warning about that. The entries follow in the next calls, while the program runs.
-- They report the entries not sent by then as not written: `flush` as `StillQueued`, `close` as `TimedOut`. A call that
-  ends without suspending counts as it ended, and the next one follows it at once.
+- They report the sink's entries as not written: `flush` as `StillQueued`, `close` as `TimedOut`.
 - Those entries still go out while the page or program lives, after a `close` only until its timeout is over.
 - `Log.awaitFlushed()` and `Log.awaitClosed()` wait for them.
+- For a page that closes, use a sink that
+  [calls `navigator.sendBeacon`](shutdown.md#a-web-page-that-closes).
 
 ## What a server refuses
 
@@ -163,7 +157,8 @@ failed close like any other error.
 
 Implement the `LogSink` interface instead when your sink holds something open, such as a connection.
 
-- Its `close()` is called when the logger closes the sink, never during a `write`.
+- Its `close()` is called when the logger closes the sink, never during a `write`. It runs once after the last write,
+  however often `Log.close()` is called: a sink stays closed until something is written to it.
 - On the JVM, Android and native it runs on the sink's own worker, never on the thread that called `Log.close()`. So it
   must not need that thread.
 - A `close()` that hangs does not hold up `Log.close()` past its timeout. While it hangs, the sink writes nothing, so
@@ -196,6 +191,12 @@ class UploadSink(private val client: UploadClient) : LogSink {
     }
 }
 ```
+
+## A sink that flushes or closes the logger
+
+It cannot. From inside your sink's `write`, `close()` or `send`, `Log.flush()` and `Log.close()` return
+[`CalledFromSink`](shutdown.md#from-inside-a-sink) at once and do nothing. When your sink hands the call to another
+thread and waits for it, the call waits for your sink until its timeout is over.
 
 ## A sink that logs
 

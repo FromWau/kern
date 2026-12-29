@@ -21,7 +21,7 @@ private val log = Log.tag("Scanner")
 fun main() {
     log.i("files" to 412) { "scan complete" }   // printed to the platform's log, no setup needed
     log.d { "cache hit" }                        // below INFO, the level the platform's log starts at: never built
-    Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+    Log.close().onError { error -> println("log entries lost: $error") }
 }
 ```
 
@@ -126,14 +126,17 @@ The logger is the exception to kern's rule of letting what your code throws reac
 app, and should keep logging up to the crash. It catches loudly. A message block, a sink's `write` or `close`, the
 function of a `ConfiguredSink`, a `LogFormat` of yours, a field's `toString()` or a throwable's `message` that throws is
 written with its stack trace to standard error and to every other sink, as an `ERROR` entry tagged `kern.logger`.
-`configure` is setup, not logging, and catches nothing.
+`configure` is setup, not logging, and what you throw there reaches you. The one exception is an error that says
+[the stack or the memory is full](docs/full-memory.md#flush-close-and-configure).
 
 A log call never suspends and never throws, from any thread. It never waits for a sink to write, unless you give that
 sink [`DropPolicy.Wait`](docs/failures.md#waiting-for-room). It may wait briefly for a lock while it queues the entry,
-and while a hold is on. With [`fields { }`](docs/fields.md) it can also wait up to 100 ms for a block that runs on
-another thread. One that finds the stack or the memory full returns too, and an entry it could not queue
-[counts as dropped](docs/full-memory.md). What the logger cannot catch is what fails before it is called: on a full
-heap, making the message block or a field for the call can throw an `OutOfMemoryError` at you.
+and while a hold is on. One that finds the stack or the memory full returns too: its entry
+[counts as dropped](docs/full-memory.md), and the next call works as usual. What the logger cannot catch is what fails
+before it is called, such as making the message block or a field on a full heap.
+
+Use `Log` once as your program starts, such as to configure it. The JVM then loads the logger while there is room for
+it.
 
 ### Fields
 
@@ -178,7 +181,8 @@ val log = Log.tag("Checkout").fields("request" to request.id)
 log.i("order" to 7) { "paid" }   // request=r1 order=7
 ```
 
-For values that change, pass a block. It runs once for each entry that a sink takes, on the thread that logs:
+For values that change, pass a block. It runs once for each entry that a sink takes, on the thread that logs, and on
+several threads at the same time when they log at once:
 
 ```kotlin
 val log = Log.tag("Checkout").fields {
@@ -357,7 +361,7 @@ Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(remote)) }
 An entry waits up to `gather`, one second by default, for more to go with it. A full `batch` of 256 goes at once, and so
 does everything queued on a flush or a close. A call that takes longer than `timeout`, ten seconds by default, is
 cancelled and counts as failed. On JS and Wasm end your program with `Log.awaitClosed()`, since `Log.close()` cannot
-wait for a call there.
+wait for a call there and starts none.
 
 [A sink that suspends](docs/your-own-sink.md#a-sink-that-suspends) has every parameter and what to watch for.
 
@@ -553,9 +557,7 @@ fun main() {
     try {
         run()
     } finally {
-        Log.close().onError { failed ->
-            failed.errors.forEach { (val name = key, val errors = value) -> System.err.println("$name: $errors") }
-        }
+        Log.close().onError { error -> System.err.println("log entries lost: $error") }
     }
 }
 ```
@@ -564,14 +566,19 @@ fun main() {
 |----------------------|----------------------------------------|----------------------------------------------------|
 | `Log.flush()`        | every queue, blocking                  | `Flushed`, or `FlushError.Lost(lost, stillQueued)` |
 | `Log.awaitFlushed()` | every queue, suspending                | `Flushed`, or `FlushError.Lost(lost, stillQueued)` |
-| `Log.close()`        | every queue, blocking, then closes     | `Unit`, or `CloseError(errors)` by sink name       |
-| `Log.awaitClosed()`  | every queue, suspending, then closes   | `Unit`, or `CloseError(errors)` by sink name       |
-| `sink.close()`       | that queue, blocking, then closes it   | `Unit`, or `CloseError` with that sink alone       |
+| `Log.close()`        | every queue, blocking, then closes     | `Unit`, or `CloseError.Failed(errors)` by sink name |
+| `Log.awaitClosed()`  | every queue, suspending, then closes   | `Unit`, or `CloseError.Failed(errors)` by sink name |
+| `sink.close()`       | that queue, blocking, then closes it   | `Unit`, or `CloseError.Failed` with that sink alone |
+
+Each waits up to five seconds, or up to the `timeout` you give it. What a sink lost since it was added is in every
+later result too, so once an entry is lost, each `flush` and `close` returns an error. Both errors have two more cases:
+`CalledFromSink`, when [a sink itself](docs/shutdown.md#from-inside-a-sink) asks for the flush or close, and `NoRoom`,
+when [the stack or the memory is full](docs/full-memory.md).
 
 On Node.js end with `Log.awaitClosed()` when your program calls `process.exit()`. `Log.close()` cannot wait there until
 Node has written the console lines it took, and [an exit loses them](docs/shutdown.md#console-lines-on-nodejs).
 
-In the `CloseError` from `sink.close()`, the error is `ClosedAlready` once the sink was removed and closed.
+Here `sink` is an `InstalledSink`. Its `close()` fails with `ClosedAlready` once a `configure` removed the sink.
 
 Stop the threads that log before you close, or their last entries may be lost. The logger installs no hook, so a
 program ended by `kill`, or by an exception that another thread does not catch, needs one of yours.
@@ -684,10 +691,10 @@ val short = LogFormat { entry -> entry.level.style("${entry.level}") + " ${entry
 | page | what it covers |
 |---|---|
 | [Fields on every entry](docs/fields.md) | `fields`, the fields of a request, SLF4J's `MDC` |
-| [Managing sinks](docs/sinks.md) | what `configure` changes, finding a sink, a function for its entries, a removed sink draining, built-in sinks |
-| [Writing a sink](docs/your-own-sink.md) | a write that hangs, a sink that suspends, one that holds something open, one that logs |
+| [Managing sinks](docs/sinks.md) | what `configure` changes, removing a sink and adding it back, finding one, a function for its entries, built-in sinks |
+| [Writing a sink](docs/your-own-sink.md) | a write that hangs, a sink that suspends, one that holds something open, one that logs or closes the logger |
 | [Failures](docs/failures.md) | dropped entries, a sink's health, each `SinkError`, the line on standard error |
-| [A full memory or stack](docs/full-memory.md) | what a program that runs out of either can lose, and two habits against it |
+| [A full memory or stack](docs/full-memory.md) | what a log call, `flush` and `close` do in a program that runs out of either |
 | [Flushing and closing](docs/shutdown.md) | a shutdown hook, a crash hook and a command line tool, what `close` and `flush` wait for, report and count |
 | [Platform notes](docs/platforms.md) | colour, the console, time zones, Android, iOS |
 | [Coming from Logback](docs/coming-from-logback.md) | what takes the place of appenders, levels, patterns and the `MDC`, and what kern does not have |

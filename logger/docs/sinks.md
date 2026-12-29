@@ -1,7 +1,7 @@
 # Managing sinks
 
-What `configure` does to the sinks it swaps, how to find the sink you added, how to watch one you removed drain, and
-what each built-in sink is built with.
+What `configure` does to the sinks it swaps, how to find the sink you added, how to wait for one you removed, and what
+each built-in sink is built with.
 
 Part of [`logger`](../README.md).
 
@@ -13,10 +13,16 @@ their old levels. Every entry after it goes to the new list's sinks, by their ne
 It returns a `Result<Unit, ConfigError>`. On an error nothing changes:
 
 - `ConfigError.NameTaken`: two sinks in the new list share a name, or one sink is listed twice.
-- `ConfigError.Invalid`: a new sink's capacity is below one, its backoff is negative, its `DropPolicy.Wait` is
-  negative or infinite, a `FileSink`'s `rolling` has a value below one, a `SuspendingSink`'s
-  [`batch`, `gather` or `timeout`](your-own-sink.md#a-sink-that-suspends) makes no sense, a new sink wraps a
-  `SuspendingSink` with `by`, or any sink's `tags` hold a tag with an empty part, such as `net.`.
+- `ConfigError.StillInUse`: a new sink is one you removed before, the same object, and it is
+  [still in use](#adding-a-sink-back).
+- `ConfigError.Invalid`: a sink asks for something impossible, and `reason` says what:
+  - a capacity below one, a negative backoff or `atMost`, or a `DropPolicy.Wait` that is negative or infinite,
+  - a value below one in a `FileSink`'s `rolling`,
+  - a [`batch`, `gather` or `timeout`](your-own-sink.md#a-sink-that-suspends) of a `SuspendingSink` that makes no
+    sense or throws,
+  - a wrapper made with `by` around a `SuspendingSink`,
+  - a tag with an empty part, such as `net.`, in any sink's `tags`.
+- `ConfigError.NoRoom`: [the stack or the memory is full](full-memory.md#flush-close-and-configure).
 
 Your lambda runs once, on your thread, and one `configure` at a time. So two calls from different threads never undo
 each other's change, and only another `configure` waits for a lambda that takes long. Until it returns, logging goes on
@@ -25,24 +31,44 @@ new sinks are open and take entries.
 
 If the lambda throws, nothing changes and the exception reaches you. So does a throw from a new sink's `name`,
 `onFailure`, `capacity` or `drop`, which `configure` reads on your thread: a broken sink fails where it is set up, not
-later in the logging.
+later in the logging. The one exception is an error that a full stack or memory throws, or
+[one of your own that looks the same](full-memory.md#flush-close-and-configure). It becomes `ConfigError.NoRoom`.
 
 A sink in both lists, as the same object, keeps its queue and health. It takes the `config` of its `ConfiguredSink` in
 the new list, and its function for entries.
 
-A removed sink takes no further entries. It writes what it had queued and is then closed in the background, so
-`configure` returns at once.
+## Removing a sink
 
-- A removed sink that keeps failing under `Retry` gives up after five seconds. It counts what it had left as dropped.
-  One that writes again within that time writes its whole queue, as long as no write fails after the five seconds.
-- On the JVM and Android a removed sink takes the entries of log calls under way for five seconds at most. A call that
-  stands still for longer before its entry is queued, such as on a thread that a debugger holds, loses it to that sink.
-  It is counted as lost.
-- A removed sink is abandoned when one call into it, a `write` or its `close()`, runs for five seconds without
-  returning, or longer for a [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) with a longer `timeout`.
-  [A write that hangs](your-own-sink.md#a-write-that-hangs) explains this.
-- A sink added back takes the `config` it is given then. That holds while it still drains, and after it was closed or
-  abandoned.
+`configure` returns at once, on every platform. The removed sink takes no further entries, writes what it had queued and
+is then closed, all in the background. **It has five seconds for that in all**, counted from the removal. A
+[`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) has a second longer than its `timeout` if that is more, so
+eleven seconds by default.
+
+- A failed write under `Retry` is tried again at once, and then after its backoff.
+- What is not written when the time is over is lost and counted. The sink is still closed.
+- A call into the sink that is still running then cannot be stopped. The logger lets go of the sink: its state is
+  `Abandoned`, and the entries in that call count as lost too. [A write that hangs](your-own-sink.md#a-write-that-hangs)
+  says what follows.
+- When the sink lost entries, from when it was added, their number is reported once as it ends, in a line on standard
+  error or to [`onReport`](failures.md#in-your-own-words). No later `flush` or `close` tells of it again.
+- A `flush` or `close` in the meantime waits for the sink too, and counts what it lost under its name. A `close` with a
+  shorter timeout does not shorten the sink's own time.
+- `close()` on its `InstalledSink` is refused from the removal on, with `SinkError.ClosedAlready`.
+- A log call under way during the change still reaches the sink. One that stands still for longer than the sink's time,
+  such as on a thread that a debugger holds, loses its entry to that sink, which counts it.
+
+### Adding a sink back
+
+You can add the same object again once nothing calls it any more. It gets a new `InstalledSink` with an empty queue and
+a `health` that starts at zero. Until then `configure` returns `ConfigError.StillInUse`, since a sink gets one call at a
+time. The object is free again:
+
+- once the state of its old `InstalledSink` is `Closed`. On Node.js, Node may still hold
+  [console lines](shutdown.md#console-lines-on-nodejs) of it for a pipe then. In that case the object is free once Node
+  has written them, or failed to.
+- once the call that hung has returned, for one that is `Abandoned`.
+
+A new object is never refused, also under the name of the removed one. So build your sinks anew on a reload.
 
 ## Stopping a sink at once
 
@@ -75,13 +101,11 @@ Log.configure { it.copy(sinks = it.sinks.filterNot { each -> each.sink === remot
 ```
 
 - No write of a queued entry begins any more. A write or send already under way goes on.
-- The dropped entries count as lost, so later closes report them.
+- The dropped entries count as lost. This `close` returns them, and the sink's removal reports its whole loss.
 - An entry logged between the two calls still goes out, and so does one whose log call is waiting for room under
   `DropPolicy.Wait`. When not even those may leave, ask inside the sink.
 - The logger's own warning about them may still go out. It holds how many were dropped and when they were logged, and
   nothing of what they said.
-- On JS and Wasm this still starts one send of a `SuspendingSink`, unless one is under way. Use
-  `Log.awaitClosed(Duration.ZERO)` there, which starts none but closes every sink, or ask inside the sink.
 
 ## Finding a sink
 
@@ -108,10 +132,10 @@ config, not to the sink:
 - A function that hangs is a call into the sink that hangs, see
   [A write that hangs](your-own-sink.md#a-write-that-hangs).
 
-## Watching a removed sink drain
+## Waiting for a removed sink
 
 A removed sink leaves `Log.sinks` at once, while it still writes what it had queued. Keep its `InstalledSink` from
-before the change to watch it drain:
+before the change to follow it:
 
 - `queued` counts down as the sink writes.
 - `health` goes on counting its failures and drops.
@@ -120,15 +144,10 @@ before the change to watch it drain:
 Its `state` is a `StateFlow<SinkState>`:
 
 - `Active` while the sink is configured. It stays `Active` after you call its `close()`.
-- `Draining` from the `configure` that removed it until it has written its queue, given up on it under `Retry`, or
-  been abandoned. Added back now, it keeps its handle and is `Active` again, unless its last close has begun: then
-  the sink gets a new handle.
-- `Closed` once it is closed for good. Its `close()` then returns `ClosedAlready`. Adding the sink back gives it a new
-  handle.
-- `Abandoned` when, once it was removed, one call into it, a `write` or its `close()`, had run for five seconds or more
-  without returning. That call may have started before or after the removal. The entries in that call and those still
-  queued count as lost. No flush or close waits for the sink again. Its `close()` and adding it back behave as after
-  `Closed`.
+- `Draining` once a `configure` removed it, until it is done.
+- `Closed` once it has ended and its `close()` has run.
+- `Abandoned` when a call into it did not return within [the time a removed sink has](#removing-a-sink). That call may
+  have started before or after the removal.
 
 `Closed` and `Abandoned` are both `SinkState.Done`, so `old.state.first { it is SinkState.Done }` waits until a removed
 sink is done either way.
@@ -144,29 +163,7 @@ withTimeoutOrNull(10.seconds) { old.state.first { it == SinkState.Done.Closed } 
 
 This waits for `Closed` alone, because an `Abandoned` sink may still be inside the call it hung in.
 
-Three flows list the sinks:
-
-- `Log.sinks` lists what the config says, in config order.
-- `Log.draining` lists the removed sinks still `Draining`, oldest removal first. A sink leaves it once it is closed or
-  abandoned, or added back.
-- `Log.abandoned` lists the `Abandoned` sinks, oldest abandonment first. A sink leaves it once its stuck call has
-  returned and its `close()` has run.
-
-Only a removed sink with one call that has run for five seconds or more reaches `Log.abandoned`. It joins
-`Log.abandoned` before it leaves `Log.draining`, so a panel never loses it. For a moment it may show in both. That order
-has a price: a collector of one of the two that blocks its thread also holds up the collectors of the other.
-
-To show every sink in a panel:
-
-```kotlin
-scope.launch {
-    combine(Log.sinks, Log.draining, Log.abandoned) { sinks, draining, abandoned ->
-        sinks.map { "${it.name}: active" } +
-            draining.map { "${it.name}: ${it.queued} left to write" } +
-            abandoned.map { "${it.name}: stuck in a call, its entries lost" }
-    }.collect { lines -> panel.show(lines) }
-}
-```
+Collect `state`, and every other flow of the logger, [on a dispatcher of your own](failures.md#watching-a-sinks-health).
 
 An `InstalledSink` prints as `InstalledSink(name=file:app.log, state=Draining, queued=4)`.
 

@@ -138,7 +138,8 @@ An entry counts as `dropped` when one of these loses it. `droppedBy` says how ma
 | `QUEUE_FULL` | a full queue                                                                           | more `capacity`, a faster sink or a higher level |
 | `FAILED`     | a `Drop` failure or its backoff; Node.js, when it [took a console line and then could not write it](shutdown.md#console-lines-on-nodejs) | `lastError` says why; `Retry` keeps the entries |
 | `REJECTED`   | a call the sink [rejected](your-own-sink.md#what-a-server-refuses)                     | other data |
-| `CLOSED`     | a close that gave up; a removed sink that was [abandoned](your-own-sink.md#a-write-that-hangs), or gave up under `Retry`; a log call to a sink closed for good | more time for the close |
+| `CLOSED`     | a close that ran out of time; a removed sink that was not done [in its time](sinks.md#removing-a-sink), or a log call that came to it too late | more time for the close |
+| `NO_ROOM`    | a log call that found [the stack or the memory full](full-memory.md)                   | more memory or stack |
 | `OTHER`      | the rare ones below                                                                    |            |
 
 ```kotlin
@@ -150,19 +151,17 @@ val full = installed.health.value.droppedBy[DropCause.QUEUE_FULL] ?: 0
 `OTHER` counts:
 
 - a [function for the sink's entries](../README.md#changing-or-skipping-entries) that threw,
-- a log call that found [the stack or the memory full](full-memory.md) before it queued the entry,
-- a sink's worker that failed between two calls into the sink, for want of memory for example, which costs it the
-  entries it had just taken,
 - a `FileSink` that could not write a line of a deleted log file again.
 
-`health` belongs to one `InstalledSink` and starts at zero for a new one, so a reload that builds its sinks anew
-starts a fresh count. A flush and a close sum every sink of a name, removed ones included, as
-[Flushing and closing](shutdown.md) explains.
+`health` belongs to one `InstalledSink` and starts at zero for a new one, so a reload that builds its sinks anew starts
+a fresh count. [Flushing and closing](shutdown.md) says how a flush and a close add up the sinks of one name.
 
-A collector may block or call the logger, `flush` and `close` included. The logger resumes it on a thread of its own, so
-no sink, log call, flush or close waits for it. Reading `health.value` gives the newest count at once, so after a flush
-returned it includes what that flush found. A collector gets the same a moment later. One that blocks its thread holds
-up only the other collectors of the same flow. `Log.draining` and `Log.abandoned` count as one flow here.
+**Collect it on a dispatcher of your own**, as `scope.launch` does with that of your scope. A collector that is resumed
+in place, as on `Dispatchers.Unconfined`, runs on the thread that makes the change, which can be the sink's worker. So
+it must not block, and a `flush` or `close` it calls there
+[can be refused](shutdown.md#from-inside-a-sink). The same goes for every flow of the logger, such as `state`,
+`Log.sinks` and `Log.config`. Reading `health.value` gives the newest count at once, so after a flush returned it
+includes what that flush found.
 
 `health` changes only when something is dropped, fails or recovers, so collecting it costs nothing while all is well.
 
@@ -190,10 +189,10 @@ A `SinkError` is one of five cases:
 - `Rejected(error)` is a sink of your own saying that it will never accept the entries of that call, with your typed
   reason. No built-in sink returns it.
 - `TimedOut(pending)` is a close whose time ran out with `pending` entries not yet written.
-- `Lost(count)` is a close finding `count` entries lost under a sink's name since it was first added. That includes a
-  sink removed and added back.
-- `ClosedAlready` comes in the `CloseError` that `close()` on an `InstalledSink` returns, once its sink was removed and
-  has been closed for good. `Log.close()` never reports it.
+- `Lost(count, lastError)` comes from a flush or a close: the sink lost `count` entries since it was added. `lastError`
+  is what it failed with last, or null if it never failed.
+- `ClosedAlready` comes in the `CloseError` that `close()` on an `InstalledSink` returns, from the moment a `configure`
+  removed its sink. `Log.close()` never reports it.
 
 ```kotlin
 when (val error = health.lastError) {
@@ -227,10 +226,9 @@ The first entry a sink drops is reported in one line too, since an entry lost to
 kern.logger: sink "file:/var/log/app.log" drops entries: its queue of 10000 is full
 ```
 
-The line also comes for entries a sink lost by itself, for those of an [abandoned](your-own-sink.md#a-write-that-hangs)
-sink, and for those a close gave up on. A failed write that costs its entry has its failure line and gets no second one.
-A rejected call has no failure line but one of its own, whatever else the sink dropped before. A server that refuses
-every other entry gets one:
+The line also comes for entries a sink lost by itself and for those a close gave up on. A failed write that costs its
+entry has its failure line and gets no second one. A rejected call has no failure line but one of its own, whatever else
+the sink dropped before. A server that refuses every other entry gets one:
 
 ```
 kern.logger: sink "remote" rejects entries: Rejected(error=Status(code=400))
@@ -239,6 +237,15 @@ kern.logger: sink "remote" rejects entries: Rejected(error=Status(code=400))
 Later drops under that name add no line, and neither do later rejections. The next one is reported again once a sink of
 that name has written an entry after a minute without any, or once no sink of that name is left. So a sink that drops in
 bursts gets one line, not one per burst. The count is in `health`, and in the warning above.
+
+A sink you removed gets one more line as it ends, when it lost anything since it was added. It holds the
+whole count, whatever was reported before, since no later `flush` or `close` tells of that sink:
+
+```
+kern.logger: sink "remote" was removed and closed: 3 entries lost in all
+```
+
+For a sink that [hangs](your-own-sink.md#a-write-that-hangs) it says that the logger let go of it.
 
 ### In your own words
 
@@ -259,18 +266,27 @@ Log.configure { config ->
 | Report | When | What it has |
 |---|---|---|
 | `SinkFailed` | a write or close failed, threw or was rejected | `sink`, `error` |
-| `EntriesLost` | a sink lost entries though no write failed | `sink`, `loss`, such as `QueueFull(capacity)` |
+| `EntriesLost` | a sink lost entries though no write failed, or a removed one ended that had lost some | `sink`, `loss` |
 | `SinkTrouble` | a sink met an error and lost nothing, such as a file that could not roll | `sink`, `error` |
 | `Threw` | a message block, a field's `toString()` or a transform threw | `sink` or null, `throwable` |
-| `FieldsLeftOut` | an entry lacks the fields of a `fields { }` block that took too long | `tag` |
 
-- `text` is what the logger would have written, so printing it for the rest loses nothing. An empty function silences the
-  logger; `health`, `flush` and `close` still tell what was lost.
+The `loss` of `EntriesLost` says why. `count` is a number of entries:
+
+| `LoggerReport.Loss` | Why |
+|---|---|
+| `QueueFull(capacity)` | the queue is full |
+| `CloseTimedOut(count)` | a close ran out of time |
+| `Removed(count)` | the sink was removed and is closed; `count` is all it lost since it was added |
+| `Abandoned(count)` | the sink was removed and the logger let go of it in a call that hangs; `count` as for `Removed` |
+| `LostBySink(count)` | the sink lost entries it had taken, such as the lines of a deleted log file |
+| `NotWritten(error)` | Node.js took console lines and could not write them |
+
+- `text` is what the logger would have written, so printing it for the rest loses nothing. An empty function silences
+  the logger; `health`, `flush` and `close` still tell what was lost.
 - It is called as often as the lines are written: once for a sink that keeps failing, not once per entry.
-- It runs where the trouble is met, on a sink's worker or in a log call, and possibly on several threads at once. Keep it
-  short, and do not flush or close the logger in it.
-- On the JVM a full memory or stack can end it halfway. What the logger later reports from that thread of yours may then
-  go to standard error instead.
+- It runs where the trouble is met, on a sink's worker or in a log call, and possibly on several threads at once. Keep
+  it short, and do not flush or close the logger in it. For a report about a sink that is
+  [refused](shutdown.md#from-inside-a-sink).
 - It may log. What its own log calls cause goes to standard error, so it never calls itself. When it throws, the logger
   writes both the report and the throw there.
 - `configure { LoggerConfig(sinks) }` sets it back to standard error; `config.copy(sinks = ...)` keeps it.

@@ -393,8 +393,8 @@ A flush that runs out of time returns `Ok(Flushed.StillQueued(...))`, not an err
 when Sentry closes. The logger reports that once, as the removed sink is done, so pick a timeout that fits what your
 app logs.
 
-Under a flood, when the queue was full, the flush returns `Err(FlushError.Lost(...))` instead. The recipe's check
-warns in both cases.
+Once a sink has lost an entry, such as in a flood that filled its queue, the flush can return
+`Err(FlushError.Lost(...))` instead, also when that was long before the revoke. The recipe's check warns in both cases.
 
 A close may then also list `Dropped(NotEnabled)`. That is the logger's own warning about those entries, which
 reached the sink after Sentry had closed.
