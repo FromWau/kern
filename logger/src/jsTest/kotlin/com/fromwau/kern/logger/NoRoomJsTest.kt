@@ -70,9 +70,14 @@ class NoRoomOddJsTest : NoRoomJsTest(firstStack = 1)
  */
 abstract class NoRoomJsTest(private val firstStack: Int) {
     /** A logger for one call, with two sinks or more, so that a call can run out of room between them. */
-    private class Target(isHeld: Boolean = false, private val entries: Int = 0, hasDeafSink: Boolean = false) {
+    private class Target(
+        isHeld: Boolean = false,
+        private val entries: Int = 0,
+        hasDeafSink: Boolean = false,
+        onWrite: (LogEntry) -> Unit = {},
+    ) {
         val logger = testLogger()
-        val sinks = listOf(Recorder("first"), Recorder("second"))
+        val sinks = listOf(Recorder("first", onWrite = onWrite), Recorder("second", onWrite = onWrite))
         val installed: List<InstalledSink>
         val log = logger.tag("app")
 
@@ -112,6 +117,9 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
     private val logger = testLogger()
     private val log = logger.tag("app")
     private var framesLeft = 0
+
+    /** Only each frame of a full stack whose number this divides makes a call. */
+    private var apart = 1
     private var tries = 0
 
     /** What each flush, close and configure returned. */
@@ -135,7 +143,7 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
         (targets.map { it.logger } + logger).forEach { it.removeAll() }
     }
 
-    /** Fills the stack, then makes a call in each of the innermost frames on the way back. */
+    /** Fills the stack, then makes calls in the innermost frames on the way back, as [apart] says. */
     private fun fillThenCall(): Int = try {
         fillThenCall() + 1
     } catch (_: Throwable) {
@@ -143,7 +151,7 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
             framesLeft -= 1
             val before = tries
             try {
-                callHere()
+                if (framesLeft % apart == 0) callHere()
             } catch (e: dynamic) {
                 // Of anything, as the check for a Throwable is a call, which would lose what was thrown here.
                 if (tries > before) throws[tries - 1] = e
@@ -208,7 +216,7 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
         // V8 compiles a function at its first call, for which so full a stack has no room.
         repeat(WARM) { callHere() }
         repeat(STACKS) { stack ->
-            framesLeft = FRAMES
+            framesLeft = FRAMES * apart
             val _ = fillBehind(firstStack + 2 * stack)
         }
         assertTrue(tries > MOST_CALLS / 2, "only $tries calls were made")
@@ -303,6 +311,29 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
     }
 
     @Test
+    fun `a flush on a full stack begins no write that has no room`() = runTest { assertWritesOrKeeps() }
+
+    @Test
+    fun `a flush near a full stack begins no write that has no room`() = runTest {
+        apart = 10
+        assertWritesOrKeeps()
+    }
+
+    /** That a flush has the entry written by sinks that need some stack, or leaves it queued for the next one. */
+    private fun assertWritesOrKeeps() {
+        makeTargets { Target(entries = 1, onWrite = { val _ = descend(SINK_FRAMES) }) }
+        callOnFullStack(FLUSH)
+
+        val answered = answers.take(tries).filterNotNull().toSet()
+        assertEquals(emptySet(), answered - setOf(Err(FlushError.NoRoom), Ok(Flushed.FullyWritten)))
+        assertTrue(Err(FlushError.NoRoom) in answered, "none was refused")
+        assertEquals(setOf<Any?>(Ok(Flushed.FullyWritten)), targets.map { it.logger.flush() }.toSet())
+        assertEquals(emptyList(), targets.flatMap { it.wrong() })
+    }
+
+    private fun descend(frames: Int): Int = if (frames == 0) 0 else descend(frames - 1) + 1
+
+    @Test
     fun `an entry pending as a flush meets a full stack is not lost by a removal`() = runTest {
         makeTargets { Target(entries = 1) }
         callOnFullStack(FLUSH)
@@ -372,6 +403,9 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
 
         const val STACKS = 4
         const val FRAMES = 40
+
+        // How deep the write of a sink goes, which has it need more stack than the logger's calls around it.
+        const val SINK_FRAMES = 30
 
         // How many of the 160 calls of one test the engine may refuse before their first step, which nothing in the
         // logger can catch. In 24 runs or more of each test on Node 22 to 26 it refused at most 33.

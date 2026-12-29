@@ -47,6 +47,9 @@ In these cases an error can reach you, and the entry may not be counted:
 - `flush` returns `FlushError.NoRoom`. What is queued stays queued. A hold may go on.
 - `close`, of the logger or of one sink, returns `CloseError.NoRoom`. Some sinks may be closed by then, and what is
   queued may stay queued.
+- On JS `flush` and `close` make sure of some stack before each call into a sink, and return `NoRoom` where there is too
+  little. A sink that needs far more than most can still run out of it halfway. That is a failed write, and `onFailure`
+  decides about the entries.
 - `configure` returns `ConfigError.NoRoom`, and nothing has changed. Or it returns `Ok`, and the change is in force.
   What it had no room to do for a removed sink is then done by the next `flush` or `close`, or by the next log call that
   some sink takes.
@@ -85,10 +88,10 @@ On Node.js and in Chromium the first call of a function needs much more stack th
 then. So a first log call, `flush` or `close` that you make on a nearly full stack throws the engine's `RangeError` at
 you, and `flush` and `close` do not return `NoRoom`. The next call that has room works as usual.
 
-How often the engine refused a call before any code of the logger ran was measured on Node.js 26.2.0. Each call was
-made on a full stack, from one of the innermost 40 frames, where hardly anything has room. Each kind of call had run
-three times before with room. A first `close()` made there was refused by the engine every time. These numbers are
-measurements and no promise. Other versions and browsers were not measured.
+How often the engine refused a call before any code of the logger ran was measured on Node.js 26.2.0, and for `flush`
+and `close` on 24.22.1. Each call was made on a full stack, from one of the innermost 40 frames, where hardly anything
+has room. Each kind of call had run three times before with room. A first `close()` made there was refused by the engine
+every time. These numbers are measurements and no promise. Other versions and browsers were not measured.
 
 | call                                           | made | done | counted, or `NoRoom` | thrown by the engine |
 |------------------------------------------------|-----:|-----:|---------------------:|---------------------:|
@@ -98,11 +101,11 @@ measurements and no promise. Other versions and browsers were not measured.
 | `logError(log, level = LogLevel.WARN) { }`     | 1897 |  850 |                  897 |                  150 |
 | `logError(log, level = { LogLevel.WARN }) { }` | 1896 |  846 |                  875 |                  175 |
 | `Log.log(tag, level) { }`                      | 1896 |  880 |                  894 |                  122 |
-| `flush()`                                      | 5528 | 2710 |                 2810 |                    8 |
-| `flush()` that ends a hold                     | 3754 | 1728 |                 2008 |                   18 |
-| `close()`                                      | 1896 |  340 |                 1503 |                   53 |
-| `close()` that ends a hold                     | 1890 |  510 |                 1334 |                   46 |
-| `close()` of one sink                          | 1894 |  455 |                 1392 |                   47 |
+| `flush()`                                      | 7634 |    0 |                 6952 |                  682 |
+| `flush()` that ends a hold                     | 3787 |   52 |                 3475 |                  260 |
+| `close()`                                      | 1898 |    0 |                 1846 |                   52 |
+| `close()` that ends a hold                     | 1894 |    0 |                 1839 |                   55 |
+| `close()` of one sink                          | 1892 |    0 |                 1841 |                   51 |
 | `configure { }`                                | 1902 |  966 |                  804 |                  132 |
 
 No call threw from the inside of the logger, and no entry of a call that began was lost without being counted.

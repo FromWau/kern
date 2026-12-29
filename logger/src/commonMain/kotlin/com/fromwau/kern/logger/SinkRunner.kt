@@ -598,9 +598,14 @@ internal class SinkRunner(
 
     /**
      * Makes the next call into the sink here and returns its report; null where there is none to make now, or where
-     * this is asked for from inside another step, whose call is still running.
+     * this is asked for from inside another step, whose call is still running. Throws where the stack is too full for a
+     * call, before it begins one.
      */
-    private fun stepHere(): Action? = if (isStepping) null else stepping { stepAlone() }
+    private fun stepHere(): Action? {
+        if (isStepping) return null
+        requireStackRoom()
+        return stepping { stepAlone() }
+    }
 
     private fun stepAlone(): Action? {
         // One that a worker died in: the next worker gets no turn before this returns.
