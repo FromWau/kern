@@ -8,6 +8,12 @@ package com.fromwau.kern.logger
  */
 internal expect fun threadMarks(): Array<Any?>
 
+/**
+ * [threadMarks] for a caller that sets one. On Wasm a full stack ends functions without their `finally`: a mark that is
+ * left set then is cleared as soon as the program's code has returned to its host.
+ */
+internal expect fun threadMarksToSet(): Array<Any?>
+
 // Numbers, as reading the entry of an enum is a call on JS, for which a full stack has no room.
 internal object Mark {
     /** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
@@ -30,7 +36,7 @@ internal object Mark {
 
 /** Runs [block] with the [mark] of this thread set to [value], and then sets it back whatever happened. */
 internal inline fun <T> marked(mark: Int, value: Any, block: () -> T): T {
-    val marks = threadMarks()
+    val marks = threadMarksToSet()
     val before = marks[mark]
     marks[mark] = value
     try {
