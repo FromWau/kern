@@ -187,11 +187,17 @@ internal object NoRoomToWaitProgram {
 internal object EarlyTimeoutProgram {
     private const val WAIT_NANOS = 30_000_000L
 
+    /** After so many calls in a row that waited to the end there is room, and those further out show nothing new. */
+    private const val ENOUGH = 10
+
     @JvmField
     var early = 0
 
     @JvmField
     var refused = 0
+
+    @JvmField
+    var waited = 0
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -208,7 +214,9 @@ internal object EarlyTimeoutProgram {
         val wait = WAIT_NANOS.nanoseconds
         repeat(3) { val _ = logger.flush(wait) }
         repeat(10) {
-            onFullStack(innermost = 120) {
+            waited = 0
+            onFullStack(innermost = 300) {
+                if (waited == ENOUGH) return@onFullStack
                 val start = System.nanoTime()
                 val flushed = try {
                     logger.flush(wait)
@@ -218,6 +226,7 @@ internal object EarlyTimeoutProgram {
                 val took = System.nanoTime() - start
                 if (flushed is Err) refused++
                 if (flushed is Ok && took < WAIT_NANOS) early++
+                if (flushed is Ok && took >= WAIT_NANOS) waited++ else waited = 0
             }
         }
         println(if (refused > 0 && early == 0) "fine" else "$early too early, $refused refused")
