@@ -60,7 +60,7 @@ class WaiterThreadedTest {
     }
 
     private val waiter = Waiter { Counting() }
-    private val never = listOf(Job())
+    private val never = Job()
 
     private fun inTime(limit: Duration) = TimeSource.Monotonic.markNow() + limit
 
@@ -98,13 +98,12 @@ class WaiterThreadedTest {
     }
 
     @Test
-    fun `a wait ends with the last of its jobs`() = test {
-        val jobs = List(2) { Job() }
-        val wait = launch { waiter.awaitEnded(jobs, inTime(1.minutes)) }
+    fun `a wait ends with its job`() = test {
+        val job = Job()
+        val wait = launch { waiter.awaitEnded(job, inTime(1.minutes)) }
         eventually { waiter.waiting == 1 }
-        assertTrue(jobs[0].complete())
         assertTrue(wait.isActive)
-        assertTrue(jobs[1].complete())
+        assertTrue(job.complete())
         eventually { wait.isCompleted }
         eventually { !waiter.isRunning }
     }

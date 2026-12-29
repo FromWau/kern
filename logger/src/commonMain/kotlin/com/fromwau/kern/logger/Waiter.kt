@@ -16,7 +16,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.joinAll
 
 // Worked out at each use, as an initializer would first run after a failure, and a full heap can break it for good.
 private inline val FAILED_PAUSE: Duration get() = 10.milliseconds
@@ -81,33 +80,29 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
         get() = lock.withLock { run != null }
 
     /**
-     * Waits until every one of [jobs] has ended, or until [limit]; a cancel ends it at once, and so does a thread that
-     * cannot be had. Where no thread can wait nothing can hang either, so there it waits for [jobs] alone.
+     * Waits until [job] has ended, or until [limit]; a cancel ends it at once, and so does a thread that cannot be had.
+     * Where no thread can wait nothing can hang either, so there it waits for [job] alone.
      */
-    suspend fun awaitEnded(jobs: List<Job>, limit: TimeMark) {
+    suspend fun awaitEnded(job: Job, limit: TimeMark) {
         val context = currentCoroutineContext()
-        if (jobs.all { it.isCompleted }) return context.ensureActive()
-        if (!hasThreads) return jobs.joinAll()
+        if (job.isCompleted) return context.ensureActive()
+        if (!hasThreads) return job.join()
         val caller = context[ContinuationInterceptor] as? CoroutineDispatcher
         val wait = Wait(limit, runsInPlace = caller?.isDispatchNeeded(context) != true)
         try {
-            val handles = jobs.map { job ->
-                job.invokeOnCompletion {
-                    if (jobs.all { it.isCompleted }) {
-                        // This may run on a sink's worker, which code of the caller's must not hold up.
-                        if (wait.runsInPlace) {
-                            end(wait)
-                        } else {
-                            val _ = wait.over.complete()
-                        }
-                    }
+            val handle = job.invokeOnCompletion {
+                // This may run on a sink's worker, which code of the caller's must not hold up.
+                if (wait.runsInPlace) {
+                    end(wait)
+                } else {
+                    val _ = wait.over.complete()
                 }
             }
             try {
                 add(wait)
                 wait.over.join()
             } finally {
-                handles.forEach { it.dispose() }
+                handle.dispose()
             }
         } catch (e: CancellationException) {
             throw e

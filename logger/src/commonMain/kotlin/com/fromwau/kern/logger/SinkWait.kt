@@ -117,7 +117,7 @@ internal class Asked<T : Any>(
         try {
             if (!wait.over.isCompleted) {
                 if (hasThreads) {
-                    waiter.awaitEnded(listOf(wait.over), until)
+                    waiter.awaitEnded(wait.over, until)
                 } else {
                     // Not on the caller's dispatcher, whose clock may be another, as in a test.
                     withContext(sinkDispatcher()) { withTimeoutOrNull(-until.elapsedNow()) { wait.over.join() } }
