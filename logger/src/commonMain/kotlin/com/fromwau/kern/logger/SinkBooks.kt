@@ -2,7 +2,6 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Err
-import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.errorOrNull
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
@@ -375,7 +374,7 @@ internal class SinkBooks(
             when (val phase = core.phase) {
                 is Phase.Calling -> phase.call
                 is Phase.Dead.LetGo -> phase.call
-                is Phase.Between, is Phase.Retrying, is Phase.Dead.Closed -> null
+                is Phase.Between, is Phase.Retrying, is Phase.Dead.Closed, is Phase.Dead.Unclosed -> null
             }
         } ?: return Todo.Ask
         if (!call.isMade[0] && again !== call && isCurrent(call)) {
@@ -397,7 +396,9 @@ internal class SinkBooks(
         }
         val isNew = answered(call, failure, hasTaken = failure != broken)
         if (isNew && failure != null && thrown != null) failed(failure, thrown)
-        return tell(Action.Returned(call, if (failure == null) Ok(Unit) else Err(failure), spread = 0.0))
+        val result = resultOf(failure)
+        val isUnmade = call is Call.Close && !call.isMade[0]
+        return tell(if (isUnmade) Action.Unmade(call, result) else Action.Returned(call, result, spread = 0.0))
     }
 
     /** A wait that began, with what is left to do for it and the newest entry it is for. */
@@ -542,6 +543,10 @@ internal class SinkBooks(
                 LoggerReport.Loss.Abandoned(inAll),
                 "was let go of in a ${nameOf(phase.call)} that does not return: ${entries(inAll)} lost",
             )
+            phase is Phase.Dead.Unclosed -> LossReport(
+                LoggerReport.Loss.Abandoned(inAll),
+                "was let go of as its close could not be called: ${entries(inAll)} lost",
+            )
             phase is Phase.Dead.Closed && inAll > 0 -> LossReport(
                 LoggerReport.Loss.Removed(inAll),
                 "was removed and closed: ${entries(inAll)} lost in all",
@@ -586,12 +591,15 @@ internal class SinkBooks(
             if (dropped() > 0) Err(SinkError.TimedOut(dropped())) else result
 
         return SinkWait(
-            look = {
+            look = { said ->
                 when (val phase = core.phase) {
                     is Phase.Between.Closed -> if (queue.isSettled(target)) orDropped(phase.result) else null
                     is Phase.Dead.Closed -> orDropped(phase.result)
+                    is Phase.Dead.Unclosed -> orDropped(phase.result)
                     is Phase.Dead.LetGo -> Err(SinkError.TimedOut(dropped()))
-                    Phase.Between.Idle, is Phase.Calling, is Phase.Retrying -> null
+                    Phase.Between.Idle ->
+                        if (said is Action.Unmade && queue.isSettled(target)) orDropped(said.result) else null
+                    is Phase.Calling, is Phase.Retrying -> null
                 }
             },
             soFar = { Err(SinkError.TimedOut(dropped() + queue.size)) },
@@ -679,7 +687,7 @@ private val SinkCore.batchInHand: Batch?
 
 private fun shown(core: SinkCore): SinkState = when (core.phase) {
     is Phase.Dead.Closed -> SinkState.Done.Closed
-    is Phase.Dead.LetGo -> SinkState.Done.Abandoned
+    is Phase.Dead.LetGo, is Phase.Dead.Unclosed -> SinkState.Done.Abandoned
     is Phase.Between, is Phase.Calling, is Phase.Retrying ->
         if (core.order is Order.Remove) SinkState.Draining else SinkState.Active
 }

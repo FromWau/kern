@@ -421,4 +421,4 @@ internal class InsideSink(
         worker.dispatch(context, Runnable { inside { block.run() } })
 }
 
-private fun resultOf(error: SinkError?): EmptyResult<SinkError> = if (error == null) Ok(Unit) else Err(error)
+internal fun resultOf(error: SinkError?): EmptyResult<SinkError> = if (error == null) Ok(Unit) else Err(error)

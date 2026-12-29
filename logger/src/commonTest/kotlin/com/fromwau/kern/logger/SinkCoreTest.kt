@@ -898,6 +898,61 @@ class SinkCoreTest {
         assertEquals(before, sink.core)
     }
 
+    // A close that could not be made
+
+    @Test
+    fun `a close that could not be made leaves the sink open and the next one tries again`() {
+        val sink = Sink()
+        val _ = sink.closeWithin(5.seconds)
+
+        assertEquals(Todo.Ask, sink.tell(Action.Unmade(sink.closing(), offline)))
+
+        assertEquals(SinkCore(), sink.core)
+        assertEquals(Todo.Sleep, sink.ask())
+        sink.closed()
+    }
+
+    @Test
+    fun `a removed sink whose close could not be made is dead and does not count as closed`() {
+        val sink = Sink()
+        val _ = sink.removeWithin(5.seconds)
+
+        assertEquals(Todo.End, sink.tell(Action.Unmade(sink.closing(), offline)))
+
+        assertEquals(Phase.Dead.Unclosed(offline), sink.core.phase)
+        assertEquals(Todo.End, sink.ask())
+        assertEquals(Todo.Done, sink.tell(Action.DeadlinePassed))
+    }
+
+    @Test
+    fun `entries behind a close that could not be made are written before the next try`() {
+        val sink = Sink()
+        val _ = sink.closeWithin(5.seconds)
+        val close = sink.closing()
+        sink.log()
+        val _ = sink.removeWithin(5.seconds)
+
+        assertEquals(Todo.Ask, sink.tell(Action.Unmade(close, offline)))
+
+        assertEquals(Todo.Take, sink.ask())
+        val write = assertIs<Todo.Write>(sink.tell(Action.Took(sink.take()))).call
+        val again = assertIs<Todo.Close>(sink.returned(write, written)).call
+        assertEquals(Todo.End, sink.returned(again, written))
+        assertEquals(Phase.Dead.Closed(written), sink.core.phase)
+    }
+
+    @Test
+    fun `a close that could not be made after the sink was let go of in it changes nothing`() {
+        val sink = Sink()
+        val _ = sink.removeWithin(5.seconds)
+        val close = sink.closing()
+        clock += 5.seconds
+        val _ = sink.tell(Action.DeadlinePassed)
+
+        assertEquals(Todo.End, sink.tell(Action.Unmade(close, offline)))
+        assertEquals(Phase.Dead.LetGo(close), sink.core.phase)
+    }
+
     @Test
     fun `nothing changes a dead sink`() {
         val sink = Sink()

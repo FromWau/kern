@@ -67,6 +67,9 @@ internal sealed interface Phase {
     sealed interface Dead : Phase {
         data class Closed(val result: EmptyResult<SinkError>) : Dead
 
+        /** The sink's own close could not be called, which [result] says why. */
+        data class Unclosed(val result: EmptyResult<SinkError>) : Dead
+
         /** The time of the removal, or of a close that began after it, ended during [call], which may still run. */
         data class LetGo(val call: Call) : Dead
     }
@@ -138,6 +141,9 @@ internal sealed interface Action {
      * and then what its batch holds is lost.
      */
     data class Skipped(val call: Call.Write) : Action
+
+    /** [call] ended with [result] before the sink's own close was called, and is not made again. */
+    data class Unmade(val call: Call.Close, val result: EmptyResult<SinkError>) : Action
 
     /** A flush waits for the sink, so a retry is due at once. */
     data object Hurry : Action
@@ -230,6 +236,7 @@ internal fun next(
     is Action.Took -> core.begin(Call.Write(action.batch, failures = 0), now)
     is Action.Returned -> core.returned(action, onFailure, now)
     is Action.Skipped -> core.skipped(action.call)
+    is Action.Unmade -> core.unmade(action, queue)
     Action.Hurry -> core.hurried(now).let { Next(it, it.wakeUp(queue)) }
     is Action.Close -> core.close(action.by, queue, now)
     is Action.Remove -> core.remove(action.by, queue, now)
@@ -295,6 +302,14 @@ private fun SinkCore.skipped(call: Call.Write): Next =
     } else {
         returnedLate(call)
     }
+
+/** Leaves the sink open, for a later close to call its own, but a removed one with nothing left to write as it is. */
+private fun SinkCore.unmade(action: Action.Unmade, queue: QueueView): Next = when {
+    phase !is Phase.Calling.Closing || phase.call !== action.call -> returnedLate(action.call)
+    queue.oldest != null && order.covers(queue.oldest) -> Next(copy(phase = Phase.Between.Idle), Todo.Ask)
+    order is Order.Remove -> Next(copy(phase = Phase.Dead.Unclosed(action.result)), Todo.End)
+    else -> Next(copy(phase = Phase.Between.Idle, order = Order.None), Todo.Ask)
+}
 
 /** What whoever made [call] does once the state has left it. */
 private fun SinkCore.returnedLate(call: Call): Next {
