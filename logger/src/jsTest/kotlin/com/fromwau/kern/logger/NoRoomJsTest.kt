@@ -12,26 +12,33 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
-/** Calls to the logger from each frame of a full stack with an even number. */
-class NoRoomEvenJsTest : NoRoomJsTest(remainder = 0)
+/** Calls to the logger from each of the innermost frames of a few full stacks. */
+class NoRoomEvenJsTest : NoRoomJsTest(firstStack = 0)
 
-/** Those from the frames in between, apart so that each test stays far from Mocha's 2 seconds. */
-class NoRoomOddJsTest : NoRoomJsTest(remainder = 1)
+/** The same on the stacks in between, apart so that each test stays far from Mocha's 2 seconds. */
+class NoRoomOddJsTest : NoRoomJsTest(firstStack = 1)
 
 /**
  * Calls to the logger on a full stack. JS alone, as Kotlin on Wasm cannot catch the engine's error for one.
  *
- * @param remainder of a frame's number divided by two, for the frames that make a call.
+ * @param firstStack how many frames of another size the first stack begins with, which has it end at another place.
  */
-abstract class NoRoomJsTest(private val remainder: Int) {
-    /** A logger for one call, with two sinks, so that a call can run out of room between them. */
-    private class Target(isHeld: Boolean = false, private val entries: Int = 0) {
+abstract class NoRoomJsTest(private val firstStack: Int) {
+    /** A logger for one call, with two sinks or more, so that a call can run out of room between them. */
+    private class Target(isHeld: Boolean = false, private val entries: Int = 0, hasDeafSink: Boolean = false) {
         val logger = testLogger()
-        val sinks = listOf(Recorder("first", capacity = MOST_ENTRIES), Recorder("second", capacity = MOST_ENTRIES))
-        val installed = sinks.map { logger.addOrFail(it) }
+        val sinks = listOf(Recorder("first"), Recorder("second"))
+        val installed: List<InstalledSink>
         val log = logger.tag("app")
 
+        // Before the others in the list, and takes none of the entries.
+        private val deaf = Recorder("deaf")
+
         init {
+            if (hasDeafSink) {
+                val _ = logger.addOrFail(deaf, SinkConfig(LogLevel.WTF))
+            }
+            installed = sinks.map { logger.addOrFail(it) }
             if (isHeld) logger.holdUntilConfigured()
             repeat(entries) { log.i { "entry $it" } }
         }
@@ -43,7 +50,7 @@ abstract class NoRoomJsTest(private val remainder: Int) {
             get() = logger.inForce.sinks.isEmpty()
 
         /** What each sink wrote and lost, where that is not every entry once. */
-        fun wrong(): List<String> = sinks.zip(installed) { sink, handle ->
+        fun wrong(): List<String> = deaf.messages + sinks.zip(installed) { sink, handle ->
             val written = sink.messages.filter { it.startsWith("entry") }
             val lost = handle.health.value.dropped
             "${sink.name}: $written written, $lost lost, ${handle.queued} queued, ${handle.state.value}".takeIf {
@@ -75,16 +82,15 @@ abstract class NoRoomJsTest(private val remainder: Int) {
     private val noSinks = LoggerConfig(emptyList())
     private val removeAll: (LoggerConfig) -> LoggerConfig = { noSinks }
 
-    // The one of the test runner reads the source maps anew at each trace on a full stack, for seconds in all.
-    private val prepareStackTrace: dynamic = js("Error").prepareStackTrace
+    private val traces = StackTraces()
 
     @AfterTest
     fun cleanup() {
-        js("Error").prepareStackTrace = prepareStackTrace
+        traces.reset()
         (targets.map { it.logger } + logger).forEach { it.removeAll() }
     }
 
-    /** Fills the stack, then makes a call in every other one of the innermost frames on the way back. */
+    /** Fills the stack, then makes a call in each of the innermost frames on the way back. */
     private fun fillThenCall(): Int = try {
         fillThenCall() + 1
     } catch (_: Throwable) {
@@ -92,7 +98,7 @@ abstract class NoRoomJsTest(private val remainder: Int) {
             framesLeft -= 1
             val before = tries
             try {
-                if (framesLeft % 2 == remainder) callHere()
+                callHere()
             } catch (e: dynamic) {
                 // Of anything, as the check for a Throwable is a call, which would lose what was thrown here.
                 if (tries > before) throws[tries - 1] = e
@@ -102,11 +108,15 @@ abstract class NoRoomJsTest(private val remainder: Int) {
         0
     }
 
+    /** [fillThenCall] behind so many [frames] of another size. */
+    private fun fillBehind(frames: Int): Int = if (frames == 0) fillThenCall() else fillBehind(frames - 1) + 1
+
     private fun callHere() {
         // Each call is one step on what was looked up before, so whatever is thrown from here on comes from it.
         tries += 1
         when (calling) {
             LOG -> log.i(message = message)
+            LOG_THROWABLE -> log.e(FullStack, message = message)
             LOG_ERROR -> failure.logError(log, message = message)
             LOG_ERROR_AT -> failure.logError(log, level = level, message = message)
             LOG_ERROR_PICKED -> failure.logError(log, level = pick, message = message)
@@ -138,32 +148,36 @@ abstract class NoRoomJsTest(private val remainder: Int) {
         }
         return throws.filterNotNull().map { it.asDynamic().stack as String }.firstOrNull { trace ->
             val lines = trace.substringAfter("+").substringBefore(" ").toInt()
-            "callHere" !in trace.substringAfter("<") || lines > 1
+            // Older engines name the caller itself.
+            "callHere" !in trace.substringBefore("+") && ("callHere" !in trace.substringAfter("<") || lines > 1)
         }
     }
 
     private fun callOnFullStack(calling: Int) {
         this.calling = calling
         val _ = FullStack
-        js("Error").prepareStackTrace = undefined
+        // What leak looks at.
+        traces.limitTo(frames = 2)
         // V8 compiles a function at its first call, for which so full a stack has no room.
         repeat(WARM) { callHere() }
-        framesLeft = FRAMES
-        val _ = fillThenCall()
-        assertTrue(tries > FRAMES / 4, "only $tries calls were made")
+        repeat(STACKS) { stack ->
+            framesLeft = FRAMES
+            val _ = fillBehind(firstStack + 2 * stack)
+        }
+        assertTrue(tries > MOST_CALLS / 2, "only $tries calls were made")
         assertEquals(null, leak(), "threw from inside the logger")
-        assertTrue(thrown <= MOST_REFUSED, "$thrown of $tries threw")
+        assertTrue(thrown <= MOST_REFUSED, "$thrown of $tries were refused")
     }
 
     private fun makeTargets(target: () -> Target) {
-        targets = Array(FRAMES / 2 + WARM) { target() }
+        targets = Array(MOST_CALLS) { target() }
         loggers = Array(targets.size) { targets[it].logger }
         handles = Array(targets.size) { targets[it].installed[0] }
     }
 
     /** That each entry one kind of log call logs is written or counted, and told of. */
     private suspend fun assertWrittenOrCounted(calling: Int) {
-        val sinks = listOf(Recorder("first", capacity = MOST_ENTRIES), Recorder("second", capacity = MOST_ENTRIES))
+        val sinks = listOf(Recorder("first"), Recorder("second"))
         val installed = sinks.map { logger.addOrFail(it) }
         callOnFullStack(calling)
         val counted = installed.map { it.health.value.dropped }
@@ -185,6 +199,10 @@ abstract class NoRoomJsTest(private val remainder: Int) {
     @Test
     fun `every log call on a full stack is written or counted and told of`() =
         runTest { assertWrittenOrCounted(LOG) }
+
+    @Test
+    fun `every throwable logged on a full stack is written or counted and told of`() =
+        runTest { assertWrittenOrCounted(LOG_THROWABLE) }
 
     @Test
     fun `every error logged on a full stack is written or counted and told of`() =
@@ -216,11 +234,26 @@ abstract class NoRoomJsTest(private val remainder: Int) {
 
     @Test
     fun `an entry of a hold counts once however little stack the flush that ends it found`() =
-        runTest { assertCountsOnce(FLUSH) { Target(isHeld = true, entries = 2) } }
+        runTest { assertCountsOnce(FLUSH) { Target(isHeld = true, entries = 3) } }
 
     @Test
     fun `an entry of a hold counts once however little stack the close that ends it found`() =
-        runTest { assertCountsOnce(CLOSE) { Target(isHeld = true, entries = 2) } }
+        runTest { assertCountsOnce(CLOSE) { Target(isHeld = true, entries = 3) } }
+
+    @Test
+    fun `an entry of a hold that a first sink does not take reaches the others once`() =
+        runTest { assertCountsOnce(FLUSH) { Target(isHeld = true, entries = 2, hasDeafSink = true) } }
+
+    @Test
+    fun `a flush with room goes on after one that met a full stack`() = runTest {
+        makeTargets { Target(entries = 1) }
+        callOnFullStack(FLUSH)
+
+        val answered = targets.map { it.logger.flush() }
+
+        assertEquals(setOf<Any?>(Ok(Flushed.FullyWritten)), answered.toSet())
+        assertEquals(emptyList(), targets.flatMap { it.wrong() })
+    }
 
     @Test
     fun `an entry pending as a flush meets a full stack is not lost by a removal`() = runTest {
@@ -271,13 +304,15 @@ abstract class NoRoomJsTest(private val remainder: Int) {
         const val LOG_ERROR_PICKED = 6
         const val LOGGER_LOG = 7
         const val CONFIGURE = 8
+        const val LOG_THROWABLE = 9
 
+        const val STACKS = 4
         const val FRAMES = 40
 
-        // How many calls of one test the engine may refuse before their first step. Three at most were seen.
-        const val MOST_REFUSED = 4
+        // How many of the 160 calls of one test the engine may refuse before their first step, which nothing in the
+        // logger can catch. In 24 runs or more of each test on Node 22 to 26 it refused at most 33.
+        const val MOST_REFUSED = 40
         const val WARM = 3
-        const val MOST_CALLS = FRAMES / 2 + WARM
-        const val MOST_ENTRIES = 10_000
+        const val MOST_CALLS = STACKS * FRAMES + WARM
     }
 }
