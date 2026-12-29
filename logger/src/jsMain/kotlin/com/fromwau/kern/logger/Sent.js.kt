@@ -26,10 +26,17 @@ internal actual class Sent actual constructor(actual val writer: InstalledSink?)
             asDynamic().sentRow = value
         }
 
+    actual inline var waking: SinkRunner?
+        get() = asDynamic().sentWaking
+        set(value) {
+            asDynamic().sentWaking = value
+        }
+
     init {
         next = 0
         firstTaker = SENT_TO_ALL
         cells = null
         row = 0
+        waking = null
     }
 }

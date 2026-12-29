@@ -821,6 +821,7 @@ public class Logger {
             // in force, unless it went to others already.
             failed = {
                 val sent = begun
+                if (sent != null) sent.noteLostWake()
                 val known = sent?.cells
                 val ofTag = counted
                 when {

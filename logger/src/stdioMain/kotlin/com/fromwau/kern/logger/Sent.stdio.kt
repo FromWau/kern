@@ -14,4 +14,7 @@ internal actual class Sent actual constructor(actual val writer: InstalledSink?)
 
     @JvmField
     actual var row: Int = 0
+
+    @JvmField
+    actual var waking: SinkRunner? = null
 }

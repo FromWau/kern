@@ -24,6 +24,9 @@ internal expect class Sent(writer: InstalledSink?) {
 
     /** The [SinkLevels.noRoomRow] of the entry in [cells]. */
     var row: Int
+
+    /** The runner whose queue has the entry and whose worker is being woken for it; null once that has returned. */
+    var waking: SinkRunner?
 }
 
 internal const val SENT_TO_ALL = Int.MAX_VALUE
@@ -36,11 +39,20 @@ internal inline fun Sent.offerHeld(offer: () -> Unit) {
     orWithoutRoom(
         call = offer,
         failed = { thrown ->
+            noteLostWake()
             val known = cells
             if (known == null || next <= firstTaker) throw thrown
             if (next != SENT_TO_ALL) countNoRoom(known, row + next)
         },
     )
+}
+
+/** Has the next call wake the sink that the entry of this was queued for, where the wake ended without its `catch`. */
+// Inline, as a full stack has no room for a call; there is one only after a dropped frame.
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun Sent.noteLostWake() {
+    val runner = waking
+    if (runner != null) runner.wakeBrokeOff()
 }
 
 /** Begins to offer the entry to the sinks whose [NoRoomCounts.cells] are [cells], where [row] is the entry's. */

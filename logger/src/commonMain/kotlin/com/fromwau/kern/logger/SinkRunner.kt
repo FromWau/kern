@@ -184,10 +184,17 @@ internal class SinkRunner(
             },
         )
         if (!mayWait) isReplaying = true
+        sent.waking = this
         // The entry is in the books, and the next call wakes.
         orWithoutRoom(call = { follow(offered) }, failed = { isWakeLost = true })
+        sent.waking = null
         if (!mayWait) isReplaying = false
         return offered as? Offered.Waiting
+    }
+
+    /** Says that an [offer] ended while it woke the worker, with no `catch` of its own run, as on a full JVM heap. */
+    fun wakeBrokeOff() {
+        isWakeLost = true
     }
 
     /** Waits until [caller] has room, or its entry or another is dropped, for at most its whole time since [start]. */
