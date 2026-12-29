@@ -292,14 +292,11 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       once where that hits a later resumption (the start of a send is safe). `Dispatchers.Default` can do so where it
       cannot start a thread, so a contract alone does not do. Each refused send that runs all the same also reports
       a `CoroutinesInternalError` as "a task of the logger failed" (`SinkRunner.noting`).
-  - [ ] **Cause found on macOS (`aae7972d`), being fixed on `logger-frame`:** a slow runner and no hang: its wakes
-    still rose (19377, then 19558), as each of 24,000 parks of 20 microseconds took 5 to 11 ms. `DroppedFrameJvmTest` "the logger goes on after a full heap ended the report of a
-    throwing block without its finally" timed out once on Windows CI (run 52502704553, JDK 25: one child not over
-    after 90 s, 90.8 s against 42.8 s in the other task of the same job). Not reproduced here in 570 runs on JDK 17,
-    21, 25 and 27, pinned to 2 cores and with Windows-like timers. Since `efb002c3` a late child prints its steps,
-    its count of wakes twice 2 s apart and every thread's stack: wakes rising means a slow runner, standing still a
-    hang. Candidates: the warm-up loop has no limit of its own; `DroppedFrames.endOne` counts 20,000 sleeps, not
-    time. Not the `FullHeapJvmTest` case.
+  - [ ] **`DroppedFrameJvmTest` past its 90 s on slow runners, fixed in the test (`dae96522`), to be seen in CI.**
+    macOS (`aae7972d`) showed a slow runner and no hang: its wakes still rose, as each of 24,000 parks of 20
+    microseconds took 5 to 11 ms. The program now waits for its worker without a timer, in 8 rounds, and ends a
+    method as often as before. With late timers on 3 cores 11 s; the old one was in its second of three rounds at
+    92 s. The one timeout on Windows (run 52502704553) is likely the same, not proven.
   - [x] **First macOS results for the rebuilt core** (2026-12-29, runs 52502704663 and the one on `8794b802`): no
     logger defect, every failure a test that assumed more cores, punctual timers or Linux's thread limit (the runner:
     3 cores, 7 GB, timers about 90 ms late, 2048 threads per process). Fixed in the tests: removed sinks in
