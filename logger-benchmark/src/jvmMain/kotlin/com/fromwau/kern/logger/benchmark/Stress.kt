@@ -102,7 +102,7 @@ private fun run(threads: Int, total: Int, queue: Queue, file: Path): String {
         check.outOfOrder,
     ).also {
         // A close reports what the queue dropped as lost; anything else is a failure of the run.
-        val lostAsCounted = CloseError(mapOf(sink.name to listOf(SinkError.Lost(dropped))))
+        val lostAsCounted = CloseError.Failed(mapOf(sink.name to listOf(SinkError.Lost(dropped))))
         closed.getOrElse { if (it != lostAsCounted) System.err.println("  close: $it") }
         val missing = logged - dropped - check.lines
         if (missing != 0L) System.err.println("  $missing entries neither written nor counted as dropped")

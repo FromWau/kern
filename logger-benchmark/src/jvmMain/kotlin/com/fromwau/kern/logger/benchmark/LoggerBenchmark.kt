@@ -1,6 +1,7 @@
 package com.fromwau.kern.logger.benchmark
 
 import com.fromwau.kern.fs.deleteRecursively
+import com.fromwau.kern.logger.CloseError
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.FlushError
 import com.fromwau.kern.logger.Flushed
@@ -54,7 +55,7 @@ private fun loggerWith(kind: String, capacity: Int? = null): Logger {
 /** Closes the logger; a sink that could not keep up only drops, which is reported as lost and printed here. */
 private fun Logger.shutDown() {
     close().getOrElse { failed ->
-        val errors = failed.errors.values.flatten()
+        val errors = (failed as? CloseError.Failed)?.errors?.values?.flatten() ?: error("$failed")
         if (errors.any { it !is SinkError.Lost }) error("$failed")
         println("dropped ${errors.sumOf { (it as SinkError.Lost).count }} entries the sink could not keep up with")
     }
