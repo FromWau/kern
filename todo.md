@@ -319,11 +319,12 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     same commit passed, so it goes with the machine or chance; the job now prints its processor.
   - [ ] `ManyStacksJsTest` leaves its sinks ending for the next test: in WebKit the first test after it takes 10 to
     11 s, and one with a 5 s wait placed there would fail as `NoRoomJsTest` did in CI (fixed there, `179531b9`).
-  - [ ] **Owner to decide:** a log call to a sink that does nothing is about 17 % slower than before the rebuild
-    (measured, JDK 25.0.3, loaded machine: `logCallWithoutFields` 207 to 219 against 236 to 276 ns; `drain` 695 against
-    1207 bytes an entry). It is the objects the immutable state makes per step. A call into a file sink or a full
-    queue shows no slowdown above a tenth. Measure again on an idle machine, with the 16-thread and fixed-field
-    benchmarks, which were not repeated after the fixes.
+  - [x] **H2, decided (owner, 2026-12-29): the slower call to a sink that does nothing stays.** It is the objects the
+    immutable state makes per step (`drain` 695 against 1207 bytes an entry). Measured again on a nearly idle machine
+    (load 2 to 6 on 32 threads), JDK 25, before the rebuild and `9b461dfe` in turns, mean of three rounds in ns:
+    `logCallWithoutFields` no-op 186 against 215 (medians 186 and 202), file text 89 against 83, file JSON 86 against
+    84; `logCallWithFixedFields` no-op 198 against 215, file text 93 against 89, file JSON 93 against 89;
+    `logCallSixteenThreads` -11 to +8 %, within its noise.
   - [ ] Mutable state still beside the core, the next cut: `SinkBooks.again` (belongs on the call), `gatherEnd` and
     `urgentUpTo` (a phase the state does not know; `gatherEnd` is stale after a close out of time and costs one batch
     its gathering), `EntryQueue.taken` with the mutable `Batch`, `Delivery`'s `atEnd`/`unfinished`/`ended`; the
