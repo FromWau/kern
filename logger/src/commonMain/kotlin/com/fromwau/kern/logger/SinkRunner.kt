@@ -50,7 +50,7 @@ internal class SinkRunner(
     configured: ConfiguredSink,
     name: String,
     onFailure: SinkFailure,
-    private val capacity: Int,
+    capacity: Int,
     drop: DropPolicy,
     batch: Int,
     gather: Duration,
@@ -72,6 +72,9 @@ internal class SinkRunner(
         host,
         NoRoomOfSink(noRoom),
     )
+    // Made ahead, as a log call says so of a full queue again and again, mostly for a report already made.
+    private val queueFull =
+        LossReport(LoggerReport.Loss.QueueFull(capacity), "drops entries: its queue of $capacity is full")
     private val waiter = Waiter(dispatchers)
     private val calls = SinkCalls(configured, name, batch, books, host)
 
@@ -311,12 +314,7 @@ internal class SinkRunner(
             Offered.Outcome.Queued, Offered.Outcome.Dropped -> wakeIfStopped()
             Offered.Outcome.DroppedFirst -> {
                 wakeIfStopped()
-                host.lost(
-                    LossReport(
-                        LoggerReport.Loss.QueueFull(capacity),
-                        "drops entries: its queue of $capacity is full",
-                    ),
-                )
+                host.lost(queueFull)
             }
         }
     }
