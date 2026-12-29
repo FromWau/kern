@@ -6,6 +6,7 @@ import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -127,6 +128,57 @@ internal object NoRoomProgram {
         val leak = overflows.leak()
         val isBounded = thrown < tries / 10
         println(if (wrong.isEmpty() && leak == null && isBounded) "fine" else "$wrong, $leak, $thrown of $tries thrown")
+        exitProcess(0)
+    }
+}
+
+/** Logs from several full stacks at once and prints whether an entry went out twice or the logger fell silent. */
+internal object SeveralNoRoomProgram {
+    /** What one thread logs with, in fields as in [NoRoomProgram]. */
+    private class Caller(@JvmField val log: TaggedLogger) {
+        @JvmField
+        var tries = 0
+
+        @JvmField
+        val overflows = Overflows()
+
+        @JvmField
+        val message: () -> String = { "deep" }
+
+        fun logDeep() = onFullStack(innermost = 200) {
+            try {
+                tries++
+                log.i(message = message)
+            } catch (e: StackOverflowError) {
+                overflows.all[overflows.count++] = e
+            }
+        }
+    }
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val sink = Recorder(capacity = 1_000_000)
+        val logger = Logger()
+        logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+        logger.tag("app").i { "loads the rest" }
+        val _ = logger.flush()
+        val callers = List(4) { Caller(logger.tag("app")) }
+        callers.map { caller -> thread { repeat(10) { caller.logDeep() } } }.forEach { it.join() }
+        logger.tag("app").i { "after" }
+        val _ = logger.flush()
+
+        val logged = callers.sumOf { it.tries - it.overflows.count }
+        val written = sink.messages.count { it == "deep" }
+        val noRoom = logger.sinks.value.single().health.value.droppedBy[DropCause.NO_ROOM] ?: 0
+        val leak = callers.firstNotNullOfOrNull { it.overflows.leak() }
+        val wrong = when {
+            noRoom == 0L -> "nothing had no room"
+            // No more than that, as two threads that count at the same moment may count as one.
+            written + noRoom > logged -> "$written written and $noRoom without room of $logged"
+            "after" !in sink.messages -> "silent after it"
+            else -> leak
+        }
+        println(wrong ?: "fine")
         exitProcess(0)
     }
 }
@@ -523,6 +575,10 @@ class NoRoomJvmTest {
     @Test
     fun `every entry logged on a full stack is written or counted and told of`() =
         assertFine(NoRoomProgram::class.java.name)
+
+    @Test
+    fun `entries logged on several full stacks at once go out once or are counted`() =
+        assertFine(SeveralNoRoomProgram::class.java.name)
 
     @Test
     fun `a removal on a full stack is made up for once there is room`() =

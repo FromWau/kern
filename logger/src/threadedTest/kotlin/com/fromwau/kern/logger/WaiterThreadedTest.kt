@@ -15,6 +15,7 @@ import kotlin.time.TimeSource
 import kotlin.time.measureTime
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -206,6 +207,24 @@ class WaiterThreadedTest {
         val inTime = withTimeoutOrNull(5.seconds) { wait.join() }
 
         wait.cancel()
+        assertEquals(Unit, inTime, "the wait went on past its limit")
+        eventually { !waiter.isRunning && waiter.waiting == 0 }
+    }
+
+    @Test
+    fun `a caller whose own dispatcher refuses to resume it holds up no other`() = test {
+        val isFull = atomic(false)
+        val refusing = FailingDispatcher({ isFull.value }, { error("no thread") })
+        val limit = inTime(300.milliseconds)
+        // Not of the test, which would wait for it: once refused it never ends.
+        val ownScope = CoroutineScope(refusing + CoroutineExceptionHandler { _, _ -> })
+        val _ = ownScope.launch { waiter.awaitEnded(never, limit) }
+        val other = launch { waiter.awaitEnded(never, limit) }
+        eventually { waiter.waiting == 2 && waiter.isRunning }
+        isFull.value = true
+
+        val inTime = withTimeoutOrNull(5.seconds) { other.join() }
+
         assertEquals(Unit, inTime, "the wait went on past its limit")
         eventually { !waiter.isRunning && waiter.waiting == 0 }
     }

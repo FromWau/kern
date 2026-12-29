@@ -252,6 +252,32 @@ class SinkRunnerTest {
         assertEquals(emptyList(), keptOfAFailedWrite(tellsGivenUp = false))
     }
 
+    @Test
+    fun `a batch gathers its whole time though a close lost one that gathered before it`() {
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
+        val books = SinkBooks(
+            queue,
+            onFailure = dropAtOnce,
+            batch = 10,
+            tellsGivenUp = false,
+            sends = true,
+            gather = never,
+            host = HostRecorder(),
+            NoRoomOfSink(IntArray(1)),
+        )
+        val _ = queue.offer(testEntry("1"))
+        val first = assertIs<Todo.SleepUntil>(books.tell(Action.Ask)).mark
+        val _ = books.close(within(Duration.ZERO))
+        val close = assertIs<Todo.Close>(books.tell(Action.Ask)).call
+        assertEquals(Todo.Ask, books.tell(Action.Returned(close, Ok(Unit), spread = 0.0)))
+        val _ = queue.offer(testEntry("2"))
+
+        val second = assertIs<Todo.SleepUntil>(books.tell(Action.Ask)).mark
+
+        assertTrue(second > first, "the second batch gathers for what was left of the first")
+        assertEquals(mapOf(DropCause.CLOSED to 1L), books.healthNow.droppedBy)
+    }
+
     // Transform
 
     @Test

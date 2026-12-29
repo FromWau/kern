@@ -494,6 +494,7 @@ internal class SinkBooks(
                 },
             )
         }
+        gatherEnd = null
     }
 
     /**
