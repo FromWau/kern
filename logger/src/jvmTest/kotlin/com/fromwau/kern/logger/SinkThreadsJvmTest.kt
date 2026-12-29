@@ -19,6 +19,7 @@ internal object FullStackDispatchProgram {
     internal class Tried(val dispatcher: CoroutineDispatcher) {
         val inside = AtomicInteger()
         val most = AtomicInteger()
+        val ran = CountDownLatch(1)
         val done = CountDownLatch(1)
 
         /** Runs until the last, for long enough to meet another that runs beside it. */
@@ -28,12 +29,22 @@ internal object FullStackDispatchProgram {
             // Not over sooner where it is interrupted, as every thread is below.
             while (System.nanoTime() < end) LockSupport.parkNanos(end - System.nanoTime()).also { Thread.interrupted() }
             inside.decrementAndGet()
+            ran.countDown()
         }
     }
 
+    private const val CALLS = 200
+
+    /**
+     * How many full stacks follow each other at once. Each takes up to [CALLS] threads: those that rest from the times
+     * before, or new ones for the last, which finds none left. That makes some 1000 at most, as a Mac with less than
+     * 12 GB of memory allows a process 2048 (`kern.num_taskthreads`).
+     */
+    private val stacksAtOnce = listOf(2, 3, 4, 5)
+
     // Fields, as they are used where there is no room for more.
     @JvmField
-    val dispatchers = List(4_000) { Tried(sinkDispatcher()) }.toTypedArray()
+    val dispatchers = List(stacksAtOnce.sum() * CALLS) { Tried(sinkDispatcher()) }.toTypedArray()
 
     @JvmField
     val hasFailed = BooleanArray(dispatchers.size)
@@ -43,40 +54,58 @@ internal object FullStackDispatchProgram {
 
     private fun loggerThreads() = Thread.getAllStackTraces().keys.filter { it.name == "kern-logger" }
 
+    @JvmField
+    var last = 0
+
+    private fun dispatchOnFullStack() {
+        last = next + CALLS
+        onFullStack(innermost = CALLS) {
+            // It counts anew from a call that had no room to begin.
+            if (next == last) return@onFullStack
+            val tried = next++
+            try {
+                dispatchers[tried].dispatcher.dispatch(EmptyCoroutineContext, dispatchers[tried].task)
+            } catch (_: StackOverflowError) {
+                hasFailed[tried] = true
+            }
+        }
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         // The test shows the last line, which a stack trace would end with a frame.
         Thread.setDefaultUncaughtExceptionHandler { _, thrown -> println("threw $thrown") }
         // Threads that rest, for the dispatches to come.
-        val warm = List(200) { sinkDispatcher() }
+        val warm = List(CALLS) { sinkDispatcher() }
         val warmed = CountDownLatch(warm.size)
         warm.forEach { it.dispatch(EmptyCoroutineContext) { warmed.countDown() } }
         warmed.await()
         Thread.sleep(200)
 
-        repeat(20) {
-            onFullStack(innermost = 200) {
-                if (next == dispatchers.size) return@onFullStack
-                val tried = next++
-                try {
-                    dispatchers[tried].dispatcher.dispatch(EmptyCoroutineContext, dispatchers[tried].task)
-                } catch (_: StackOverflowError) {
-                    hasFailed[tried] = true
-                }
+        var failed = 0
+        var silent = 0
+        var parallel = 0
+        stacksAtOnce.forEach { stacks ->
+            val first = next
+            repeat(stacks) { dispatchOnFullStack() }
+            val again = (first..<next).filter { hasFailed[it] }.map { dispatchers[it] }
+            again.forEach { tried ->
+                tried.dispatcher.dispatch(EmptyCoroutineContext, tried.task)
+                tried.dispatcher.dispatch(EmptyCoroutineContext) { tried.done.countDown() }
             }
+            // Has every thread look for work now that would else look later.
+            loggerThreads().forEach { it.interrupt() }
+            val end = System.nanoTime() + 10_000_000_000
+            fun CountDownLatch.isOpenInTime() = await(end - System.nanoTime(), TimeUnit.NANOSECONDS)
+            silent += again.count { !it.done.isOpenInTime() }
+            silent += (first..<next).count { !hasFailed[it] && !dispatchers[it].ran.isOpenInTime() }
+            parallel += again.count { it.most.get() > 1 }
+            failed += again.size
+            // For the threads to rest again.
+            Thread.sleep(100)
         }
-        val failed = dispatchers.filterIndexed { index, _ -> hasFailed[index] }
-        failed.forEach { tried ->
-            tried.dispatcher.dispatch(EmptyCoroutineContext, tried.task)
-            tried.dispatcher.dispatch(EmptyCoroutineContext) { tried.done.countDown() }
-        }
-        // Has every thread look for work now that would else look later.
-        loggerThreads().forEach { it.interrupt() }
-        val end = System.nanoTime() + 10_000_000_000
-        val silent = failed.count { !it.done.await(end - System.nanoTime(), TimeUnit.NANOSECONDS) }
-        val parallel = failed.count { it.most.get() > 1 }
-        val isFine = failed.size > 100 && silent + parallel == 0
-        println(if (isFine) "fine" else "$silent silent and $parallel parallel of ${failed.size}")
+        val isFine = failed > stacksAtOnce.sum() && silent + parallel == 0
+        println(if (isFine) "fine" else "$silent silent and $parallel parallel, $failed failed of $next")
         exitProcess(0)
     }
 }
@@ -145,7 +174,7 @@ class SinkThreadsJvmTest {
 
     @Test
     fun `a dispatcher whose dispatch met a full stack runs what comes later one at a time`() {
-        // One after the other, as each has some 4000 threads.
+        // One after the other, as each has some 1000 threads.
         val outputs = List(3) {
             outputsOf(listOf(listOf(FullStackDispatchProgram::class.java.name)), "256m", 60.seconds).single()
         }
