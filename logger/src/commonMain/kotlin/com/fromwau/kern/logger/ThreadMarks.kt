@@ -8,6 +8,7 @@ package com.fromwau.kern.logger
  */
 internal expect fun threadMarks(): Array<Any?>
 
+// Numbers, as reading the entry of an enum is a call on JS, for which a full stack has no room.
 internal object Mark {
     /** The sink whose write is running on this thread, so an entry it logs is not sent back to it. */
     const val WRITER = 0

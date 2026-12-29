@@ -27,7 +27,7 @@ internal actual class QueueLock {
 }
 
 /**
- * Lets other threads run before the next look at a lock that was found taken [tries] times before this one. Sleeps after
- * some of them, as whoever holds the lock may have no processor to run on.
+ * Lets other threads run before the next look at a lock that was found taken [tries] times before this one. Sleeps
+ * after some of them, as whoever holds the lock may have no processor to run on.
  */
 internal expect fun pauseForLock(tries: Int)

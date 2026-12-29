@@ -188,7 +188,7 @@ internal sealed interface Todo {
     /** Take all that waits out of the queue and count it as lost to [cause]. */
     data class LoseQueued(val cause: DropCause, val then: Todo) : Todo
 
-    /** End the worker: the sink is dead. */
+    /** End the worker: the sink is dead, or the report is of a call the state has left. */
     data object End : Todo
 
     /** Close the sink, whatever comes of it, and end the worker: the sink was let go of in a write that is now over. */

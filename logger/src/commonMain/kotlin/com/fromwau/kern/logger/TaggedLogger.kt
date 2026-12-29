@@ -255,8 +255,8 @@ public class TaggedLogger internal constructor(
      *   that log at the same time run it at the same time, so what it reads must be safe to read from several. Only what
      *   it adds to its [FieldsScope] counts, not its last value. The log call takes as long as this block does, so read
      *   values that are at hand and do not wait for another thread: one that logs through this logger runs the block
-     *   too, and may wait in turn. A throw from this block is caught and logged with its stack trace, once for each class
-     *   of throw for the life of the block; the logger never throws. Each entry is still logged, with
+     *   too, and may wait in turn. A throw from this block is caught and logged with its stack trace, once for each
+     *   class of throw for the life of the block; the logger never throws. Each entry is still logged, with
      *   `<fields threw ...>` under the key `fields` in place of all this block added, and every other field. An entry
      *   that this block itself logs through this logger has `<fields skipped, ...>` there.
      */

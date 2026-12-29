@@ -72,6 +72,7 @@ internal class SinkRunner(
         host,
         NoRoomOfSink(noRoom),
     )
+
     // Made ahead, as a log call says so of a full queue again and again, mostly for a report already made.
     private val queueFull =
         LossReport(LoggerReport.Loss.QueueFull(capacity), "drops entries: its queue of $capacity is full")
@@ -100,8 +101,8 @@ internal class SinkRunner(
     private var isNewsOwed = false
 
     /**
-     * Whether a step is on the stack, from before it asks until what came of it is published, which may run code of the
-     * app's. A plain field is enough, as only [stepHere] reads it, where there is one thread.
+     * Whether a step is under way, a suspended send included: from before it asks until what came of it is published,
+     * which may run code of the app's. A plain field is enough, as only [stepHere] reads it, where there is one thread.
      */
     private var isStepping = false
 
