@@ -248,7 +248,9 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     finds no room in the last frames of a full stack (measured on Node.js: 13 to 16 of each full stack neither
     written, counted nor thrown). There the catch bumps a counter that needs no call, and health, flush and close add
     it in later. Never thrown, never silent. On Wasm the engine's error cannot be caught at all.
-    **Being built** on branch `logger-core` (worktree `../kern-logger-core`).
+    **Built** (2026-12-29, on `dev` since `da7e2f88`): six reviewed tasks and three finish waves. Main code of
+    `logger` 9,629 to about 8,800 lines; one immutable state per sink with a pure step. What is left is the item
+    "Logger core, left after the rebuild" below.
     A6 own `StateFlow`s: 350. A7 Node pipe tracking and the blocking flush that
     starts sends on JS: 300. A8 gap entries made simple: 600. A9 `fields` without waits across threads: 180.
     A10 `Rejected(entries)`: 150. A11 `holdUntilConfigured`: 200.
@@ -257,6 +259,52 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     `val`s, no state). Decide A1 to A3 first, as they delete most of the fields the states would rearrange.
   - Its sketch of a simpler core: one `Phase` per sink replaced whole under one lock by a pure `next(core, action)`,
     where a late answer for a call the state has left changes nothing. Its guess: 2,500 to 3,000 main lines.
+- [ ] **Logger core, left after the rebuild** (2026-12-29; found by the reviews of branch `logger-core`, each by
+  reading unless it says measured or run).
+  - [ ] **Owner to decide, B1:** the logger's own daemon threads on the JVM (`SinkThreads.jvmAndroid.kt`, 173 lines)
+    replaced `Dispatchers.IO.limitedParallelism(1)`. The reason given, a dispatch on a full stack breaking that pool
+    for the whole app, was not reproduced by the reviewer and has no test. Prove it with a test and keep them, keep
+    them as they are, or go back to the shared pool. Waiting on it: new threads inherit thread locals and priority; a
+    mark left set on a pooled thread after a full heap sends its later reports to standard error; `SinkThreadsJvmTest`
+    starts about 4,000 threads per program.
+  - [ ] **Owner to decide:** a log call to a sink that does nothing is about 17 % slower than before the rebuild
+    (measured, JDK 25.0.3, loaded machine: `logCallWithoutFields` 207 to 219 against 236 to 276 ns; `drain` 695 against
+    1207 bytes an entry). It is the objects the immutable state makes per step. A call into a file sink or a full
+    queue shows no slowdown above a tenth. Measure again on an idle machine, with the 16-thread and fixed-field
+    benchmarks, which were not repeated after the fixes.
+  - [ ] Mutable state still beside the core, the next cut: `SinkBooks.again` (belongs on the call), `gatherEnd` and
+    `urgentUpTo` (a phase the state does not know; `gatherEnd` is stale after a close out of time and costs one batch
+    its gathering), `EntryQueue.taken` with the mutable `Batch`, `Delivery`'s `atEnd`/`unfinished`/`ended`; the
+    worker's four fields as one sealed state; `isAnyBehind`, `unsettled`, `isRetired`, `unfinished` as one. Split
+    `Logger.kt` (1,174 lines): the hold into its own class first, then the config change. Move report wording and wait
+    building out of `SinkBooks.kt`.
+  - [ ] A replay that replaces a broken worker calls `job.cancel()` under `Logger.lock`; an app's
+    `invokeOnCancellation` handler or `Unconfined` coroutine of a suspended send can run there and deadlock with a
+    `configure` (`SinkRunner.kt`, the worker's replacement; needs a refused thread in a narrow window). End the old
+    worker in a task while a replay runs.
+  - [ ] Full heap on the JVM, where a method can end without its `catch`: news taken for telling is lost, so a
+    waiting flush or close answers only at its deadline and a removed sink's `state` may never show its end
+    (`SinkBooks`, the telling of news); `isReplaying` can stay set until the next hold ends.
+  - [ ] `FullHeapJvmTest` fails about 1 in 100: the coroutine library loses a suspended send on a full heap and its
+    sink stays silent. Accept and say so, or have the runner give up on such a send.
+  - [ ] A removal without time after a worker died reports `CLOSED`, not `FAILED` (counted, wrong cause).
+  - [ ] Tests to add: branches of the step function not pinned (a batch taken during a call, a drop after an expired
+    close, `Rejected` in a close); several threads out of room at once; S1 on Android; the `try` in `Waiter.resume`;
+    the queue's break-off tests on Wasm. Tests that rest on 20 ms.
+  - [ ] Small: `Waiter.awaitEnded` takes a list for one job; `FullStack` and `Sent` twice in `stdioMain` and
+    `wasmJsMain`; `FileAppender`'s flags and two test-only counters, and `forkRootScopes` in `logger-sentry` (both
+    older than the rebuild); the KDoc of `state` should say a `close` can return a moment before `state` shows it.
+  - [ ] Not run: WebKit (the full-stack tests and `InternalError` handling were fixed for Firefox, WebKit is assumed
+    to throw `RangeError`); the beacon recipe of `shutdown.md` in a real browser; Apple, Windows, Android devices
+    (CI).
+  - Known and documented, no work: on JS a log call's own first frame, a function's first call, and
+    `awaitFlushed`/`awaitClosed` can throw the engine's error on a full stack; Wasm cannot catch a full stack.
+- [x] **The gate reported green over a failed test** (found 2026-12-29, reproduced): with `allTests` in the build the
+  Kotlin Gradle plugin sets `ignoreFailures` on the test tasks it covers, so a failed test task succeeded, went into
+  the build cache and came back `FROM-CACHE` with exit 0. Fixed for every module by
+  `kotlin.tests.individualTaskReports=true` in `gradle.properties` (the merged HTML report goes; a `check` without
+  `--continue` now stops at the first failing test task). A local build cache filled before that may still hold such
+  results: one run with `--no-build-cache --rerun-tasks` settles a doubt.
 - [ ] Not checked yet: the native hang when a handler and `main` both call `exit` (`while-a-request-is-handled.md` names
   it), and `sift foo dir >&-` exiting 0 on the JVM but 2 natively.
 
