@@ -80,13 +80,21 @@ internal sealed interface Call {
      */
     val isMade: BooleanArray
 
+    /**
+     * One element: what the last thing asked of the sink for this threw, noted before anything that may find no room.
+     * Of any type, as code in JS can throw what is no [Throwable].
+     */
+    val thrown: Array<Any?>
+
     /** @param failures how many tries of [batch] failed in a row before this one. */
     class Write(val batch: Batch, val failures: Int) : Call {
         override val isMade: BooleanArray = BooleanArray(1)
+        override val thrown: Array<Any?> = arrayOfNulls(1)
     }
 
     class Close : Call {
         override val isMade: BooleanArray = BooleanArray(1)
+        override val thrown: Array<Any?> = arrayOfNulls(1)
 
         /** One element: whether the sink's own close was called, and not only the write of a warning before it. */
         val isInClose: BooleanArray = BooleanArray(1)

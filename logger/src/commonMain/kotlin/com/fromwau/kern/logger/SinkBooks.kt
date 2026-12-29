@@ -359,8 +359,8 @@ internal class SinkBooks(
     }
 
     /**
-     * Ends a call that nobody makes any more, as whoever did died in it, as failed with [error], but for the entries
-     * the sink had answered for. Returns what is left to do, [Todo.Ask] for no such call, and once the call itself
+     * Ends a call that nobody makes any more, as whoever did died in it, as failed with what the sink threw, or with
+     * [error] where that is not known, but for the entries the sink had answered for. Returns what is left to do, [Todo.Ask] for no such call, and once the call itself
      * where it is not [Call.isMade]. Only for whoever makes the calls, while making none: anyone else could end one
      * that has just begun.
      */
@@ -379,7 +379,7 @@ internal class SinkBooks(
                 is Call.Close -> Todo.Close(call)
             }
         }
-        val broken = error()
+        val broken = (call.thrown[0] as? Throwable)?.let { SinkError.Dropped(Thrown(it)) } ?: error()
         val batch = (call as? Call.Write)?.batch
         val notTaken = batch?.notTaken()
         val failed = when {

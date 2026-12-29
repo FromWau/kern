@@ -638,9 +638,10 @@ internal class SinkRunner(
 
     /** Ends [call], which [thrown] ended outside of all that is caught in it, as failed, and returns its report. */
     private fun diedHere(call: Call, thrown: Throwable): Action {
-        val error = SinkError.Dropped(Thrown(thrown))
+        val cause = call.thrown[0] as? Throwable ?: thrown
+        val error = SinkError.Dropped(Thrown(cause))
         if (books.endBrokenCall { error } == Todo.CloseAndEnd) calls.closeLetGo()
-        host.inside { host.failed(error, thrown) }
+        host.inside { host.failed(error, cause) }
         return Action.Returned(call, Err(error), spread = 0.0)
     }
 

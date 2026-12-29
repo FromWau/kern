@@ -4,6 +4,7 @@ import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.result.isError
 import com.fromwau.kern.test.support.eventually
 import kotlin.js.js
 import kotlin.test.AfterTest
@@ -28,6 +29,86 @@ class OwnRangeErrorJsTest {
         val logger = testLogger()
 
         assertEquals(Err(ConfigError.NoRoom), logger.configure { config -> config.also { val _ = ByteArray(-1) } })
+    }
+}
+
+class OwnRangeErrorOfSinkJsTest {
+    private var isRefusing = false
+    private val thrown = mutableListOf<Throwable>()
+    private val sink = Recorder(onWrite = { overflow() }, onClose = { overflow() })
+    private val logger = testLogger()
+    private val installed = logger.addOrFail(sink)
+
+    // As a write or a close does that runs out of stack halfway.
+    private fun overflow() {
+        try {
+            js("'x'.repeat(-1)")
+        } catch (e: Throwable) {
+            thrown += e
+            throw e
+        }
+    }
+
+    @AfterTest
+    fun cleanup() = logger.removeAll()
+
+    @Test
+    fun `a write that throws a RangeError is a failed write`() {
+        logger.tag("app").i { "entry" }
+
+        assertLost(logger.flush().errorOrNull())
+        assertEquals(1, sink.attempts)
+    }
+
+    @Test
+    fun `an entry is lost to what its write threw where there was no room to note that`() {
+        logger.tag("app").i { "entry" }
+        refuseNotes()
+
+        assertEquals(Err(FlushError.NoRoom), logger.flush())
+        isRefusing = false
+
+        assertLost(logger.flush().errorOrNull())
+        assertEquals(1, sink.attempts)
+    }
+
+    @Test
+    fun `a close fails with what the sink threw where there was no room to note that`() {
+        refuseNotes()
+
+        assertEquals(Err(CloseError.NoRoom), installed.close())
+        isRefusing = false
+
+        assertTrue(installed.close().isError())
+        assertEquals(1, sink.closes)
+        assertEquals(SinkError.Dropped(Thrown(thrown.single())), installed.health.value.lastError)
+    }
+
+    private fun assertLost(error: FlushError?) {
+        val lost = assertIs<FlushError.Lost>(error).lost.values.single()
+        assertEquals(1, lost.count)
+        assertEquals(SinkError.Dropped(Thrown(thrown.single())), lost.lastError)
+        assertEquals(0, installed.queued)
+    }
+
+    /** Has the runner find no room to note how a call ended, for as long as [isRefusing]. */
+    private fun refuseNotes() {
+        isRefusing = true
+        val refuse: (dynamic, () -> Boolean) -> Unit = js(
+            """(function (runner, isRefusing) {
+                for (var field in runner) for (var name in runner[field]) if (name.indexOf('answered_') === 0) {
+                    var books = runner[field];
+                    var answered = books[name];
+                    books[name] = function () {
+                        if (isRefusing()) throw new RangeError('Maximum call stack size exceeded');
+                        return answered.apply(books, arguments);
+                    };
+                    return;
+                }
+                throw new Error('no note to refuse');
+            })""",
+        )
+        refuse(installed.runner) { isRefusing }
     }
 }
 
@@ -77,7 +158,9 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
         onWrite: (LogEntry) -> Unit = {},
     ) {
         val logger = testLogger()
-        val sinks = listOf(Recorder("first", onWrite = onWrite), Recorder("second", onWrite = onWrite))
+
+        // In the first alone, as the report of a failure goes to the other as an entry, which that could lose as well.
+        val sinks = listOf(Recorder("first", onWrite = onWrite), Recorder("second"))
         val installed: List<InstalledSink>
         val log = logger.tag("app")
 
@@ -319,7 +402,7 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
         assertWritesOrKeeps()
     }
 
-    /** That a flush has the entry written by sinks that need some stack, or leaves it queued for the next one. */
+    /** That a flush has the entry written, by a sink that needs some stack too, or leaves it queued for the next one. */
     private fun assertWritesOrKeeps() {
         makeTargets { Target(entries = 1, onWrite = { val _ = descend(SINK_FRAMES) }) }
         callOnFullStack(FLUSH)
@@ -328,6 +411,23 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
         assertEquals(emptySet(), answered - setOf(Err(FlushError.NoRoom), Ok(Flushed.FullyWritten)))
         assertTrue(Err(FlushError.NoRoom) in answered, "none was refused")
         assertEquals(setOf<Any?>(Ok(Flushed.FullyWritten)), targets.map { it.logger.flush() }.toSet())
+        assertEquals(emptyList(), targets.flatMap { it.wrong() })
+    }
+
+    @Test
+    fun `an entry whose write ran out of stack halfway is lost once and to that`() = runTest {
+        apart = 25
+        makeTargets { Target(entries = 1, onWrite = { val _ = descend(DEEP_SINK_FRAMES) }) }
+        callOnFullStack(FLUSH)
+
+        val later = targets.map { it.logger.flush() }
+
+        val failed = (answers.take(tries).filterNotNull() + later).filter {
+            it != Err(FlushError.NoRoom) && it != Ok(Flushed.FullyWritten)
+        }
+        val causes = failed.flatMap { assertIs<FlushError.Lost>((it as Result<*, *>).errorOrNull()).lost.values }
+            .map { assertIs<Thrown>(assertIs<SinkError.Dropped>(it.lastError).error).throwable }
+        assertEquals(emptyList(), causes.filterNot { it.isNoRoom })
         assertEquals(emptyList(), targets.flatMap { it.wrong() })
     }
 
@@ -406,6 +506,9 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
 
         // How deep the write of a sink goes, which has it need more stack than the logger's calls around it.
         const val SINK_FRAMES = 30
+
+        // More than the logger makes sure of.
+        const val DEEP_SINK_FRAMES = 3000
 
         // How many of the 160 calls of one test the engine may refuse before their first step, which nothing in the
         // logger can catch. In 24 runs or more of each test on Node 22 to 26 it refused at most 33.

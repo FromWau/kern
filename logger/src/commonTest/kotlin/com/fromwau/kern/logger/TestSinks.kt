@@ -24,7 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Records every entry it is handed. [failWith] decides per attempt whether the write fails instead; [onWrite] runs
- * first, on the sink's worker.
+ * first, on the sink's worker, and [onClose] on each close.
  */
 internal class Recorder(
     override val name: String = "recorder",
@@ -33,6 +33,7 @@ internal class Recorder(
     override val drop: DropPolicy = DropPolicy.LeastSevere,
     private val failWith: (attempt: Int, entry: LogEntry) -> SinkError? = { _, _ -> null },
     private val onWrite: (LogEntry) -> Unit = {},
+    private val onClose: () -> Unit = {},
 ) : LogSink {
     private val lock = reentrantLock()
     private val recorded = mutableListOf<LogEntry>()
@@ -70,6 +71,7 @@ internal class Recorder(
 
     override fun close(): EmptyResult<SinkError> {
         lock.withLock { closeCount++ }
+        onClose()
         return Ok(Unit)
     }
 }

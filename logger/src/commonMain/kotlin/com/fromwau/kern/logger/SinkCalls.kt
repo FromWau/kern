@@ -266,8 +266,10 @@ internal class SinkCalls(
         ask: () -> SinkError?,
     ): SinkError? {
         var thrown: Throwable? = null
+        val noted = call.thrown
+        noted[0] = null
         val error = try {
-            ask()
+            noting(noted, ask)
         } catch (e: Throwable) {
             if (isMade != null && !isMade[0] && e.isNoRoom) throw e
             val returned = answer[0]
@@ -294,15 +296,28 @@ internal class SinkCalls(
         return error
     }
 
+    /** Runs [ask] and has [noted] keep what it throws, in one step, as there may be no room for another. */
+    private inline fun <T> noting(noted: Array<Any?>, ask: () -> T): T = orWithoutRoom(
+        call = ask,
+        failed = { thrown ->
+            noted[0] = thrown
+            throw thrown
+        },
+    )
+
     private fun closeSink(call: Call.Close): SinkError? {
         var thrown: Throwable? = null
         val isMade = call.isMade
         val isInClose = call.isInClose
+        val noted = call.thrown
+        noted[0] = null
         val error = try {
-            host.inside {
-                isMade[0] = true
-                isInClose[0] = true
-                sink.close().errorOrNull()
+            noting(noted) {
+                host.inside {
+                    isMade[0] = true
+                    isInClose[0] = true
+                    sink.close().errorOrNull()
+                }
             }
         } catch (e: Throwable) {
             if (!isMade[0] && e.isNoRoom) throw e
