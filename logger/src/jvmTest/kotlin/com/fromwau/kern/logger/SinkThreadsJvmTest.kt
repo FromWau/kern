@@ -35,11 +35,7 @@ internal object FullStackDispatchProgram {
 
     private const val CALLS = 200
 
-    /**
-     * How many full stacks follow each other at once. Each takes up to [CALLS] threads: those that rest from the times
-     * before, or new ones for the last, which finds none left. That makes some 1000 at most, as a Mac with less than
-     * 12 GB of memory allows a process 2048 (`kern.num_taskthreads`).
-     */
+    /** How many full stacks follow each other at once: some 1000 threads at most, as macOS may allow a process 2048. */
     private val stacksAtOnce = listOf(2, 3, 4, 5)
 
     // Fields, as they are used where there is no room for more.
@@ -47,10 +43,14 @@ internal object FullStackDispatchProgram {
     val dispatchers = List(stacksAtOnce.sum() * CALLS) { Tried(sinkDispatcher()) }.toTypedArray()
 
     @JvmField
-    val hasFailed = BooleanArray(dispatchers.size)
+    val overflows = arrayOfNulls<StackOverflowError>(dispatchers.size)
 
     @JvmField
     var next = 0
+
+    /** Whether a dispatch began before it met the full stack, which else had no room for the call itself. */
+    private fun StackOverflowError.isFromInside(): Boolean =
+        stackTrace.drop(1).any { it.className == dispatchers[0].dispatcher.javaClass.name }
 
     private fun loggerThreads() = Thread.getAllStackTraces().keys.filter { it.name == "kern-logger" }
 
@@ -65,8 +65,8 @@ internal object FullStackDispatchProgram {
             val tried = next++
             try {
                 dispatchers[tried].dispatcher.dispatch(EmptyCoroutineContext, dispatchers[tried].task)
-            } catch (_: StackOverflowError) {
-                hasFailed[tried] = true
+            } catch (e: StackOverflowError) {
+                overflows[tried] = e
             }
         }
     }
@@ -82,13 +82,13 @@ internal object FullStackDispatchProgram {
         warmed.await()
         Thread.sleep(200)
 
-        var failed = 0
+        var cutOff = 0
         var silent = 0
         var parallel = 0
         stacksAtOnce.forEach { stacks ->
             val first = next
             repeat(stacks) { dispatchOnFullStack() }
-            val again = (first..<next).filter { hasFailed[it] }.map { dispatchers[it] }
+            val again = (first..<next).filter { overflows[it] != null }.map { dispatchers[it] }
             again.forEach { tried ->
                 tried.dispatcher.dispatch(EmptyCoroutineContext, tried.task)
                 tried.dispatcher.dispatch(EmptyCoroutineContext) { tried.done.countDown() }
@@ -98,14 +98,15 @@ internal object FullStackDispatchProgram {
             val end = System.nanoTime() + 10_000_000_000
             fun CountDownLatch.isOpenInTime() = await(end - System.nanoTime(), TimeUnit.NANOSECONDS)
             silent += again.count { !it.done.isOpenInTime() }
-            silent += (first..<next).count { !hasFailed[it] && !dispatchers[it].ran.isOpenInTime() }
+            silent += (first..<next).count { overflows[it] == null && !dispatchers[it].ran.isOpenInTime() }
             parallel += again.count { it.most.get() > 1 }
-            failed += again.size
+            cutOff += (first..<next).count { overflows[it]?.isFromInside() == true }
             // For the threads to rest again.
             Thread.sleep(100)
         }
-        val isFine = failed > stacksAtOnce.sum() && silent + parallel == 0
-        println(if (isFine) "fine" else "$silent silent and $parallel parallel, $failed failed of $next")
+        // One for each stack, half of the fewest seen: with none cut off inside, nothing was tested.
+        val isFine = cutOff >= stacksAtOnce.sum() && silent + parallel == 0
+        println(if (isFine) "fine" else "$silent silent and $parallel parallel, $cutOff cut off inside of $next")
         exitProcess(0)
     }
 }
