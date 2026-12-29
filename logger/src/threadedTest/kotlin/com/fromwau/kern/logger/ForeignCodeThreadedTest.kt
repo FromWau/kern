@@ -347,15 +347,18 @@ class ForeignCodeThreadedTest {
                 }
 
                 val changing = app.async { change() }
-                withContext(Dispatchers.Default) { isCollected.await(10.seconds) }
+                try {
+                    withContext(Dispatchers.Default) { isCollected.await(10.seconds) }
 
-                inTime { logger.tag("app").w { "goes on" } }
-                assertEquals(Ok(Flushed.FullyWritten), inTime { logger.flush() }, name)
-                assertEquals("goes on", sink.messages.last(), name)
-                assertEquals(Ok(Unit), inTime { logger.close() }, name)
-                assertEquals(1, sink.closes, name)
-                assertFalse(changing.isCompleted, "$name was not collected in place")
-                goOn.open()
+                    inTime { logger.tag("app").w { "goes on" } }
+                    assertEquals(Ok(Flushed.FullyWritten), inTime { logger.flush() }, name)
+                    assertEquals("goes on", sink.messages.last(), name)
+                    assertEquals(Ok(Unit), inTime { logger.close() }, name)
+                    assertEquals(1, sink.closes, name)
+                    assertFalse(changing.isCompleted, "$name was not collected in place")
+                } finally {
+                    goOn.open()
+                }
                 inTime { changing.await() }
             }
         }
