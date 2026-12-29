@@ -77,7 +77,7 @@ internal object FullHeapProgram {
         val until = System.nanoTime() + MILLIS * 1_000_000
         // None fills the heap before the last has started, which takes memory on this thread.
         val haveStarted = CountDownLatch(1)
-        val threads = List(3) {
+        val threads = Array(3) {
             thread {
                 try {
                     haveStarted.await()
@@ -87,7 +87,8 @@ internal object FullHeapProgram {
             }
         }
         haveStarted.countDown()
-        threads.forEach { it.join() }
+        // Of an array, as a list's iterator is an object, for which the heap can be too full by now.
+        for (filling in threads) filling.join()
         System.gc()
 
         log.i { "after" }
