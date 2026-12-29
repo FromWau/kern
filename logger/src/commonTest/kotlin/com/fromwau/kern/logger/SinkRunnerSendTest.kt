@@ -169,4 +169,22 @@ class SinkRunnerSendTest {
         eventually { remote.landed.firstOrNull() == "1" }
         assertEquals(2, test.health.dropped)
     }
+
+    @Test
+    fun `a close whose time a warning took tells of the batch it then dropped`() = runTest {
+        val isWarned = CompletableDeferred<Unit>()
+        val remote = SendRecorder(batch = 1, gather = Duration.ZERO) { _, _ -> null.also { isWarned.await() } }
+        val test = RunnerUnderTest(remote.sink)
+        test.runner.lostBySink(3, testTime, testTime)
+        test.log("one")
+        eventually { remote.sent.size == 1 }
+
+        val asked = test.runner.close(within(Duration.ZERO))
+        val _ = isWarned.complete(Unit)
+        eventually { test.runner.queued == 0 && remote.closes == 1 }
+
+        assertEquals(Err(SinkError.TimedOut(1)), asked?.await())
+        assertEquals(listOf(listOf("warning of 3")), remote.sent.map { it.shown })
+        assertEquals(mapOf(DropCause.CLOSED to 1L, DropCause.OTHER to 3L), test.health.droppedBy)
+    }
 }

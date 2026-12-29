@@ -73,7 +73,7 @@ class LateWarningTest {
         installed.awaitIdle()
         realDelay(50.milliseconds)
         assertEquals(listOf("dropped 3 entries"), remote.landed.map { it.substringBefore(" this sink") })
-        assertEquals(4, installed.health.value.dropped)
+        assertEquals(mapOf(DropCause.CLOSED to 1L, DropCause.OTHER to 3L), installed.health.value.droppedBy)
         assertEquals(0, installed.health.value.failures)
     }
 }
