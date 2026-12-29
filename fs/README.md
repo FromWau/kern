@@ -93,6 +93,7 @@ dependencies {
   file calls work without a list of your own: the jar carries the metadata for the C functions `fs` calls. Pass
   `--enable-native-access=ALL-UNNAMED` to `native-image`, or build with `-jar` from a jar with the manifest line above.
   Without either, the image prints the same warning on first use.
+  GraalVM lists Linux and Macs with an Apple chip for such calls, not an Intel Mac.
 - For tests, [`fs-test`](../fs-test/README.md) makes a scratch folder and the links, modes and FIFOs a test sets up.
 
 ## Which do I use?
