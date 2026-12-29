@@ -25,8 +25,10 @@ class RemovedSinkThreadsJvmTest {
 
     /** The threads inside a sink's worker, whatever they wait for there. */
     private fun workerThreads(): Int = Thread.getAllStackTraces().values.count { stack ->
-        stack.any { it.className.startsWith(InstalledSink::class.java.name) }
+        stack.any { frame -> workerClasses.any { frame.className.startsWith(it) } }
     }
+
+    private val workerClasses = listOf(InstalledSink::class.java.name, SinkRunner::class.java.name)
 
     @Test
     fun `removed sinks that close while a configure runs do not each hold a thread until it returns`() = runTest {
@@ -50,10 +52,8 @@ class RemovedSinkThreadsJvmTest {
         writesMayReturn.countDown()
 
         eventually { removed.all { it.state.value == SinkState.Done.Closed } }
-        // One may wait for the configure, to drop every closed sink from draining once it returns.
-        val _ = becomesTrue(5.seconds) { workerThreads() <= 1 }
-        val held = workerThreads()
-        assertTrue(held <= 1, "$held threads held by ${removed.size} closed sinks")
+        val isNoneHeld = becomesTrue(5.seconds) { workerThreads() == 0 }
+        assertTrue(isNoneHeld, "${workerThreads()} threads held by ${removed.size} closed sinks")
         configureMayReturn.countDown()
         configure.join(5_000)
     }
