@@ -7,10 +7,8 @@ import com.fromwau.kern.logger.LogSink
 import com.fromwau.kern.logger.Logger
 import com.fromwau.kern.logger.LoggerConfig
 import com.fromwau.kern.logger.SinkConfig
-import com.fromwau.kern.logger.reportFailuresTo
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.assertSuccess
-import com.fromwau.kern.text.InternalKernApi
 import io.sentry.Breadcrumb
 import io.sentry.JsonObjectWriter
 import io.sentry.NoOpLogger
@@ -94,13 +92,13 @@ internal fun SentrySink.writeAll(vararg entries: LogEntry) = entries.forEach { e
 }
 
 /** A logger writing to [sink] alone, whose reports of its own failures go to [reports] rather than stderr. */
-@OptIn(InternalKernApi::class)
 internal fun sentryLogger(
     sink: LogSink,
     reports: MutableList<String> = mutableListOf(),
 ): Logger = Logger().also { logger ->
-    logger.reportFailuresTo { reports += it }
-    logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
+    logger
+        .configure { LoggerConfig(listOf(ConfiguredSink(sink)), onReport = { reports += it.text }) }
+        .assertSuccess()
 }
 
 internal fun entry(

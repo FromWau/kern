@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger.sentry
 
+import com.fromwau.kern.logger.CloseError
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.FlushError
 import com.fromwau.kern.logger.LogEntry
@@ -12,7 +13,6 @@ import com.fromwau.kern.logger.SinkFailure
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
-import com.fromwau.kern.result.errorOrNull
 import io.sentry.kotlin.multiplatform.Sentry
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,9 +41,9 @@ class SentrySinkLinuxTest {
 
         repeat(3) { logger.tag("app").i { "line $it" } }
 
-        assertEquals(Err(FlushError.Lost(mapOf("sentry" to 3L), emptyMap())), logger.flush())
-        val errors = logger.close().errorOrNull()?.errors
-        assertEquals(mapOf("sentry" to listOf<SinkError>(SinkError.Lost(3))), errors)
+        val lost = SinkError.Lost(3, SinkError.Rejected(SentryError.NotEnabled))
+        assertEquals(Err(FlushError.Lost(mapOf("sentry" to lost), emptyMap())), logger.flush())
+        assertEquals(Err(CloseError.Failed(mapOf("sentry" to listOf(lost)))), logger.close())
     }
 
     @Test

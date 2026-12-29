@@ -28,7 +28,7 @@ fun main() {
 
     Log.tag("Checkout").e("order" to 1042) { "payment failed" }   // an issue in Sentry, a breadcrumb and a log
 
-    Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+    Log.close().onError { error -> println("log entries lost: $error") }
     Sentry.close()
 }
 ```
@@ -390,7 +390,8 @@ Lines logged before consent are not sent. An app that wants them calls
 ### Details: a flush that does not finish
 
 A flush that runs out of time returns `Ok(Flushed.StillQueued(...))`, not an error. What it still held is dropped
-when Sentry closes, and every later close reports it as lost, so pick a timeout that fits what your app logs.
+when Sentry closes. The logger reports that once, as the removed sink is done, so pick a timeout that fits what your
+app logs.
 
 Under a flood, when the queue was full, the flush returns `Err(FlushError.Lost(...))` instead. The recipe's check
 warns in both cases.
@@ -410,7 +411,7 @@ reached the sink after Sentry had closed.
 The sink never inits or closes Sentry. That is your app's job. Close the logger first, then Sentry:
 
 ```kotlin
-Log.close(5.seconds).onError { failed -> System.err.println("log entries lost: ${failed.errors}") }
+Log.close(5.seconds).onError { error -> System.err.println("log entries lost: $error") }
 Sentry.close()
 ```
 

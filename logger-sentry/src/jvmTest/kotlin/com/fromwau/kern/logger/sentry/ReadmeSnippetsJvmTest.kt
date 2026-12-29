@@ -1,15 +1,11 @@
 package com.fromwau.kern.logger.sentry
 
-import com.fromwau.kern.logger.CloseError
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.Flushed
 import com.fromwau.kern.logger.Log
 import com.fromwau.kern.logger.PlatformSink
-import com.fromwau.kern.logger.SinkError
-import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
-import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.result.onError
 import io.sentry.ScopeType
 import io.sentry.SentryLogEvent
@@ -129,7 +125,7 @@ class ReadmeSnippetsJvmTest {
 
         Log.tag("Checkout").e("order" to 1042) { "payment failed" }
 
-        Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+        Log.close().onError { error -> println("log entries lost: $error") }
         Sentry.close()
 
         assertTrue(events.any { it.message?.formatted == "payment failed" })
@@ -159,17 +155,16 @@ class ReadmeSnippetsJvmTest {
 
     @Test
     fun `revoking consent sends what was logged under it and loses nothing`() {
-        // A close reports every loss under a name since it was first added, earlier tests' included.
-        val lostBefore = sentryLost(Log.close())
         grantConsent("https://key@127.0.0.1/1")
+        val sentry = Log.sinks.value.single { it.sink is SentrySink }
 
         // Enough that a Sentry.close() not waiting for the sink lands while it still writes.
         repeat(2000) { Log.tag("App").e { "entry $it" } }
         // A timeout that fits 2000 entries, as the README asks, on a machine slowed by a parallel build.
         revokeConsent(flushTimeout = 1.minutes)
-        val lostAfter = sentryLost(Log.close())
 
-        assertEquals(lostBefore, lostAfter)
+        assertEquals(0, sentry.health.value.dropped)
+        assertEquals(Ok(Unit), Log.close())
         assertEquals((0..<2000).map { "entry $it" }, events.map { it.message?.formatted })
     }
 
@@ -177,8 +172,8 @@ class ReadmeSnippetsJvmTest {
     fun `after a revoke and a new grant an event carries no breadcrumb from before the revoke`() {
         grantConsent("https://key@127.0.0.1/1")
         Log.tag("App").i { "before the revoke" }
-        // Waits for the breadcrumb; a loss it reports is an earlier test's.
-        val _ = Log.flush()
+        // Waits for the breadcrumb.
+        Log.flush().assertSuccess()
         Sentry.captureMessage("under the first grant")
         revokeConsent()
         grantConsent("https://key@127.0.0.1/1")
@@ -301,8 +296,7 @@ class ReadmeSnippetsJvmTest {
         Log.configure { it.copy(sinks = it.sinks + sentry) }.assertSuccess()
 
         Log.tag("App").e(failure(), "user" to "ada@example.com", "order" to 7) { "failed for ada@example.com" }
-        // A loss it reports is an earlier test's.
-        val _ = Log.flush()
+        Log.flush().assertSuccess()
         io.sentry.Sentry.captureException(failure())
 
         val exceptions = sent.map { event -> event.exceptions.orEmpty().map { it.type to it.value } }
@@ -368,14 +362,6 @@ class ReadmeSnippetsJvmTest {
             }
         }
     }
-
-    private fun sentryLost(closed: EmptyResult<CloseError>): Long = closed
-        .errorOrNull()
-        ?.errors
-        ?.get("sentry")
-        .orEmpty()
-        .filterIsInstance<SinkError.Lost>()
-        .sumOf { it.count }
 }
 
 // Dispatchers.IO's default limit on the threads it runs at once.

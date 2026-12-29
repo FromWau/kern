@@ -44,9 +44,10 @@ class SentrySinkLifecycleJvmTest {
         val installed = logger.sinks.value.single()
         val _ = logger.close()
 
-        assertEquals(Err(FlushError.Lost(mapOf("sentry" to 1L), emptyMap())), flushed)
+        val notEnabled = SinkError.Dropped(SentryError.NotEnabled)
+        assertEquals(Err(FlushError.Lost(mapOf("sentry" to SinkError.Lost(1, notEnabled)), emptyMap())), flushed)
         assertEquals(1, installed.health.value.dropped)
-        assertEquals(SinkError.Dropped(SentryError.NotEnabled), installed.health.value.lastError)
+        assertEquals(notEnabled, installed.health.value.lastError)
     }
 
     @Test
