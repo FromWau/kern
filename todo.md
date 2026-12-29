@@ -289,6 +289,13 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     at all is unchecked). The seam is `SinkTerms.dispatchers`, internal. Still open from B1: new threads inherit
     thread locals and priority; `SinkThreadsJvmTest` starts about 4,000 threads; no bound on the peak of threads of
     waiting callers.
+  - [ ] **Open, cause unknown:** `DroppedFrameJvmTest` "the logger goes on after a full heap ended the report of a
+    throwing block without its finally" timed out once on Windows CI (run 52502704553, JDK 25: one child not over
+    after 90 s, 90.8 s against 42.8 s in the other task of the same job). Not reproduced here in 570 runs on JDK 17,
+    21, 25 and 27, pinned to 2 cores and with Windows-like timers. Since `efb002c3` a late child prints its steps,
+    its count of wakes twice 2 s apart and every thread's stack: wakes rising means a slow runner, standing still a
+    hang. Candidates: the warm-up loop has no limit of its own; `DroppedFrames.endOne` counts 20,000 sleeps, not
+    time. Not the `FullHeapJvmTest` case.
   - [ ] `ManyStacksJsTest` leaves its sinks ending for the next test: in WebKit the first test after it takes 10 to
     11 s, and one with a 5 s wait placed there would fail as `NoRoomJsTest` did in CI (fixed there, `179531b9`).
   - [ ] **Owner to decide:** a log call to a sink that does nothing is about 17 % slower than before the rebuild
