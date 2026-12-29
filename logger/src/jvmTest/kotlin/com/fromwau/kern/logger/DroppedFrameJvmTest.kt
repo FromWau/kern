@@ -17,6 +17,7 @@ import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.plusAssign
+import kotlin.concurrent.thread
 import kotlin.coroutines.CoroutineContext
 import kotlin.system.exitProcess
 import kotlin.test.Test
@@ -40,6 +41,9 @@ private val DEEP_INLINING = listOf("-XX:MaxInlineLevel=40", "-XX:InlineSmallCode
 
 /** How long to look for a program in which a method did end. One alone takes seconds, on a busy machine far longer. */
 private val mostTime = 5.minutes
+
+/** How long one program may take before it tells where it stands. */
+private val programTime = 90.seconds
 
 /**
  * Ends one method of a logger that is in full use as [DroppedFrames] does, at the place the first argument names,
@@ -95,6 +99,37 @@ internal object DroppedLoggerFrameProgram {
     private val done = Ok(Unit)
     private var place = ""
 
+    private val start = TimeSource.Monotonic.markNow()
+
+    /** What the program came to and when, for [tellWhereItStands]. */
+    private val steps = AtomicReference(emptyList<String>())
+    private val wakes = AtomicInt(0)
+
+    private fun step(name: String) = steps.store(steps.load() + "$name at ${start.elapsedNow()}")
+
+    /**
+     * Once [programTime] is over, prints where the program stands and ends it. During a round, a count of wakes that
+     * still rises is of a slow machine, and one that does not is of a wait that the stacks name.
+     */
+    private fun tellWhereItStands() {
+        Thread.sleep(programTime.inWholeMilliseconds)
+        while (true) {
+            try {
+                val wakesBefore = wakes.load()
+                Thread.sleep(2_000)
+                println("$place: not over after ${start.elapsedNow()}: ${steps.load()}")
+                println("wakes: $wakesBefore, then ${wakes.load()}")
+                Thread.getAllStackTraces().forEach { (val key, val value) ->
+                    println("${key.name} ${key.state}\n${value.joinToString("\n") { "    at $it" }}")
+                }
+                // No exit, which may be what hangs.
+                Runtime.getRuntime().halt(0)
+            } catch (_: OutOfMemoryError) {
+                // The heap may be full only for now.
+            }
+        }
+    }
+
     /** Logs a line whose block throws where that is to be ended, so that the report of that wakes the worker. */
     private fun logWaking(log: TaggedLogger, message: String) =
         log.i { if (place == EndedAt.THROWING.name) throw thrownByBlock else message }
@@ -118,13 +153,15 @@ internal object DroppedLoggerFrameProgram {
     @JvmStatic
     fun main(args: Array<String>) {
         place = args.single()
+        val _ = thread(isDaemon = true, name = "watch") { tellWhereItStands() }
         val sink = Counting()
         val logger = Logger()
         val terms = SinkTerms(dispatchers = { Trapping(sinkDispatcher()) })
         logger.configureOn(terms) { LoggerConfig(listOf(ConfiguredSink(sink)), onReport = {}) }.assertSuccess()
         val installed = logger.sinks.value.single()
         val log = logger.tag("app")
-        repeat(3) {
+        repeat(3) { round ->
+            step("round $round")
             repeat(200_000) { log.i { "warm" } }
             // Waking the worker has to be compiled as well. A call wakes it only once it has written the line before
             // and fallen asleep again: until it takes a line, it still counts as asleep.
@@ -135,15 +172,19 @@ internal object DroppedLoggerFrameProgram {
                 while (sink.written.load() == before || !installed.isAsleep) Thread.yield()
                 // It counts as asleep a moment before it is, and a line that comes in that moment wakes nothing.
                 LockSupport.parkNanos(20_000)
+                wakes += 1
             }
             // The JIT compiles beside this.
             Thread.sleep(300)
         }
+        step("last flush before the end of a method")
         val _ = logger.flush(10.seconds)
         val lostBefore = installed.health.value.dropped
         sink.hasEnds.store(false)
+        step("end of a method")
         val _ = DroppedFrames.endOne { logWaking(log, ENDS) }
 
+        step("look at what still works")
         val wrong = mutableListOf<String>()
         if (!DroppedFrames.hasEnded) return println(NOTHING_ENDED).also { exitProcess(0) }
         val before = sink.written.load()
@@ -156,9 +197,12 @@ internal object DroppedLoggerFrameProgram {
         log.i { "last" }
         val _ = logger.flush(5.seconds)
         if (sink.last.load()?.message != "last") wrong += "last line not written"
+        step("lines from shared threads")
         if (linesFromSharedThreads(log, sink, logger) != SHARED_THREADS) wrong += "a thread no longer logs to the sink"
+        step("removal")
         logger.configure { LoggerConfig(emptyList()) }.assertSuccess()
         if (!runBlocking { becomesTrue(8.seconds) { installed.isDone } }) wrong += "never closed"
+        step("exit")
         println(if (wrong.isEmpty()) FINE else "$place: $wrong")
         exitProcess(0)
     }
@@ -193,7 +237,7 @@ class DroppedFrameJvmTest {
         val outputs = outputsOf(
             runs.map { listOf(DroppedLoggerFrameProgram::class.java.name, it.name) },
             heap = "64m",
-            limit = 90.seconds,
+            limit = programTime + 15.seconds,
             withStandardError = false,
             jvmArgs = DROPPED_FRAME_ARGS + jvmArgs,
         ).map { it?.trim() }
