@@ -5,7 +5,6 @@ import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.FcntlCommand
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.cString
-import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.OsString
@@ -13,10 +12,7 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.path.fromSystemBytes
 import java.lang.foreign.Arena
-import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
-import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
@@ -25,115 +21,30 @@ import kotlin.time.Instant
 
 /** [PosixCalls] through `java.lang.foreign`: what 64-bit Linux and macOS declare alike, by each one's own numbers. */
 internal abstract class FfmPosixCalls : PosixCalls {
-    protected val errnoState: Linker.Option = CapturedErrno.OPTION
-
-    private val openat = libcHandle(
-        "openat",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT),
-        errnoState,
-        Linker.Option.firstVariadicArg(3),
-    )
-    private val closeCall = libcHandle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT), errnoState)
-    private val readlinkat = libcHandle(
-        "readlinkat",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG),
-        errnoState,
-    )
-    private val mkdirat = libcHandle(
-        "mkdirat",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT),
-        errnoState,
-    )
-    private val unlinkat = libcHandle(
-        "unlinkat",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT),
-        errnoState,
-    )
-    private val renameat = libcHandle(
-        "renameat",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS),
-        errnoState,
-    )
-    private val symlinkat = libcHandle(
-        "symlinkat",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS),
-        errnoState,
-    )
-    private val read = libcHandle(
-        "read",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG),
-        errnoState,
-    )
-    private val pread = libcHandle(
-        "pread",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_LONG),
-        errnoState,
-    )
-    private val write = libcHandle(
-        "write",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG),
-        errnoState,
-    )
-    private val ftruncate = libcHandle(
-        "ftruncate",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_LONG),
-        errnoState,
-    )
-    private val fsync = libcHandle(
-        "fsync",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT),
-        errnoState,
-    )
-    private val fchmod = libcHandle(
-        "fchmod",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT),
-        errnoState,
-    )
-    private val futimens = libcHandle(
-        "futimens",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS),
-        errnoState,
-    )
-    private val fchown = libcHandle(
-        "fchown",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT),
-        errnoState,
-    )
-    private val fchownat = libcHandle(
-        "fchownat",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT),
-        errnoState,
-    )
-    private val faccessat = libcHandle(
-        "faccessat",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT),
-        errnoState,
-    )
-    private val fcntl = libcHandle(
-        "fcntl",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT),
-        errnoState,
-        Linker.Option.firstVariadicArg(2),
-    )
-    private val fcntlInto = libcHandle(
-        "fcntl",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS),
-        errnoState,
-        Linker.Option.firstVariadicArg(2),
-    )
-    private val fchmodat = libcHandle(
-        "fchmodat",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT),
-        errnoState,
-    )
-    private val utimensat = libcHandle(
-        "utimensat",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT),
-        errnoState,
-    )
-    private val link = libcHandle("link", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
-    private val realpath = libcHandle("realpath", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS), errnoState)
-    private val strerror = libcHandle("strerror", FunctionDescriptor.of(ADDRESS, JAVA_INT))
+    private val openat = Downcall.OPENAT.bind()
+    private val closeCall = Downcall.CLOSE.bind()
+    private val readlinkat = Downcall.READLINKAT.bind()
+    private val mkdirat = Downcall.MKDIRAT.bind()
+    private val unlinkat = Downcall.UNLINKAT.bind()
+    private val renameat = Downcall.RENAMEAT.bind()
+    private val symlinkat = Downcall.SYMLINKAT.bind()
+    private val read = Downcall.READ.bind()
+    private val pread = Downcall.PREAD.bind()
+    private val write = Downcall.WRITE.bind()
+    private val ftruncate = Downcall.FTRUNCATE.bind()
+    private val fsync = Downcall.FSYNC.bind()
+    private val fchmod = Downcall.FCHMOD.bind()
+    private val futimens = Downcall.FUTIMENS.bind()
+    private val fchown = Downcall.FCHOWN.bind()
+    private val fchownat = Downcall.FCHOWNAT.bind()
+    private val faccessat = Downcall.FACCESSAT.bind()
+    private val fcntl = Downcall.FCNTL.bind()
+    private val fcntlInto = Downcall.FCNTL_INTO.bind()
+    private val fchmodat = Downcall.FCHMODAT.bind()
+    private val utimensat = Downcall.UTIMENSAT.bind()
+    private val link = Downcall.LINK.bind()
+    private val realpath = Downcall.REALPATH.bind()
+    private val strerror = Downcall.STRERROR.bind()
 
     /** `AT_REMOVEDIR` by this system's number. */
     protected abstract val removeFolderFlag: Int

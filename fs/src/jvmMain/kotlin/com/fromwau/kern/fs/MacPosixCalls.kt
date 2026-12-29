@@ -3,14 +3,12 @@ package com.fromwau.kern.fs
 import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.cString
-import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.fromSystemBytes
 import java.lang.foreign.Arena
-import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
@@ -60,29 +58,15 @@ private enum class MacDirentField(val offset: Long) {
 
 /** [PosixCalls] on macOS. */
 internal class MacPosixCalls : FfmPosixCalls() {
-    private val fstat = libcHandle(wideInode("fstat"), FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS), errnoState)
-    private val fstatat = libcHandle(
-        wideInode("fstatat"),
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT),
-        errnoState,
-    )
-    private val dup = libcHandle("dup", FunctionDescriptor.of(JAVA_INT, JAVA_INT), errnoState)
-    private val fdopendir = libcHandle(wideInode("fdopendir"), FunctionDescriptor.of(ADDRESS, JAVA_INT), errnoState)
-    private val rewinddir = libcHandle(wideInode("rewinddir"), FunctionDescriptor.ofVoid(ADDRESS))
-    private val closedir = libcHandle("closedir", FunctionDescriptor.of(JAVA_INT, ADDRESS))
-
-    // readdir answers null both at the end and on a failure, which only an errno cleared before it tells apart, and
-    // java.lang.foreign cannot clear one. readdir_r answers the errno itself.
-    private val readdir = libcHandle(
-        wideInode("readdir_r"),
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS),
-    )
-    private val renameatxNp = libcHandle(
-        "renameatx_np",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT),
-        errnoState,
-    )
-    private val geteuid = libcHandle("geteuid", FunctionDescriptor.of(JAVA_INT))
+    private val fstat = Downcall.FSTAT.bind()
+    private val fstatat = Downcall.FSTATAT.bind()
+    private val dup = Downcall.DUP.bind()
+    private val fdopendir = Downcall.FDOPENDIR.bind()
+    private val rewinddir = Downcall.REWINDDIR.bind()
+    private val closedir = Downcall.CLOSEDIR.bind()
+    private val readdir = Downcall.READDIR_R.bind()
+    private val renameatxNp = Downcall.RENAMEATX_NP.bind()
+    private val geteuid = Downcall.GETEUID.bind()
 
     override val removeFolderFlag: Int = AT_REMOVEDIR
 
@@ -193,13 +177,6 @@ internal class MacPosixCalls : FfmPosixCalls() {
         Path(OsString.fromSystemBytes(place)).takeIf { it.isAbsolute }
     }
 }
-
-/**
- * The symbol of [name] that takes structs with a 64-bit inode: on Intel the plain name is an older layout, which reads
- * as garbage; Apple chips have only the new one, by the plain name.
- */
-private fun wideInode(name: String): String =
-    if (System.getProperty("os.arch") == "aarch64") name else "$name\$INODE64"
 
 /** macOS's `struct flock`: the start and the length, the pid, then the type. */
 internal val macLockLayout = LockLayout(bytes = 24L, type = 20L, pid = 16L, writeLock = 3)

@@ -2,36 +2,21 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.cString
-import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.valueHere
 import com.fromwau.kern.path.OsString
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import java.lang.foreign.Arena
-import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.MemorySegment
-import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
-import java.lang.foreign.ValueLayout.JAVA_INT
-import java.lang.foreign.ValueLayout.JAVA_LONG
 
 /** Linux's calls on a file's extended attributes. */
 internal class LinuxAttributes {
-    private val listxattr = libcHandle(
-        "listxattr",
-        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG),
-        CapturedErrno.OPTION,
-    )
-    private val getxattr = libcHandle(
-        "getxattr",
-        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG),
-    )
-    private val setxattr = libcHandle(
-        "setxattr",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT),
-    )
-    private val removexattr = libcHandle("removexattr", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS))
+    private val listxattr = Downcall.LISTXATTR.bind()
+    private val getxattr = Downcall.GETXATTR.bind()
+    private val setxattr = Downcall.SETXATTR.bind()
+    private val removexattr = Downcall.REMOVEXATTR.bind()
 
     /** The extended attributes of the file at [path], through the xattr calls. */
     fun of(path: Path): AttributeStore = XattrStore(path.encodedBytes())

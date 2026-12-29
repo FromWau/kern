@@ -2,7 +2,6 @@ package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.CapturedErrno
 import com.fromwau.kern.ffm.cString
-import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.LinuxCpu
 import com.fromwau.kern.host.currentLinuxCpu
@@ -13,10 +12,7 @@ import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import com.fromwau.kern.path.fromSystemBytes
 import java.lang.foreign.Arena
-import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
-import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
@@ -84,35 +80,13 @@ private enum class StatxField(val offset: Long) {
 internal class LinuxPosixCalls(
     private val readEntry: (FolderStream) -> FolderRead = FolderStream::read,
 ) : FfmPosixCalls() {
-    private val statx = libcHandle(
-        "statx",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS),
-        errnoState,
-    )
-    private val lseek = libcHandle("lseek", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, JAVA_LONG, JAVA_INT), errnoState)
-
-    // syscall reads each argument after the number as a long.
-    private val getdents64 = libcHandle(
-        "syscall",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG),
-        errnoState,
-        Linker.Option.firstVariadicArg(1),
-    )
-
-    private val renameat2 = libcHandle(
-        "syscall",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG),
-        errnoState,
-        Linker.Option.firstVariadicArg(1),
-    )
-
-    private val statfs = libcHandle("statfs", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS), errnoState)
-    private val fstatfs = libcHandle("fstatfs", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS), errnoState)
-    private val fgetxattr = libcHandle(
-        "fgetxattr",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG),
-        errnoState,
-    )
+    private val statx = Downcall.STATX.bind()
+    private val lseek = Downcall.LSEEK.bind()
+    private val getdents64 = Downcall.GETDENTS64.bind()
+    private val renameat2 = Downcall.RENAMEAT2.bind()
+    private val statfs = Downcall.STATFS.bind()
+    private val fstatfs = Downcall.FSTATFS.bind()
+    private val fgetxattr = Downcall.FGETXATTR.bind()
 
     override val removeFolderFlag: Int = AT_REMOVEDIR
 
