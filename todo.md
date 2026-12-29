@@ -288,6 +288,10 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     at all is unchecked). The seam is `SinkTerms.dispatchers`, internal. Still open from B1: new threads inherit
     thread locals and priority; no bound on the peak of threads of
     waiting callers.
+    - [ ] **Before that parameter ships:** a dispatcher that queues a task and then throws can still give two sends at
+      once where that hits a later resumption (the start of a send is safe). `Dispatchers.Default` can do so where it
+      cannot start a thread, so a contract alone does not do. Each refused send that runs all the same also reports
+      a `CoroutinesInternalError` as "a task of the logger failed" (`SinkRunner.noting`).
   - [ ] **Cause found on macOS (`aae7972d`), being fixed on `logger-frame`:** a slow runner and no hang: its wakes
     still rose (19377, then 19558), as each of 24,000 parks of 20 microseconds took 5 to 11 ms. `DroppedFrameJvmTest` "the logger goes on after a full heap ended the report of a
     throwing block without its finally" timed out once on Windows CI (run 52502704553, JDK 25: one child not over
@@ -336,16 +340,17 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   - [ ] Full heap on the JVM, where a method can end without its `catch`: news taken for telling is lost, so a
     waiting flush or close answers only at its deadline and a removed sink's `state` may never show its end
     (`SinkBooks`, the telling of news); `isReplaying` can stay set until the next hold ends.
-  - [ ] **Decided, H1 (2026-12-29): the sink recovers by itself** (the last option below; being built on branch
-    `logger-lost-send`). `FullHeapJvmTest` fails about 1 in 100: the coroutine library loses a suspended send on
-    a full heap and its sink stays silent. Measured 2026-12-29: 4 silent in about 860 runs of one suspending sink;
-    today's logger changes did not raise it (eight sinks per JVM, GraalVM 25: 18, 19 and 16 of 200 before, between and
-    after). Cause (coroutines 1.11.0): `withContext` in `SinkCalls.send` runs out of memory as it starts, already
-    attached to the `withTimeoutOrNull` around it, which then waits for it for ever; the sink's code was not reached.
-    Options: accept (the docs say it, the test must allow it); give up by time (a clock of our own, and a slow send
-    can go out twice); or catch what `withContext` throws and, where the send never began, have the worker replaced.
-    A prototype of the last was silent in 0 of 200 against 21 of 200; it needs a test and a review.
-    The other failure of this test, `main` out of memory in its own `join` loop (Linux arm64), is fixed (`cb087f1e`).
+  - [x] **H1, built (2026-12-29, `a87b20b7`, `da7aea97`): a sink goes on after a full heap lost one of its sends.**
+    `withContext` (coroutines 1.11.0) runs out of memory as it starts, already attached to the `withTimeoutOrNull`
+    around it, which then waits for ever. The send notes it, and the worker is replaced once its piece ends; the batch
+    fails as `onFailure` says, and nothing goes out twice. The same for the wait while a batch gathers, the pause
+    before a retry, and a warning before a close. Eight suspending sinks per JVM: 28 of 200 runs silent before, 0 of
+    200 after. Reviewed twice. Left of it:
+    - [ ] Two failures in a row at one close (a lost warning, then no room at the close itself) end a removal as
+      `Done.Closed` though `close()` was never called; `Abandoned` would be true. Very rare.
+    - [ ] A worker that breaks after its sink was let go of is not replaced: that sink's `close()` never runs and the
+      same object cannot be added again. Older than this.
+    - A send lost once the sink's own code has begun still leaves the sink silent; the docs say so.
   - [x] `NoRoomOddJsTest` "an entry of a hold counts once however little stack the flush that ends it found" passed
     Mocha's 2 s on macOS CI (`9e9e5250`). `testLogger()` copied a map of every logger made so far; changed in place
     (`5525f65c`), and the full stacks are split over more tests with the same stacks in total (`5ebb7dd4`).
