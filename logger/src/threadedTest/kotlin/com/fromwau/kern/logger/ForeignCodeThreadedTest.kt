@@ -339,9 +339,11 @@ class ForeignCodeThreadedTest {
                 (val flow = first, val change = second) =
                     changesOf(logger, logger.addOrFail(sink)).getValue(name)
                 val isCollected = Gate()
+                // For each of its own, as Dispatchers.Default has few threads and every blocked collector takes one.
+                val goOn = Gate()
                 onNext(flow) {
                     isCollected.open()
-                    release.await(20.seconds)
+                    goOn.await(20.seconds)
                 }
 
                 val changing = app.async { change() }
@@ -353,6 +355,8 @@ class ForeignCodeThreadedTest {
                 assertEquals(Ok(Unit), inTime { logger.close() }, name)
                 assertEquals(1, sink.closes, name)
                 assertFalse(changing.isCompleted, "$name was not collected in place")
+                goOn.open()
+                inTime { changing.await() }
             }
         }
 }
