@@ -305,6 +305,15 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     batch it then dropped", `NoRoomJvmTest` "a wait that a full stack cuts short has no answer" (the `isCutShort`
     check in `SinkWait.kt` was pinned by none). On `8794b802` iOS, tvOS, macosArm64 and Node.js on macOS are green;
     the JVM job is still to be seen with these fixes, and failed there once more in `FullHeapJvmTest` (the 1 in 100).
+  - [x] `ThreadedTest` "every entry logged while the sink list changes..." did not end in 60 s on Windows native CI
+    (`df530d7c`). Most likely the test's cost: its swapper had no bound, removed sinks piled up (721 open) and each
+    swap waited behind them for `Logger.lock`; under load here one phase took 61 s, and no hang showed in about 3,900
+    runs. At most 8 now drain at once, and a failure says where it stood.
+  - [ ] Seen with it: on native a removed sink whose write hangs holds two `Dispatchers.IO` threads (worker and
+    deadline watch), so about 1,000 of them fill the pool the app shares; for the planned dispatcher of the app.
+  - [ ] Windows JVM CI (`83bf05bb`, run 52549639069): child programs that fill their stack ended with `0xC00000FD`
+    (Windows' stack overflow, before Java threw its own) in `NoRoomJvmTest`, `ColdStackOverflowJvmTest` and
+    `NewProcessJvmTest`; same image and JDKs as the green run before, only test code changed. Cause unknown.
   - [ ] `ManyStacksJsTest` leaves its sinks ending for the next test: in WebKit the first test after it takes 10 to
     11 s, and one with a 5 s wait placed there would fail as `NoRoomJsTest` did in CI (fixed there, `179531b9`).
   - [ ] **Owner to decide:** a log call to a sink that does nothing is about 17 % slower than before the rebuild
