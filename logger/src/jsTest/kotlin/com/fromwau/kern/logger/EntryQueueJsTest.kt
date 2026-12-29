@@ -16,7 +16,10 @@ class EntryQueueJsTest {
     private val reset = mutableListOf<() -> Unit>()
 
     @AfterTest
-    fun cleanup() = reset.forEach { it() }
+    fun cleanup() {
+        reset.forEach { it() }
+        reset.clear()
+    }
 
     /** Has the [count]th call from now on to a method of a [Long] throw what the engine does, and then none. */
     private fun refuseCall(count: Int) {
