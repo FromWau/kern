@@ -46,8 +46,8 @@ public sealed interface SinkError : ResultError {
      * A close ran out of time with [pending] entries not yet written, a write still running then included. It drops
      * them, all but a write still running, which may yet land. The sink is closed once that write returns. In a process
      * that gave the logger no thread in time to drop them, they stay queued and may yet land too. With none pending,
-     * nothing is left in the queue but the sink's own close did not return in time, or could not start because an
-     * earlier call into the same sink still hangs. It then prints as a sentence saying so.
+     * nothing is left in the queue but the sink's own close did not return in time. It then prints as a sentence
+     * saying so.
      *
      * On Node.js, [Logger.awaitClosed] also counts console lines that Node has taken but not written yet. Like a write
      * still running they are not dropped, and may yet land.
@@ -83,9 +83,12 @@ public sealed interface ConfigError : ResultError {
     public data class NameTaken(val name: String) : ConfigError
 
     /**
-     * The new sink [name] was removed from this logger before and is not done yet: it is still writing what it had
-     * queued, or a call into it has not returned. One sink object gets one call at a time, so add it again once its old
-     * handle is [SinkState.Done.Closed], or add another object.
+     * The new sink [name] was removed from this logger before and is still in use: it is writing what it had queued, or
+     * a call into it has not returned. One sink object gets one call at a time, so add it again once its old handle is
+     * [SinkState.Done.Closed], or add another object, which may have the same name.
+     *
+     * On Node.js the sink is also in use while Node still holds console lines of it for a pipe, though its old handle
+     * may be [SinkState.Done.Closed] by then.
      */
     public data class StillInUse(val name: String) : ConfigError
 
@@ -146,8 +149,8 @@ public sealed interface CloseError : ResultError {
      * ```
      *
      * Each name is one entry: a sink removed while still draining adds into the entry of its name, with one
-     * [SinkError.TimedOut] and one [SinkError.Lost], each summed. Every name not listed wrote everything, never lost
-     * anything and closed cleanly.
+     * [SinkError.TimedOut] and one [SinkError.Lost], each summed. Every configured sink whose name is not listed wrote
+     * everything, never lost anything and closed cleanly.
      */
     public data class Failed(val errors: Map<String, List<SinkError>>) : CloseError
 

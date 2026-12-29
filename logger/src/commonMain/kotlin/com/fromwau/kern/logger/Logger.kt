@@ -169,8 +169,9 @@ public class Logger {
      * within five seconds, or longer for a [SuspendingSink] with a longer timeout; this call does not wait for that.
      * What is not written by then is lost, and a sink whose write or close has still not returned is
      * [SinkState.Done.Abandoned]: the logger waits for it no more. What a removed sink lost in all is reported once, as
-     * it is done. Its handle is of no use for a [InstalledSink.close] from the removal on. Added back once it is done,
-     * the same object gets a new handle with an empty queue; until then it is refused with [ConfigError.StillInUse].
+     * it is done. Its handle is of no use for a [InstalledSink.close] from the removal on. Added back, the same object
+     * gets a new handle with an empty queue, but it is refused with [ConfigError.StillInUse] while a call into it may
+     * still run, and on Node.js also while Node holds console lines of it for a pipe.
      *
      * Unlike logging, configuring catches nothing but one kind of throw: any other from [transform], or from a new
      * sink's [LogSink.name], [LogSink.onFailure], [LogSink.capacity] or [LogSink.drop], read here on your thread,
@@ -190,7 +191,7 @@ public class Logger {
      *   but for what looks like a full stack or memory: a `VirtualMachineError` on the JVM and Android, an
      *   `OutOfMemoryError` on native and a `RangeError` on JS become [ConfigError.NoRoom].
      * @return [ConfigError.NameTaken] when two sinks in the new list share a name, the same sink listed twice
-     *   included, [ConfigError.StillInUse] when a new sink was removed from this logger and is not done yet, or
+     *   included, [ConfigError.StillInUse] when a new sink was removed from this logger and is still in use, or
      *   [ConfigError.Invalid] when a new sink's capacity is below one, its backoff is negative, its [DropPolicy.Wait]
      *   is negative or infinite, it wraps a [SuspendingSink] with `by`, or reading its batch, gather or timeout throws,
      *   or when any sink's [SinkConfig.tags] hold a tag with an empty part, such as `net.`. Or [ConfigError.NoRoom].
@@ -503,6 +504,8 @@ public class Logger {
      * sinks. Those it still holds as the time runs out are reported as [Pending.TimedOut], and may yet be written.
      * Those it could not write, as to a pipe whose reader is gone, are reported as lost.
      *
+     * On a full stack on JS it may throw the engine's `RangeError`, where [flush] returns [FlushError.NoRoom].
+     *
      * @return what [flush] returns.
      */
     public suspend fun awaitFlushed(timeout: Duration = 5.seconds): Result<Flushed, FlushError> = orWithoutRoom(
@@ -594,6 +597,8 @@ public class Logger {
      * ```kotlin
      * withContext(NonCancellable) { Log.awaitClosed() }
      * ```
+     *
+     * On a full stack on JS it may throw the engine's `RangeError`, where [close] returns [CloseError.NoRoom].
      *
      * @return what [close] returns.
      */
@@ -1114,7 +1119,12 @@ internal class SinkTerms(
     val dispatchers: () -> CoroutineDispatcher = ::sinkDispatcher,
 )
 
-/** The process-wide logger, starting with one [PlatformSink]. Change its sinks with [Logger.configure]. */
+/**
+ * The process-wide logger, starting with one [PlatformSink]. Change its sinks with [Logger.configure].
+ *
+ * Use it once as your program starts, such as to configure it. Its first use throws when the stack or the memory is
+ * full, and on the JVM a class that first loads just then can stay broken until the process ends.
+ */
 public val Log: Logger
     get() = (if (hasMadeLog) MakingLog.made.load() else null) ?: makeLog()
 

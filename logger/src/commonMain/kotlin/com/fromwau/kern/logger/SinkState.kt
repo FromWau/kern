@@ -7,18 +7,19 @@ public sealed interface SinkState {
 
     /**
      * Removed from the config, still writing what it had queued, and then closing. Until it is done, [Logger.configure]
-     * refuses to add the same sink again.
+     * refuses to add the same sink again, with [ConfigError.StillInUse].
      */
     public data object Draining : SinkState
 
-    /** Removed for good. The same sink added again gets a new handle. */
+    /** Removed for good. The same sink added again gets a new handle, once [Logger.configure] accepts it. */
     public sealed interface Done : SinkState {
         /** Done writing and closed. */
         public data object Closed : Done
 
         /**
          * A call into it did not return in the time a removed sink has, so the logger let go of it, and what it held is
-         * lost. Once the call returns, the sink is closed.
+         * lost. Once the call returns, the sink is closed. Until then [Logger.configure] refuses to add the same sink
+         * again.
          */
         public data object Abandoned : Done
     }

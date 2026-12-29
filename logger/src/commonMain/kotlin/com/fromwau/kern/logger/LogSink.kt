@@ -56,8 +56,8 @@ public interface LogSink {
 
     /**
      * Releases what the sink holds open, after its queue has drained or the close timed out. A logger never calls it
-     * while it is calling [write]. The next entry after a close is written as usual, so reopen whatever [write]
-     * needs.
+     * while it is calling [write], and calls it once after the last write, however often [Logger.close] is called. The
+     * next entry after a close is written as usual, so reopen whatever [write] needs.
      *
      * On the JVM, Android and native it runs on the sink's own worker, never on the thread that called
      * [Logger.close], so it must not need that thread. [Logger.close] returns by its timeout even when this hangs, and
