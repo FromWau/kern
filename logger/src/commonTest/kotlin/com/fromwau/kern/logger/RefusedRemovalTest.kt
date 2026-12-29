@@ -3,7 +3,6 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
-import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,11 +10,9 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -29,15 +26,7 @@ class RefusedRemovalTest {
     private val log = logger.tag("app")
     private val mayEnd = CompletableDeferred<Unit>()
 
-    private fun refusingDispatcher(): CoroutineDispatcher {
-        val behind = sinkDispatcher()
-        return object : CoroutineDispatcher() {
-            override fun dispatch(context: CoroutineContext, block: Runnable) {
-                if (isRefusing.value) error("no thread")
-                behind.dispatch(context, block)
-            }
-        }
-    }
+    private fun refusingDispatcher() = FailingDispatcher({ isRefusing.value }, { error("no thread") })
 
     @AfterTest
     fun cleanup() {

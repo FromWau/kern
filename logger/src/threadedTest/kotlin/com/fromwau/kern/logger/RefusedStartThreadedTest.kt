@@ -5,7 +5,6 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
-import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,11 +14,9 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlin.time.measureTime
 import kotlinx.atomicfu.atomic
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -42,15 +39,9 @@ class RefusedStartThreadedTest {
         logger.removeAll()
     }
 
-    private fun refusingDispatcher(): CoroutineDispatcher {
-        val behind = sinkDispatcher()
-        return object : CoroutineDispatcher() {
-            override fun dispatch(context: CoroutineContext, block: Runnable) {
-                if (!isRefusing.value) return behind.dispatch(context, block)
-                refusals.incrementAndGet()
-                error("no thread")
-            }
-        }
+    private fun refusingDispatcher() = FailingDispatcher({ isRefusing.value }) {
+        refusals.incrementAndGet()
+        error("no thread")
     }
 
     @OptIn(DelicateCoroutinesApi::class)

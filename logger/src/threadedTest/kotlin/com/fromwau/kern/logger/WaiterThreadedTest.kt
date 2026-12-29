@@ -149,15 +149,8 @@ class WaiterThreadedTest {
     @Test
     fun `a wait is over in time though a full heap ended its own thread halfway`() = test {
         val isFirst = atomic(true)
-        val behind = sinkDispatcher()
-        val waiter = Waiter {
-            object : CoroutineDispatcher() {
-                override fun dispatch(context: CoroutineContext, block: Runnable) {
-                    if (isFirst.compareAndSet(expect = true, update = false)) return
-                    behind.dispatch(context, block)
-                }
-            }
-        }
+        val dispatcher = FailingDispatcher({ isFirst.compareAndSet(expect = true, update = false) }, {})
+        val waiter = Waiter { dispatcher }
 
         val inTime = withTimeoutOrNull(5.seconds) { waiter.awaitEnded(never, inTime(50.milliseconds)) }
 
@@ -176,7 +169,7 @@ class WaiterThreadedTest {
     }
 
     @Test
-    fun `a wait whose end fails at first is ended all the same`() = test {
+    fun `a wait whose limit fails the first looks at it is ended all the same`() = test {
         listOf(Dispatchers.Default, Dispatchers.Unconfined).forEach { caller ->
             val limit = FailingAtFirst(inTime(50.milliseconds))
 

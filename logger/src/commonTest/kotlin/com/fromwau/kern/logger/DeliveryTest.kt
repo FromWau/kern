@@ -14,7 +14,7 @@ class DeliveryTest {
     private fun replaced(count: Int, first: Delivery): List<Delivery> {
         val all = mutableListOf(first)
         repeat(count) { index ->
-            val next = Delivery(LoggerConfig(emptyList()), emptyList())
+            val next = delivery()
             next.follow(all.last())
             all.last().retire(later) { ended += index }
             all += next
@@ -48,7 +48,7 @@ class DeliveryTest {
 
     @Test
     fun `what a config found no room for as it ended is done later and once`() {
-        val delivery = Delivery(LoggerConfig(emptyList()), emptyList())
+        val delivery = delivery()
         var tries = 0
 
         delivery.retire(TimeSource.Monotonic.markNow()) { if (++tries == 1) error("no room") }

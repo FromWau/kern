@@ -351,8 +351,9 @@ class ReadmeSnippetsTest {
     fun `a page that closes hands its warnings to a beacon and keeps those it had no room for`() = runTest {
         val sent = mutableListOf<String>()
         var room = 1
-        // Stands in for navigator.sendBeacon.
         fun isTooLarge(entry: LogEntry) = entry.message.length > 64 * 1024
+
+        // Stands in for navigator.sendBeacon.
         fun beacon(entry: LogEntry): Boolean = (room > 0 && !isTooLarge(entry)).also { hasRoom ->
             if (hasRoom) {
                 sent += entry.message

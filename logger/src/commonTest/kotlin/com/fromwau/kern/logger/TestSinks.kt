@@ -8,6 +8,7 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -17,6 +18,7 @@ import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.atomicfu.update
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -129,6 +131,15 @@ internal class BatchRecorder(
         onClose()
         return Ok(Unit)
     }
+}
+
+/** Fails or loses what is dispatched while told to, as a full stack or heap does. */
+internal class FailingDispatcher(private val isFailing: () -> Boolean, private val fail: () -> Unit) :
+    CoroutineDispatcher() {
+    private val behind = sinkDispatcher()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) =
+        if (isFailing()) fail() else behind.dispatch(context, block)
 }
 
 // What the sinks of each testLogger get, as Logger has no constructor that takes it.

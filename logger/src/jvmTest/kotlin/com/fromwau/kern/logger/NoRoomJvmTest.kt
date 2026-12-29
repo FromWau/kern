@@ -397,7 +397,6 @@ internal object ConfigureNoRoomProgram {
     }
 }
 
-/** What a full stack costs: the entry of a log call, counted, or the answer of a flush or close. */
 /** Uses [Log] first where there is no stack to make it, then with room, and prints whether that made one that works. */
 @OptIn(ExperimentalAtomicApi::class)
 internal object FirstUseNoRoomProgram {
@@ -456,6 +455,7 @@ internal object FirstUseNoRoomProgram {
     }
 }
 
+/** What a full stack costs: the entry of a log call, counted, or the answer of a flush or close. */
 class NoRoomJvmTest {
     private fun assertFine(vararg program: String) {
         val outputs =

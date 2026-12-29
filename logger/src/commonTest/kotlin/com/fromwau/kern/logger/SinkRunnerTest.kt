@@ -728,15 +728,6 @@ class SinkRunnerTest {
             if (isHeld.value) held.update { it + block } else behind.dispatch(context, block)
     }
 
-    /** Fails or loses what is dispatched while told to, as a full stack or heap does. */
-    private class FailingDispatcher(private val isFailing: () -> Boolean, private val fail: () -> Unit) :
-        CoroutineDispatcher() {
-        private val behind = sinkDispatcher()
-
-        override fun dispatch(context: CoroutineContext, block: Runnable) =
-            if (isFailing()) fail() else behind.dispatch(context, block)
-    }
-
     /** That [ask] alone gets an entry written whose wake failed as [fail] does. */
     private suspend fun assertWakes(fail: () -> Unit, ask: suspend RunnerUnderTest.() -> Unit) {
         val isFailing = atomic(false)
@@ -812,16 +803,7 @@ class SinkRunnerTest {
     @Test
     fun `health says why no worker starts until one does`() = runTest {
         val refusals = atomic(2)
-        val dispatchers = {
-            object : CoroutineDispatcher() {
-                private val behind = sinkDispatcher()
-
-                override fun dispatch(context: CoroutineContext, block: Runnable) {
-                    if (refusals.getAndDecrement() > 0) error("no thread")
-                    behind.dispatch(context, block)
-                }
-            }
-        }
+        val dispatchers = { FailingDispatcher({ refusals.getAndDecrement() > 0 }, { error("no thread") }) }
         val sink = Recorder()
         val test = RunnerUnderTest(sink, dispatchers = dispatchers)
 
