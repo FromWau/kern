@@ -42,7 +42,7 @@ private class HeldTasks {
     }
 
     fun release() {
-        // Each block belongs to a dispatcher of its own, and the last to be woken is the worker.
+        // Each block belongs to a dispatcher of its own.
         held.getAndSet(null)?.forEach { sinkDispatcher().dispatch(EmptyCoroutineContext, it) }
     }
 }
