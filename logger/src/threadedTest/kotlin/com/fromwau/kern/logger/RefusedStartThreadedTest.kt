@@ -17,6 +17,7 @@ import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -76,6 +77,39 @@ class RefusedStartThreadedTest {
         val _ = logger.addOrFail(sink)
 
         assertEndsInTime { logger.removeAll() }
+    }
+
+    @OptIn(DelicateCoroutinesApi::class)
+    @Test
+    fun `a collector may configure as a flush ends a hold and no worker can start`() = runTest {
+        // Of its own, as a cleanup would wait for ever where its threads wait for each other.
+        val held = testLogger(dispatchers = ::refusingDispatcher)
+        val installed = held.addOrFail(sink)
+        isRefusing.value = true
+        val isChanging = Gate()
+        val isTold = Gate()
+        val _ = GlobalScope.launch(Dispatchers.Unconfined) {
+            val _ = installed.health.first { it.failingSince != null }
+            isTold.open()
+            val _ = held.configure { it }
+        }
+        held.holdUntilConfigured()
+        held.tag("app").i { "held" }
+
+        val changing = GlobalScope.launch(Dispatchers.Default) {
+            val _ = held.configure { config ->
+                isChanging.open()
+                isTold.await()
+                config
+            }
+        }
+        eventually { isChanging.isOpen }
+        val flushing = GlobalScope.launch(Dispatchers.Default) { val _ = held.flush(200.milliseconds) }
+
+        eventually { flushing.isCompleted && changing.isCompleted }
+        assertTrue(isTold.isOpen, "health does not show the failed start")
+        isRefusing.value = false
+        held.removeAll()
     }
 
     @Test

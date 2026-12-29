@@ -340,13 +340,16 @@ internal class SinkBooks(
     val isStartFailing: Boolean
         get() = lock.withLock { failures.start != null }
 
-    /** Shows that no worker could be started because of [thrown], until [started]. */
-    fun startFailed(thrown: Throwable) = telling(upTo = News.HEALTH) {
+    /** Notes that no worker could be started because of [thrown], until [started]. For [tellHealth] to tell of. */
+    fun startFailed(thrown: Throwable) = lock.withLock {
         failures = failures.copy(
             start = FailedStart(SinkError.Dropped(Thrown(thrown)), failures.start?.since ?: now()),
         )
         news[News.HEALTH] = true
     }
+
+    /** Has [health] show what is new, which may run code of the app's. */
+    fun tellHealth() = telling(upTo = News.HEALTH) {}
 
     fun started() = telling(upTo = News.HEALTH) {
         if (failures.start != null) {

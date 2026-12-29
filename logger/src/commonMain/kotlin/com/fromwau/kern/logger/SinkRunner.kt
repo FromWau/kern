@@ -100,6 +100,11 @@ internal class SinkRunner(
     @Volatile
     private var isNewsOwed = false
 
+    // Whether held entries are offered, under the logger's lock, where no code of the app's may run. A plain field, as
+    // whoever sets it back may have no room for a call.
+    @Volatile
+    private var isReplaying = false
+
     /**
      * Whether a step is under way, a suspended send included: from before it asks until what came of it is published,
      * which may run code of the app's. A plain field is enough, as only [stepHere] reads it, where there is one thread.
@@ -159,6 +164,9 @@ internal class SinkRunner(
     /**
      * Queues [entry], or drops one as the sink's [DropPolicy] says when the queue is full, or [entry] itself once the
      * sink was removed. Returns a log call in line for room, for [awaitRoom] or [leaveLine]; null for any other.
+     *
+     * @param mayWait false for a held entry, offered under the logger's lock by a flush or close. That is to ask this
+     *   runner next, which tells of what came of the offer.
      */
     fun offer(
         entry: LogEntry,
@@ -175,8 +183,10 @@ internal class SinkRunner(
                 return null
             },
         )
+        if (!mayWait) isReplaying = true
         // The entry is in the books, and the next call wakes.
         orWithoutRoom(call = { follow(offered) }, failed = { isWakeLost = true })
+        if (!mayWait) isReplaying = false
         return offered as? Offered.Waiting
     }
 
@@ -519,6 +529,8 @@ internal class SinkRunner(
         } catch (e: Throwable) {
             next.job.cancel()
             books.startFailed(e)
+            // Looked at after it is noted: where the replay still runs, the flush or close that follows finds it.
+            if (!isReplaying) books.tellHealth()
         }
         last?.worker?.end()
     }
