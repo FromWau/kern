@@ -67,8 +67,10 @@ class FileRotationJvmTest {
         val torn: Int,
     ) {
         /** What a close that wrote everything else returns: every drop, reported as lost. */
-        fun closedReportingEveryDrop(): EmptyResult<CloseError> =
-            if (dropped == 0L) Ok(Unit) else Err(CloseError(mapOf(installed.name to listOf(SinkError.Lost(dropped)))))
+        fun closedReportingEveryDrop(): EmptyResult<CloseError> {
+            if (dropped == 0L) return Ok(Unit)
+            return Err(CloseError.Failed(mapOf(installed.name to listOf(SinkError.Lost(dropped)))))
+        }
     }
 
     private fun rotate(capacity: Int, threads: Int = 4, perThread: Int = 40_000): Run {

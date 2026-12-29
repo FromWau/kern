@@ -12,7 +12,6 @@ import com.fromwau.kern.logger.Logger
 import com.fromwau.kern.logger.LoggerConfig
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkFailure
-import com.fromwau.kern.logger.reportFailuresTo
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
@@ -52,8 +51,7 @@ internal fun lineBytes(
  * removing its sinks, so nothing writes once a test has cleaned up.
  */
 internal fun testLogger(): Logger = Logger().also { logger ->
-    logger.reportFailuresTo {}
-    logger.configure { LoggerConfig(emptyList()) }.assertSuccess()
+    logger.configure { LoggerConfig(emptyList(), onReport = {}) }.assertSuccess()
 }
 
 /** Adds [sink] with [config] at the end of the configured list and returns its handle. */

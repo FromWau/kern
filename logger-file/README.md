@@ -25,7 +25,7 @@ fun main() {
         .onError { error -> println("logging to the console only: $error") }
 
     Log.tag("App").i("version" to "1.2.0") { "started" }   // one JSON line in app.log, and one in the platform's log
-    Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+    Log.close().onError { error -> println("log entries lost: $error") }
 }
 ```
 
@@ -76,7 +76,7 @@ val file = FileSink(state, "app.log", format = LogFormat.JSON)
 Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(file)) }
     .onError { error -> Log.tag("App").w(error) { "logging to the console only" } }
 // at exit:
-Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+Log.close().onError { error -> println("log entries lost: $error") }
 state.close()
 ```
 
@@ -309,7 +309,7 @@ Writing them again can fail, as any write can. That is a failure of the sink lik
 - `health` shows it in `failingSince` and `lastError`.
 - The first failure goes to standard error.
 - The next attempt tries the lines again.
-- A close that cannot write them counts them as dropped, so `Log.close()` returns a `CloseError` naming the sink,
+- A close that cannot write them counts them as dropped, so `Log.close()` returns a `CloseError.Failed` naming the sink,
   with that `FileError` in `SinkError.Dropped`, then `SinkError.Lost` with how many lines it dropped.
 
 ## Platform notes
@@ -320,10 +320,6 @@ Writing them again can fail, as any write can. That is a failure of the sink lik
 `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access: ALL-UNNAMED` in an executable jar's manifest.
 Without it the JDK prints a warning on the first use. On a JDK told to deny it, every write fails with
 `FileError.Unsupported`.
-
-**The first `FileSink` of a JVM process takes 0.3 to 0.4 s**, and up to 1 s on a single processor. It loads all that any
-`FileSink` needs, so that a full heap cannot break it later. Make it at the start of your app, not when the first line
-is due.
 
 **A file size limit ends a native process.** Under `ulimit -f` or systemd's `LimitFSIZE=`, the write that crosses
 the limit ends the process with `SIGXFSZ`. Ignore `SIGXFSZ` at the start of `main` to avoid that, with

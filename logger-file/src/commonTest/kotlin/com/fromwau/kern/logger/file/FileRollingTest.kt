@@ -27,7 +27,6 @@ import com.fromwau.kern.logger.LoggerReport
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.SinkHealth
-import com.fromwau.kern.logger.reportFailuresTo
 import com.fromwau.kern.logger.test.RecordingSink
 import com.fromwau.kern.logger.withRenderingReportsTo
 import com.fromwau.kern.path.Path
@@ -257,7 +256,7 @@ class FileRollingTest {
     @Test
     fun `in a logger a failed roll is reported under the name of the sink and fails no entry`() {
         val logger = testLogger()
-        logger.reportFailuresTo { reports += it }
+        logger.configure { it.copy(onReport = { report -> reports += report.text }) }.assertSuccess()
         val sink = FileSink(file, name = "file", rolling = Rolling(maxBytes = line.toLong(), keep = 1))
             .onMoves { _, _ -> failed }
         val installed = logger.addOrFail(sink)
@@ -268,7 +267,7 @@ class FileRollingTest {
         assertEquals(listOf(listOf(1, 2, 3)), messages())
         assertEquals(SinkHealth(), installed.health.value)
         assertEquals(
-            listOf("kern.logger: sink \"file\" $NOT_ROLLED: $failed"),
+            listOf("kern.logger: sink \"file\" $NOT_ROLLED: ${"$failed".escapeControls()}"),
             reports,
         )
     }

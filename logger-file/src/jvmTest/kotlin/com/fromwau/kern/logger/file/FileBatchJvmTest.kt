@@ -137,9 +137,11 @@ class FileBatchJvmTest {
         }
 
         val installed = logger.sinks.value.single()
-        assertEquals(Err(FlushError.Lost(mapOf(installed.name to 5L), emptyMap())), logger.flush())
+        val dropped = SinkError.Lost(5, SinkError.Dropped(noSpace))
+        val lost = Err(FlushError.Lost(mapOf(installed.name to dropped), emptyMap()))
+        assertEquals(lost, logger.flush())
         logger.tag("app").i { "after" }
-        assertEquals(Ok(Flushed.FullyWritten), logger.flush())
+        assertEquals(lost, logger.flush())
 
         val messages = file.messages()
         assertEquals("first", messages.first())

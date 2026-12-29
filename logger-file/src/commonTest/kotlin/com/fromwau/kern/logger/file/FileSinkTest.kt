@@ -259,10 +259,10 @@ class FileSinkTest {
         logger.tag("app").i { "after" }
         val flushed = logger.flush()
 
-        assertEquals(Err(FlushError.Lost(mapOf(installed.name to 2L), emptyMap())), flushed)
+        assertEquals(Err(FlushError.Lost(mapOf(installed.name to SinkError.Lost(2)), emptyMap())), flushed)
         assertEquals(listOf("line 3", "line 4", "line 5", "after"), file.messages())
         assertEquals(2, installed.health.value.dropped)
-        assertEquals(Err(CloseError(mapOf(installed.name to listOf(SinkError.Lost(2))))), logger.close())
+        assertEquals(Err(CloseError.Failed(mapOf(installed.name to listOf(SinkError.Lost(2))))), logger.close())
         assertContains(file.messages().last(), "dropped 2 entries")
     }
 
@@ -279,7 +279,7 @@ class FileSinkTest {
         SystemFileSystem.delete(file.io)
         time += FILE_CHECK_INTERVAL
         logger.tag("app").i { "after" }
-        assertEquals(Err(CloseError(mapOf(installed.name to listOf(SinkError.Lost(2))))), logger.close())
+        assertEquals(Err(CloseError.Failed(mapOf(installed.name to listOf(SinkError.Lost(2))))), logger.close())
 
         assertEquals(2, installed.health.value.dropped)
         val messages = file.messages()
@@ -322,7 +322,8 @@ class FileSinkTest {
         val closed = installed.close()
 
         val refused = SinkError.Dropped(refusal)
-        assertEquals(Err(CloseError(mapOf(installed.name to listOf(refused, SinkError.Lost(2))))), closed)
+        val errors = listOf(refused, SinkError.Lost(2, refused))
+        assertEquals(Err(CloseError.Failed(mapOf(installed.name to errors))), closed)
         assertEquals(2, installed.health.value.dropped)
         assertEquals(refused, installed.health.value.lastError)
         assertNotNull(installed.health.value.failingSince)
@@ -375,7 +376,8 @@ class FileSinkTest {
         val closed = logger.close()
 
         val refused = SinkError.Dropped(refusal)
-        assertEquals(Err(CloseError(mapOf(installed.name to listOf(refused, SinkError.Lost(1))))), closed)
+        val errors = listOf(refused, SinkError.Lost(1, refused))
+        assertEquals(Err(CloseError.Failed(mapOf(installed.name to errors))), closed)
         assertEquals(1, installed.health.value.dropped)
     }
 
@@ -489,7 +491,8 @@ class FileSinkTest {
 
         val directory = SinkError.Dropped(FileError.NotRegularFile(file, FileType.Directory))
         assertEquals(Ok(Flushed.StillQueued(mapOf(installed.name to Pending.GaveUp(1, directory)))), flushed)
-        assertEquals(Err(CloseError(mapOf(installed.name to listOf(SinkError.TimedOut(1))))), closed)
+        val errors = listOf(SinkError.TimedOut(1), SinkError.Lost(1, directory))
+        assertEquals(Err(CloseError.Failed(mapOf(installed.name to errors))), closed)
         assertTrue(flushTook < 2.seconds, "flush took $flushTook")
         assertTrue(closeTook in 300.milliseconds..<2.seconds, "close took $closeTook")
         assertEquals(1, installed.health.value.dropped)
@@ -505,7 +508,8 @@ class FileSinkTest {
         (val closed = value, val took = duration) = TimeSource.Monotonic.measureTimedValue { logger.close(5.seconds) }
 
         val directory = SinkError.Dropped(FileError.NotRegularFile(file, FileType.Directory))
-        assertEquals(Err(CloseError(mapOf(installed.name to listOf(directory, SinkError.Lost(1))))), closed)
+        val errors = listOf(directory, SinkError.Lost(1, directory))
+        assertEquals(Err(CloseError.Failed(mapOf(installed.name to errors))), closed)
         assertTrue(took < 2.seconds, "close took $took")
         assertEquals(1, installed.health.value.dropped)
     }

@@ -4,6 +4,7 @@ import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.fileSize
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writer
+import com.fromwau.kern.logger.CloseError
 import com.fromwau.kern.logger.ConfigError
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.DropPolicy
@@ -58,7 +59,7 @@ class ReadmeSnippetsJvmTest {
             .onError { error -> println("logging to the console only: $error") }
 
         Log.tag("App").i("version" to "1.2.0") { "started" }
-        Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+        Log.close().onError { error -> println("log entries lost: $error") }
 
         assertEquals(emptyList<String>(), printed)
         val line = Path(dir, "app.log").lines().single()
@@ -75,7 +76,7 @@ class ReadmeSnippetsJvmTest {
         Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(file)) }
             .onError { error -> println("logging to the console only: $error") }
         Log.tag("App").i { "started" }
-        Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+        Log.close().onError { error -> println("log entries lost: $error") }
         state.close()
 
         assertEquals(emptyList<String>(), printed)
@@ -122,7 +123,7 @@ class ReadmeSnippetsJvmTest {
 
         fun closeLogs(): Boolean {
             val closed = Log.sinks.value.single { it.sink === file }.close(5.seconds)
-            val failed = Log.close(300.milliseconds).errorOrNull()?.errors.orEmpty()
+            val failed = (Log.close(300.milliseconds).errorOrNull() as? CloseError.Failed)?.errors.orEmpty()
             if (closed.isError() && console.name !in failed) println("the log file is not complete: $closed")
             return !closed.isError()
         }
