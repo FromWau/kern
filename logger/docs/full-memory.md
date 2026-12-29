@@ -68,9 +68,15 @@ of a new sink, throws one of these itself:
 
 **The JVM and Android, a full heap.** Prefer `flush` and `close` there, which block their thread and return by their
 timeout. `awaitFlushed` and `awaitClosed` suspend your coroutine, and on a full heap the coroutine library can fail to
-resume it. In the same way it can lose a `send` of a [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends) halfway.
-That sink then stays silent, with its entries in `queued`, and every `flush` and `close` says so in time. Remove it and
-add a new one.
+resume it.
+
+In the same way it can lose a `send` of a [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends):
+
+- Before your code in it runs, that is a failed write with the JVM's error. `onFailure` decides about the entries, and
+  the sink goes on.
+- Once your code in it has begun, the sink can stay silent, with its entries in `queued`. Every `flush` and `close` says
+  so in time. The logger does not send them again by itself, as the destination may have them. Remove the sink and add a
+  new one.
 
 **Kotlin/Native.** On a full stack the system ends the process, and no code of the program runs any more, the logger's
 neither. So give a thread that logs 128 KB of stack or more. Where the system gives the program no more memory, Kotlin's

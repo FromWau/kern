@@ -12,6 +12,7 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
+import kotlin.jvm.JvmField
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -403,11 +404,28 @@ internal class SinkRunner(
         @Volatile
         private var hasRun = false
 
+        /**
+         * One element: whether nothing resumes it after the piece that runs now, as the library lost what it waits for.
+         * Of that piece alone, and an array, as whoever sets it may have no room for a call.
+         */
+        @JvmField
+        val isLost = BooleanArray(1)
+
         // Lazy, so that of two threads that make one only one starts it.
         val job: Job = scope.launch(
             Watched(dispatchers()) + noting(scope.coroutineContext[CoroutineExceptionHandler]),
             CoroutineStart.LAZY,
-        ) { if (wakeUp()) work(this@Worker) }
+        ) {
+            val isLost = isLost
+            orWithoutRoom(
+                call = { if (wakeUp()) work(this@Worker) },
+                failed = { thrown ->
+                    // Its job may wait for a scope that was never made, and never say that it ended.
+                    isLost[0] = true
+                    throw thrown
+                },
+            )
+        }
 
         /** Whether nothing of it runs any more, or will. It is cancelled only once another has its place. */
         val isStopped: Boolean
@@ -496,6 +514,8 @@ internal class SinkRunner(
                     // app on Android.
                     died()
                 }
+                // Only now, as a send that fails to begin may as well return, and its worker goes on.
+                if (isLost[0]) broke()
             }
 
             override fun died() {
@@ -558,7 +578,7 @@ internal class SinkRunner(
                     var hasFailed = false
                     now.call.isMade[0] = true
                     val next = stepping {
-                        val report = calls.writeOrSend(now.call)
+                        val report = calls.writeOrSend(now.call, worker.isLost)
                         hasFailed = report is Action.Returned && report.result.isError()
                         tell(report)
                     }
@@ -568,7 +588,7 @@ internal class SinkRunner(
                 }
                 is Todo.Close -> {
                     now.call.isMade[0] = true
-                    stepping { tell(calls.closeOrSend(now.call)) }
+                    stepping { tell(calls.closeOrSend(now.call, worker.isLost)) }
                 }
                 Todo.Sleep -> if (worker.sleep(mark = null)) Todo.Ask else return
                 is Todo.SleepUntil -> if (worker.sleep(now.mark)) Todo.Ask else return
@@ -590,9 +610,10 @@ internal class SinkRunner(
     }
 
     /** Ends the call that the last worker died in, if it did, and returns what is left to do. */
-    private fun endBrokenCall(): Todo = books.endBrokenCall {
-        SinkError.Dropped(Thrown(IllegalStateException("the sink's worker stopped during the call")))
-    }
+    private fun endBrokenCall(): Todo = books.endBrokenCall(
+        failed = { error, thrown -> host.inside { host.failed(error, thrown) } },
+        error = { SinkError.Dropped(Thrown(IllegalStateException("the sink's worker stopped during the call"))) },
+    )
 
     // A flush or close on the calling thread, where no thread can wait.
 

@@ -2,6 +2,7 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.ResultError
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -69,11 +70,16 @@ internal class HostRecorder(private val onInside: () -> Unit = {}) : SinkHost {
     private fun tell(event: String) = told.update { it + event }
 }
 
-/** One [SinkRunner] with a logger that only records, and a scope that keeps what its coroutines died of. */
+/**
+ * One [SinkRunner] with a logger that only records, and a scope that keeps what its coroutines died of.
+ *
+ * @param context what the coroutines run in, given what they would run in.
+ */
 internal class RunnerUnderTest(
     sink: LogSink,
     transform: ((LogEntry) -> LogEntry?)? = null,
     val host: HostRecorder = HostRecorder(),
+    context: (CoroutineContext) -> CoroutineContext = { it },
     dispatchers: () -> CoroutineDispatcher = ::sinkDispatcher,
 ) {
     private val uncaught = atomic(emptyList<Throwable>())
@@ -83,7 +89,10 @@ internal class RunnerUnderTest(
         get() = uncaught.value
 
     private val scope = CoroutineScope(
-        SupervisorJob() + sinkDispatcher() + CoroutineExceptionHandler { _, thrown -> uncaught.update { it + thrown } },
+        context(
+            SupervisorJob() + sinkDispatcher() +
+                CoroutineExceptionHandler { _, thrown -> uncaught.update { it + thrown } },
+        ),
     )
 
     val runner = SinkRunner(

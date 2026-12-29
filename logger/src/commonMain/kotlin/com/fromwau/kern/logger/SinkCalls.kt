@@ -11,6 +11,7 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
+import kotlin.jvm.JvmField
 import kotlin.random.Random
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration.Companion.seconds
@@ -77,16 +78,20 @@ internal class SinkCalls(
     /** Makes [call]. Not for a sink that [isSuspending]. */
     fun write(call: Call.Write): Action = writing(call) { entries -> hand(call, entries) }
 
-    /** [write] for any sink. */
-    suspend fun writeOrSend(call: Call.Write): Action =
-        if (suspending == null) write(call) else writing(call) { entries -> send(suspending, call, entries) }
+    /** [write] for any sink. [isLost] is as in [send]. */
+    suspend fun writeOrSend(call: Call.Write, isLost: BooleanArray): Action =
+        if (suspending == null) write(call) else writing(call) { entries -> send(suspending, call, entries, isLost) }
 
     /** Makes [call]. Not for a sink that [isSuspending]. */
     fun close(call: Call.Close): Action.Returned = closing(call) { entry -> hand(call, listOf(entry)) }
 
-    /** [close] for any sink. */
-    suspend fun closeOrSend(call: Call.Close): Action.Returned =
-        if (suspending == null) close(call) else closing(call) { entry -> send(suspending, call, listOf(entry)) }
+    /** [close] for any sink. [isLost] is as in [send]. */
+    suspend fun closeOrSend(call: Call.Close, isLost: BooleanArray): Action.Returned =
+        if (suspending == null) {
+            close(call)
+        } else {
+            closing(call) { entry -> send(suspending, call, listOf(entry), isLost) }
+        }
 
     /** Closes a sink that was let go of in a write that is over. It was reported then, so its result is of no use. */
     fun closeLetGo() {
@@ -232,23 +237,55 @@ internal class SinkCalls(
             booleanArrayOf(call.isMade[0])
         }
 
-    private suspend fun send(sink: SuspendingSink, call: Call, entries: List<LogEntry>): SinkError? {
+    /**
+     * Has [sink] send [entries], a part of [call].
+     *
+     * @param isLost one element, set while the library has failed to begin the send, which never reached the sink. If
+     *   this suspends with it set, the scope around the send waits for it for ever, and this never returns.
+     */
+    private suspend fun send(
+        sink: SuspendingSink,
+        call: Call,
+        entries: List<LogEntry>,
+        isLost: BooleanArray,
+    ): SinkError? {
         if (!books.isCurrent(call)) return SinkError.ClosedAlready
         val config = configured.load().config
         val worker = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
         val answer = answerOf(call, entries)
+        val noted = call.thrown
+        val isMade = call.isMade
+        // The warning before a close comes first, so where that is lost the sink knows nothing of the close either.
+        val isMadeIfLost = call is Call.Write
         return answered(call, entries, answer) {
             // Not what withTimeoutOrNull returns, which is null too for a call that ends by itself after the time.
             var error: SinkError? = SinkError.Dropped(SendTimedOut(sink.timeout))
             val inside = InsideSink(worker) { block -> host.inside(block) }
-            // The time around the rest: where its timer cannot be had, a scope around it would wait for it for ever.
-            withTimeoutOrNull(sink.timeout) {
-                withContext(inside) {
-                    inside.around = coroutineContext[Job]
-                    val result = sink.send(entries, config)
-                    answer[0] = result
-                    error = result.errorOrNull().answerTo(entries)
+            try {
+                // Around the rest: where its timer cannot be had, a scope around it would wait for it for ever.
+                withTimeoutOrNull(sink.timeout) {
+                    orWithoutRoom(
+                        call = {
+                            withContext(inside) {
+                                inside.around = coroutineContext[Job]
+                                val result = sink.send(entries, config)
+                                answer[0] = result
+                                error = result.errorOrNull().answerTo(entries)
+                            }
+                        },
+                        failed = { thrown ->
+                            if (inside.around == null) {
+                                isLost[0] = true
+                                noted[0] = thrown
+                                isMade[0] = isMadeIfLost
+                            }
+                            throw thrown
+                        },
+                    )
                 }
+            } finally {
+                isLost[0] = false
+                isMade[0] = true
             }
             error
         }
@@ -369,6 +406,7 @@ internal class InsideSink(
 ) : CoroutineDispatcher() {
     /** The job of the worker's own scope around the sink's code; null until that runs. */
     @Volatile
+    @JvmField
     var around: Job? = null
 
     /** Whether [job] is the worker's own, and not of a coroutine the sink started, which it may go on without. */

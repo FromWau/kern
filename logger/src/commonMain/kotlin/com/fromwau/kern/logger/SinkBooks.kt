@@ -359,12 +359,15 @@ internal class SinkBooks(
     }
 
     /**
-     * Ends a call that nobody makes any more, as whoever did died in it, as failed with what the sink threw, or with
-     * [error] where that is not known, but for the entries the sink had answered for. Returns what is left to do,
-     * [Todo.Ask] for no such call, and once the call itself where it is not [Call.isMade]. Only for whoever makes the
-     * calls, while making none: anyone else could end one that has just begun.
+     * Ends a call that nobody makes any more, as whoever did died in it, as failed with what it threw, which [failed]
+     * then gets, or with [error] where that is not known, but for the entries the sink had answered for. Returns what
+     * is left to do, [Todo.Ask] for no such call, and once the call itself where it is not [Call.isMade]. Only for
+     * whoever makes the calls, while making none: anyone else could end one that has just begun.
      */
-    fun endBrokenCall(error: () -> SinkError.Dropped): Todo {
+    fun endBrokenCall(
+        failed: (error: SinkError, thrown: Throwable) -> Unit = { _, _ -> },
+        error: () -> SinkError.Dropped,
+    ): Todo {
         val call = lock.withLock {
             when (val phase = core.phase) {
                 is Phase.Calling -> phase.call
@@ -379,17 +382,19 @@ internal class SinkBooks(
                 is Call.Close -> Todo.Close(call)
             }
         }
-        val broken = (call.thrown[0] as? Throwable)?.let { SinkError.Dropped(Thrown(it)) } ?: error()
+        val thrown = call.thrown[0] as? Throwable
+        val broken = thrown?.let { SinkError.Dropped(Thrown(it)) } ?: error()
         val batch = (call as? Call.Write)?.batch
         val notTaken = batch?.notTaken()
-        val failed = when {
+        val failure = when {
             notTaken == null || notTaken.size == batch.size -> broken
             notTaken.isEmpty() -> null
             // None that it took may go out again.
             else -> SinkError.Rejected(broken.error, notTaken)
         }
-        val _ = answered(call, failed, hasTaken = failed != broken)
-        return tell(Action.Returned(call, if (failed == null) Ok(Unit) else Err(failed), spread = 0.0))
+        val isNew = answered(call, failure, hasTaken = failure != broken)
+        if (isNew && failure != null && thrown != null) failed(failure, thrown)
+        return tell(Action.Returned(call, if (failure == null) Ok(Unit) else Err(failure), spread = 0.0))
     }
 
     /** A wait that began, with what is left to do for it and the newest entry it is for. */
