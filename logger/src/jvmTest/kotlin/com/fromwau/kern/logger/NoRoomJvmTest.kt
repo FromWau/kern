@@ -308,7 +308,7 @@ internal object EarlyAnswerProgram {
     fun main(args: Array<String>) {
         val wait = WAIT_NANOS.nanoseconds
         fun ask(): String? {
-            val never = SinkWait(look = { null }, soFar = { "so far" })
+            val never = SinkWait(look = { _, _ -> null }, soFar = { "so far" })
             return Asked(never, TimeSource.Monotonic.markNow() + wait, waiter, { "here" }, { "so far" }).block()
         }
         repeat(3) { val _ = ask() }
