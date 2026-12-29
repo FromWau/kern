@@ -89,6 +89,10 @@ dependencies {
 - On the JVM, run your app with `--enable-native-access=ALL-UNNAMED`, or put `Enable-Native-Access: ALL-UNNAMED` in
   an executable jar's manifest. Without it the JDK prints a warning on first use. On a JDK that denies native access,
   or a glibc older than 2.28, every call answers `FileError.Unsupported` naming why.
+- In a [GraalVM Native Image](https://www.graalvm.org/latest/reference-manual/native-image/), GraalVM 25 or newer,
+  file calls work without a list of your own: the jar carries the metadata for the C functions `fs` calls. Pass
+  `--enable-native-access=ALL-UNNAMED` to `native-image`, or build with `-jar` from a jar with the manifest line above.
+  Without either, the image prints the same warning on first use.
 - For tests, [`fs-test`](../fs-test/README.md) makes a scratch folder and the links, modes and FIFOs a test sets up.
 
 ## Which do I use?
