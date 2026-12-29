@@ -8,6 +8,9 @@ Part of [`logger`](../README.md).
 at its first use, and a class whose loading finds the stack or the memory full can stay broken until the process ends.
 That holds for the classes of the logger, of its sinks and of every library. What has worked once is loaded.
 
+It helps on JS too, with a `flush` after that first line: Node.js and Chromium need much more stack for the first call
+of a function than for later ones, as they [compile it then](#where-the-logger-cannot-help).
+
 ## A log call
 
 A log call that finds the stack or the memory full drops its entry and returns, but for the rare cases further down:
@@ -77,8 +80,13 @@ then nothing is counted.
 throw the engine's error, a `RangeError` or Firefox's `InternalError`, also after that, from the code that Kotlin makes
 of a suspending function.
 
+On Node.js and in Chromium the first call of a function needs much more stack than later ones, as the engine compiles it
+then. So a first log call, `flush` or `close` that you make on a nearly full stack throws the engine's `RangeError` at
+you, and `flush` and `close` do not return `NoRoom`. The next call that has room works as usual.
+
 How often the engine refused a call before any code of the logger ran was measured on Node.js 26.2.0. Each call was
-made on a full stack, from one of the innermost 40 frames, where hardly anything has room. These numbers are
+made on a full stack, from one of the innermost 40 frames, where hardly anything has room. Each kind of call had run
+three times before with room. A first `close()` made there was refused by the engine every time. These numbers are
 measurements and no promise. Other versions and browsers were not measured.
 
 | call                                           | made | done | counted, or `NoRoom` | thrown by the engine |
