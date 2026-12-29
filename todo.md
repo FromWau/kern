@@ -706,6 +706,19 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
       `terminal` (isatty fallback) and `env` (`ForeignGetcwd`) make downcalls too, not reached on Linux there.
       Corrected by kotoml the same day: one entry was never traced and is dropped, so its list is exactly the 28 of
       klap's `ee260f6`. One list for kern to ship, not two.
+      **Shipped for `fs`** (2026-12-29): `fs-jvm` carries
+      `META-INF/native-image/com.fromwau.kern/fs-jvm/reachability-metadata.json`, 34 entries for the 44 C functions
+      it binds (the traced 28 and 6 of macOS). All bindings are one internal enum, `Downcall`, and
+      `NativeImageMetadataJvmTest` fails where the list and the code disagree or a binding is made outside it. An
+      image with only this metadata ran `fs`'s write and link programs on Linux x64 (GraalVM CE 25.6.5.1); macOS and
+      arm64 images not run. No `native-image.properties`: the flag is the app's to pass. klap and kotoml can drop
+      their lists and keep the flag.
+    - [ ] The same for the other modules that bind C calls: `exec` 20 functions, `socket` 16, `fs-coroutines` 8,
+      `env` 2 and `terminal` 1; the last two bind by reflection and need `reflection` entries too. `fs` starts
+      relative paths from `env`'s working directory, so a macOS image of an `fs` user meets `env`'s gap (it falls
+      back to `user.dir`; with `--exact-reachability-metadata` a missing entry may come as an uncaught `Error`).
+    - An unregistered call throws `org.graalvm.nativeimage.MissingForeignRegistrationError`, a `LinkageError`; the
+      code could tell it by class name without a GraalVM dependency. For the `NativeUnavailable` question below.
     - [ ] `NativeUnavailable` should tell a call that is not registered in an image apart from native access that is
       not enabled (asked by klap, 2026-12-29; to decide).
     - [ ] `env`: `ForeignGetcwd` builds its class names at run time, which an image cannot resolve, so `user.dir` answers.
