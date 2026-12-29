@@ -686,8 +686,20 @@ public class Logger {
      *   from this block is caught and logged with its stack trace, to standard error and to the sinks; the logger
      *   never throws. The entry is logged with `<message threw ...>` in its place and [throwable] as it was given.
      */
-    // Without default arguments: on JS what fills those in is a function of its own, outside of the catch.
-    public fun log(
+    // Inline, as what fills in the defaults of any other function is a function of its own, outside of the catch.
+    @Suppress("NOTHING_TO_INLINE")
+    public inline fun log(
+        tag: String,
+        level: LogLevel,
+        throwable: Throwable? = null,
+        error: ResultError? = null,
+        fields: Map<String, Any?> = emptyMap(),
+        at: Instant? = null,
+        noinline message: () -> String,
+    ): Unit = logWith(tag, level, throwable, error, fields, at, message)
+
+    @PublishedApi
+    internal fun logWith(
         tag: String,
         level: LogLevel,
         throwable: Throwable?,

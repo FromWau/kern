@@ -56,7 +56,7 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun v(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String) {
+    public fun v(throwable: Throwable?, vararg fields: Pair<String, Any?>, message: () -> String) {
         log(Severity.VERBOSE, throwable, fields = fields, message = message)
     }
 
@@ -86,7 +86,7 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun d(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String) {
+    public fun d(throwable: Throwable?, vararg fields: Pair<String, Any?>, message: () -> String) {
         log(Severity.DEBUG, throwable, fields = fields, message = message)
     }
 
@@ -116,7 +116,7 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun i(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String) {
+    public fun i(throwable: Throwable?, vararg fields: Pair<String, Any?>, message: () -> String) {
         log(Severity.INFO, throwable, fields = fields, message = message)
     }
 
@@ -146,7 +146,7 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun w(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String) {
+    public fun w(throwable: Throwable?, vararg fields: Pair<String, Any?>, message: () -> String) {
         log(Severity.WARN, throwable, fields = fields, message = message)
     }
 
@@ -176,7 +176,7 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun e(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String) {
+    public fun e(throwable: Throwable?, vararg fields: Pair<String, Any?>, message: () -> String) {
         log(Severity.ERROR, throwable, fields = fields, message = message)
     }
 
@@ -206,7 +206,7 @@ public class TaggedLogger internal constructor(
      * @param message built only when a configured sink takes the level. A throw from this block is caught and
      *   logged with its stack trace; the logger never throws.
      */
-    public fun wtf(throwable: Throwable? = null, vararg fields: Pair<String, Any?>, message: () -> String) {
+    public fun wtf(throwable: Throwable?, vararg fields: Pair<String, Any?>, message: () -> String) {
         log(Severity.WTF, throwable, fields = fields, message = message)
     }
 

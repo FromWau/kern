@@ -137,7 +137,7 @@ class DropPolicyThreadedTest {
             List(threads) { thread ->
                 launch {
                     repeat(perThread) { seq ->
-                        logger.logWith("t$thread", levels[seq % levels.size], fields = mapOf("seq" to seq)) { "entry" }
+                        logger.log("t$thread", levels[seq % levels.size], fields = mapOf("seq" to seq)) { "entry" }
                     }
                 }
             }.joinAll()

@@ -165,7 +165,7 @@ class InterruptedThreadJvmTest {
         val _ = logger.addOrFail(Recorder())
         val fields = unreadableFields { throw InterruptedException() }
 
-        logger.logWith("app", LogLevel.INFO, fields = fields) { "entry" }
+        logger.log("app", LogLevel.INFO, fields = fields) { "entry" }
 
         assertTrue(Thread.interrupted(), "the interrupt is lost")
     }
