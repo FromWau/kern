@@ -21,7 +21,7 @@ import kotlinx.coroutines.joinAll
 // Worked out at each use, as an initializer would first run after a failure, and a full heap can break it for good.
 private inline val FAILED_PAUSE: Duration get() = 10.milliseconds
 
-internal fun TimeMark.isBefore(other: TimeMark): Boolean = elapsedNow() > other.elapsedNow()
+private fun TimeMark.isBefore(other: TimeMark): Boolean = elapsedNow() > other.elapsedNow()
 
 /**
  * Ends the waits of every coroutine in a flush or close of one sink at their limits, on one thread that runs only

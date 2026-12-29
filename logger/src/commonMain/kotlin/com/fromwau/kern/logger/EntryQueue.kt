@@ -188,8 +188,8 @@ internal class EntryQueue(
     private var droppedFrom = distantFuture
     private var droppedTo = distantPast
 
-    /** Whether [takeDropped] has something to take, read without the lock since every write asks. */
-    val hasDropped = AtomicBoolean(false)
+    // Whether takeDropped has something to take, read without the lock since every write asks.
+    private val hasDropped = AtomicBoolean(false)
 
     /** The entries waiting and those taken but not yet settled. */
     val size: Int

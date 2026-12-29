@@ -94,6 +94,7 @@ internal class SinkBooks(
         val start: FailedStart? = null,
     )
 
+    // Numbers, as reading the entry of an enum is a call on JS, for which a full stack has no room.
     private object News {
         /** [health] does not show the latest. A write that changes nothing in it so makes no new one. */
         const val HEALTH = 0
@@ -118,7 +119,7 @@ internal class SinkBooks(
     /** Counts what a full queue dropped first, so that what is read is the latest, where there is room for that. */
     val health: StateFlow<SinkHealth>
         get() {
-            orWithoutRoom(call = { host.stepping { publishedHealth.update { currentHealth() } } }, failed = {})
+            orWithoutRoom(call = { host.stepping { publishedHealth.update { healthNow } } }, failed = {})
             return publishedHealth
         }
 
@@ -386,7 +387,7 @@ internal class SinkBooks(
     /** A wait that began, with what is left to do for it and the newest entry it is for. */
     class Begun<T : Any>(val wait: SinkWait<T>, val target: Long, val todo: Todo)
 
-    // Everything below runs under lock, but for currentHealth and what tells the host or updates a flow.
+    // Everything below runs under lock, but for what tells the host or updates a flow.
 
     /** Moves the sink on by [action]. What there is to tell of that is left for [announce]. */
     private fun step(action: Action): Todo {
@@ -591,11 +592,6 @@ internal class SinkBooks(
         )
     }
 
-    private fun currentHealth(): SinkHealth = lock.withLock {
-        countDropped()
-        madeHealth()
-    }
-
     /** Says what came of the actions told since this last ran, which may run code of the app's. */
     fun announce() = telling {}
 
@@ -638,7 +634,7 @@ internal class SinkBooks(
 
     // An update that another thread overtakes looks again, so neither flow goes back to something older.
     private fun tellOf(found: BooleanArray) {
-        found.telling(News.HEALTH) { host.stepping { publishedHealth.update { currentHealth() } } }
+        found.telling(News.HEALTH) { host.stepping { publishedHealth.update { healthNow } } }
         found.telling(News.STATE) { host.stepping { publishedState.update { lock.withLock { shown(core) } } } }
         found.telling(News.DROPS) { host.dropped() }
         found.telling(News.LOSS) { lock.withLock { lossToReport() }?.let(host::lost) }
