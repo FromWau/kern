@@ -6,10 +6,8 @@ import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.logger.LoggerConfig
 import com.fromwau.kern.logger.SinkConfig
-import com.fromwau.kern.logger.reportFailuresTo
 import com.fromwau.kern.logger.test.TestSink
 import com.fromwau.kern.result.assertSuccess
-import com.fromwau.kern.text.InternalKernApi
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.util.concurrent.CopyOnWriteArrayList
@@ -50,14 +48,14 @@ internal fun printedToStderr(block: () -> Unit): String {
 }
 
 /** What the global `Log` reports of its own failures in [block], which else goes to standard error. */
-@OptIn(InternalKernApi::class)
 internal fun reportsOf(block: () -> Unit): List<String> {
     val reports = CopyOnWriteArrayList<String>()
-    Log.reportFailuresTo { reports += it }
+    val before = Log.config.value.onReport
+    Log.configure { it.copy(onReport = { report -> reports += report.text }) }.assertSuccess()
     try {
         block()
     } finally {
-        Log.reportFailuresTo { System.err.println(it) }
+        Log.configure { it.copy(onReport = before) }.assertSuccess()
     }
     return reports
 }
