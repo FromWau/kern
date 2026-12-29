@@ -697,6 +697,13 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
       (`META-INF/native-image`), before 0.7.0 is released. klap's list, for the calls its read makes only:
       `example/graal-image/src/main/resources/META-INF/native-image/com.fromwau.kern/fs-jvm/reachability-metadata.json`
       (klap, local `dev`, `ee260f6`).
+      kotoml again (2026-12-29, GraalVM CE 25.6.5.1, kern 0.7.0 from Maven Local, Linux, not rerun here): its CLI needs
+      29 downcalls, klap's 14 read-only ones and 15 more that the tracing agent recorded over reads, `-i` writes (temp
+      and rename, hard link with backup, read-only folder), `~`, a missing file, a folder, a trailing slash,
+      permission denied and stdin; two of them are variadic. Its list, to start kern's own from:
+      `~/Projects/kotoml/graal-image/src/main/resources/META-INF/native-image/com.fromwau.kern/fs-jvm/`
+      (`reachability-metadata.json`, and `native-image.properties` with `--enable-native-access=ALL-UNNAMED`).
+      `terminal` (isatty fallback) and `env` (`ForeignGetcwd`) make downcalls too, not reached on Linux there.
     - [ ] `NativeUnavailable` should tell a call that is not registered in an image apart from native access that is
       not enabled (asked by klap, 2026-12-29; to decide).
     - [ ] `env`: `ForeignGetcwd` builds its class names at run time, which an image cannot resolve, so `user.dir` answers.
