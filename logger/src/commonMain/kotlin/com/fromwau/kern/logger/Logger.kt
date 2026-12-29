@@ -31,9 +31,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** How many entries [Logger.holdUntilConfigured] holds; past that the oldest give way. */
-private const val MAX_HELD = 1024
-
 /**
  * Sends each entry to the [LogSink]s in its [config]. A log call checks the levels, builds the message and queues the
  * entry for each sink that takes it, then returns. It never suspends, and never throws unless the stack or the memory
@@ -109,13 +106,9 @@ public class Logger {
     @Volatile
     private var unsettled: Change? = null
 
-    // The entries held, oldest first. Linked by plain fields, so that one is in or out in one step: an ArrayDeque that
-    // finds no room halfway is broken for good.
-    private var firstHeld: Held? = null
-    private var lastHeld: Held? = null
-    private var heldCount = 0
-    private var droppedFromThisHold = 0L
-    private var droppedFromHolds = 0L
+    private val held = HeldEntries(lock) { entry, sent ->
+        val _ = offer(entry, waits = null, sent, mayWait = false)
+    }
 
     /** Whether entries are held. A field, as every log call looks at it. Written under [lock]. */
     @JvmField
@@ -130,7 +123,6 @@ public class Logger {
 
     private val publishedConfig = MutableStateFlow(inForce.config)
     private val publishedSinks = MutableStateFlow(inForce.sinks)
-    private val publishedHeldDropped = MutableStateFlow(0L)
 
     /** The sinks the logger sends its entries to, each with the settings in force. Change it with [configure]. */
     public val config: StateFlow<LoggerConfig> = publishedConfig
@@ -139,7 +131,7 @@ public class Logger {
     public val sinks: StateFlow<List<InstalledSink>> = publishedSinks
 
     /** How many entries [holdUntilConfigured] dropped because more than 1024 were held at once. */
-    public val heldDropped: StateFlow<Long> = publishedHeldDropped
+    public val heldDropped: StateFlow<Long> = held.dropped
 
     init {
         // The JVM loads the class this looks for as it first looks, and a load that failed on a full stack fails for
@@ -988,59 +980,20 @@ public class Logger {
     internal fun hold(entry: LogEntry, sent: Sent): Boolean {
         val hasDropped = lock.withLock {
             if (!isHolding) return false
-            val isFull = heldCount == MAX_HELD
-            val fromThisHold = droppedFromThisHold + (if (isFull) 1 else 0)
-            val fromHolds = droppedFromHolds + (if (isFull) 1 else 0)
-            val added = Held(entry, sent.writer)
-            // Plain fields from here on, as nothing may fail once one of them has changed.
-            val last = lastHeld
-            if (last == null) firstHeld = added else last.next = added
-            lastHeld = added
-            if (isFull) firstHeld = firstHeld?.next else heldCount++
-            droppedFromThisHold = fromThisHold
-            droppedFromHolds = fromHolds
-            sent.next = SENT_TO_ALL
-            isFull
+            held.add(entry, sent)
         }
-        if (hasDropped) showHeldDropped()
+        if (hasDropped) held.showDropped()
         return true
     }
-
-    private fun showHeldDropped() = publishedHeldDropped.update { lock.withLock { droppedFromHolds } }
 
     private fun endHold() {
         lock.withLock {
             if (!isHolding) return
-            val none = 0L
-            val dropped = droppedFromThisHold
-            if (dropped > none) {
-                val message = "dropped the $dropped oldest held entries: more than $MAX_HELD were held"
-                replay(Held(internalEntry(LogLevel.WARN, message), writer = null))
-                droppedFromThisHold = none
-            }
-            // One by one, so where this breaks off the next flush or close goes on from there.
-            while (true) {
-                val first = firstHeld ?: break
-                replay(first)
-                firstHeld = first.next
-                heldCount--
-            }
-            lastHeld = null
+            held.replayAll()
             isHolding = false
         }
         // Again, as the call that dropped the last one may have had no room for it.
-        showHeldDropped()
-    }
-
-    /** [offer]s a held entry under [lock], where no call waits for room. Throws where no sink got it. */
-    private fun replay(held: Held) {
-        val sent = Sent(held.writer)
-        sent.offerHeld { val _ = offer(held.entry, waits = null, sent, mayWait = false) }
-    }
-
-    private class Held(val entry: LogEntry, val writer: InstalledSink?) {
-        /** The one held right after it. */
-        var next: Held? = null
+        held.showDropped()
     }
 
     /** What a config change does with one sink of the new list. */
