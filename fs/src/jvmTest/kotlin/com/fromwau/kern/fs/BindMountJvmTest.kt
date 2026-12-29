@@ -1,5 +1,7 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Result
@@ -34,6 +36,7 @@ class BindMountJvmTest {
 
     @Test
     fun `a write onto a bind-mounted file fails as Busy by rename and goes in place under Auto`() {
+        assumeTrue(hostOs == HostOs.Linux, "only Linux has unshare and bind mounts")
         assumeTrue(runToEnd(listOf("unshare", "-rm", "true")).code == 0, "no user and mount namespaces here")
         val source = (dir / "source").writeRaw("old")
         val mounted = (dir / "mounted").writeRaw("covered")

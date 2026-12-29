@@ -1,6 +1,8 @@
 package com.fromwau.kern.fs
 
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.NativeUnavailable
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Result
 import java.lang.foreign.Linker
@@ -11,7 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.junit.jupiter.api.Assumptions.assumeTrue
 
-// Runs only where the C library lacks statx, as glibc 2.26 in the release's libc matrix; skipped everywhere else.
+// Runs only where Linux's C library lacks statx, as glibc 2.26 in the release's libc matrix; skipped everywhere else.
 class OldLibcJvmTest {
     // java.nio, not kern: every kern file call answers Unsupported here.
     private val dir = Files.createTempDirectory("kern-old-libc")
@@ -23,6 +25,7 @@ class OldLibcJvmTest {
 
     @Test
     fun `a C library without statx answers Unsupported OldLibc for a read`() {
+        assumeTrue(hostOs == HostOs.Linux, "only Linux has statx")
         assumeTrue(Linker.nativeLinker().defaultLookup().find("statx").isEmpty, "this C library has statx")
         val file = dir.resolve("a.txt").apply { writeText("a") }
         val path = Path(file.toString())
