@@ -18,9 +18,10 @@ private const val LOOK_NANOS = 1_000_000_000L
 
 /**
  * Runs its tasks one at a time, in order, on a [SinkThread] that is free. Not a view of `Dispatchers.IO`: a log call
- * wakes a sink on whatever stack and heap its app has left, and where those end in the middle of a dispatch, the queue
- * of that pool stays broken for the whole app, with one of its threads spinning for ever. Here a dispatch is a few
- * swaps, and one that ends between two of them costs this dispatcher alone.
+ * wakes a sink on whatever stack its app has left, and where that ends in the middle of a dispatch, a slot of that
+ * pool's queue stays empty. Its threads spin on the slot until more tasks come, and then nothing queued there runs,
+ * for the whole app. A full heap can also end the pool thread a sink runs on. Here a dispatch is a few swaps, and one
+ * that ends between two of them costs this dispatcher alone.
  */
 private class SinkDispatcher : CoroutineDispatcher() {
     private class Task(val block: Runnable) {
