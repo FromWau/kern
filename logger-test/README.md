@@ -138,10 +138,10 @@ Under a flood a `TestSink` drops like any sink. Once 10,000 entries wait for it,
 of the least severe.
 Its name is its only parameter, so its capacity cannot be raised.
 
-The drop shows when the logger closes. `close()` returns a `CloseError` with `Lost(count)` under the sink's name.
+The drop shows when the logger closes. `close()` returns a `CloseError.Failed` with `Lost(count)` under the sink's name.
 
 ```kotlin
-logger.close().onError { failed -> fail("dropped under a flood: ${failed.errors["test"]}") }
+logger.close().onError { error -> fail("dropped under a flood: $error") }
 ```
 
 To keep every entry, you have two ways:
@@ -260,7 +260,8 @@ fun `a dropped upload is announced`() = runTest {
     assertEquals("kern.logger", warning.entry.tag)
     assertEquals(1L, warning.entry.fields["dropped"])
     assertEquals("accepted", accepted.entry.message)
-    assertEquals(Err(CloseError(mapOf("upload" to listOf(SinkError.Lost(1))))), logger.close())
+    val lost = SinkError.Lost(1, SinkError.Dropped(UploadError.Refused))
+    assertEquals(Err(CloseError.Failed(mapOf("upload" to listOf(lost)))), logger.close())
 }
 ```
 
