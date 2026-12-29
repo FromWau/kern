@@ -288,7 +288,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     at all is unchecked). The seam is `SinkTerms.dispatchers`, internal. Still open from B1: new threads inherit
     thread locals and priority; no bound on the peak of threads of
     waiting callers.
-  - [ ] **Open, cause unknown:** `DroppedFrameJvmTest` "the logger goes on after a full heap ended the report of a
+  - [ ] **Cause found on macOS (`aae7972d`), being fixed on `logger-frame`:** a slow runner and no hang: its wakes
+    still rose (19377, then 19558), as each of 24,000 parks of 20 microseconds took 5 to 11 ms. `DroppedFrameJvmTest` "the logger goes on after a full heap ended the report of a
     throwing block without its finally" timed out once on Windows CI (run 52502704553, JDK 25: one child not over
     after 90 s, 90.8 s against 42.8 s in the other task of the same job). Not reproduced here in 570 runs on JDK 17,
     21, 25 and 27, pinned to 2 cores and with Windows-like timers. Since `efb002c3` a late child prints its steps,
@@ -304,7 +305,7 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     without a timer. New tests from the review: `SinkRunnerSendTest` "a close whose time a warning took tells of the
     batch it then dropped", `NoRoomJvmTest` "a wait that a full stack cuts short has no answer" (the `isCutShort`
     check in `SinkWait.kt` was pinned by none). On `8794b802` iOS, tvOS, macosArm64 and Node.js on macOS are green;
-    the JVM job is still to be seen with these fixes, and failed there once more in `FullHeapJvmTest` (the 1 in 100).
+    the JVM job is green on `aae7972d` but for `DroppedFrameJvmTest` (below).
   - [x] `ThreadedTest` "every entry logged while the sink list changes..." did not end in 60 s on Windows native CI
     (`df530d7c`). Most likely the test's cost: its swapper had no bound, removed sinks piled up (721 open) and each
     swap waited behind them for `Logger.lock`; under load here one phase took 61 s, and no hang showed in about 3,900
@@ -347,8 +348,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     The other failure of this test, `main` out of memory in its own `join` loop (Linux arm64), is fixed (`cb087f1e`).
   - [x] `NoRoomOddJsTest` "an entry of a hold counts once however little stack the flush that ends it found" passed
     Mocha's 2 s on macOS CI (`9e9e5250`). `testLogger()` copied a map of every logger made so far; changed in place
-    (`5525f65c`), and the full stacks are split over more tests with the same stacks in total (`5ebb7dd4`). To be
-    seen on macOS.
+    (`5525f65c`), and the full stacks are split over more tests with the same stacks in total (`5ebb7dd4`).
+    Green on macOS on `aae7972d`.
   - [ ] A removal without time after a worker died reports `CLOSED`, not `FAILED` (counted, wrong cause).
   - [ ] Tests to add: branches of the step function not pinned (a batch taken during a call, a drop after an expired
     close, `Rejected` in a close); several threads out of room at once; S1 on Android; the `try` in `Waiter.resume`;
@@ -378,10 +379,10 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
 
 - [ ] `FileSinkLoadingJvmTest`: on macOS a `FileSink` loads classes after it was made, so a full heap could break it.
 - [ ] The other ten, all in `fs`, rested on Linux in the test itself. Changed 2026-12-29 (`9a61e8e1` to `c1b8add3`,
-  tests only, not yet seen on a Mac): six check their promise on macOS (descriptors found by `fstat`, sockets bound
+  tests only, all green on a Mac on `aae7972d`): six check their promise on macOS (descriptors found by `fstat`, sockets bound
   through a short link as macOS takes 104 bytes, `ReadOnly` for `/`, the config folder under a scratch `user.home`, a
   new test that shuts the folder after the JVM started), four are skipped there by `assumeTrue` (`unshare`, `statx`,
-  two names not in UTF-8). Least certain on a Mac: relative `fs` calls once a folder above is shut.
+  two names not in UTF-8).
   - [ ] Three tests still report a pass on macOS without checking (`return println(ONLY_UTF8_NAMES)` in
     `NonUtf8NameJvmTest` and `ReadmeSnippetsJvmTest`).
   - [ ] `env`: the `workingDirectory()` KDoc and `env/README.md` say that below a folder that may not be searched
