@@ -1,5 +1,3 @@
-@file:OptIn(ExperimentalAtomicApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
@@ -9,18 +7,14 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.getOrElse
 import kotlin.concurrent.Volatile
-import kotlin.concurrent.atomics.AtomicReference
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.jvm.JvmField
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -30,9 +24,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-/** How many entries [Logger.holdUntilConfigured] holds; past that the oldest give way. */
-private const val MAX_HELD = 1024
 
 /**
  * Sends each entry to the [LogSink]s in its [config]. A log call checks the levels, builds the message and queues the
@@ -96,10 +87,9 @@ public class Logger {
     // Guards the fields below. No code of the app's runs under it, or that code could block all logging.
     private val lock = Lock()
 
-    // Removed sinks that may still call their sink, or hold lines at Node.js, oldest removal first.
-    private var retiring = emptyList<InstalledSink>()
+    private val removedSinks = RemovedSinks(lock, scope) { isAnyBehind = true }
 
-    // Whether one of those may lack a task that could not be started, or unsettled found no room. A field, as every
+    // Whether a removed sink may lack a task that could not be started, or unsettled found no room. A field, as every
     // entry sent looks at it.
     @Volatile
     private var isAnyBehind = false
@@ -107,15 +97,11 @@ public class Logger {
     // The last change of the config, until all that follows from it is done. Set and cleared under lock. A log call, a
     // flush or a close looks at it only where isAnyBehind.
     @Volatile
-    private var unsettled: Change? = null
+    private var unsettled: RemovedSinks.Change? = null
 
-    // The entries held, oldest first. Linked by plain fields, so that one is in or out in one step: an ArrayDeque that
-    // finds no room halfway is broken for good.
-    private var firstHeld: Held? = null
-    private var lastHeld: Held? = null
-    private var heldCount = 0
-    private var droppedFromThisHold = 0L
-    private var droppedFromHolds = 0L
+    private val held = HeldEntries(lock) { entry, sent ->
+        val _ = offer(entry, waits = null, sent, mayWait = false)
+    }
 
     /** Whether entries are held. A field, as every log call looks at it. Written under [lock]. */
     @JvmField
@@ -130,7 +116,6 @@ public class Logger {
 
     private val publishedConfig = MutableStateFlow(inForce.config)
     private val publishedSinks = MutableStateFlow(inForce.sinks)
-    private val publishedHeldDropped = MutableStateFlow(0L)
 
     /** The sinks the logger sends its entries to, each with the settings in force. Change it with [configure]. */
     public val config: StateFlow<LoggerConfig> = publishedConfig
@@ -139,7 +124,7 @@ public class Logger {
     public val sinks: StateFlow<List<InstalledSink>> = publishedSinks
 
     /** How many entries [holdUntilConfigured] dropped because more than 1024 were held at once. */
-    public val heldDropped: StateFlow<Long> = publishedHeldDropped
+    public val heldDropped: StateFlow<Long> = held.dropped
 
     init {
         // The JVM loads the class this looks for as it first looks, and a load that failed on a full stack fails for
@@ -245,11 +230,11 @@ public class Logger {
             val name = inForce.sinks.firstOrNull { it.sink === sink }?.name ?: sink.name
             return Err(ConfigError.Invalid(name, "a tag needs a name in each part between dots, was \"$unnamed\""))
         }
-        val read = mutableListOf<Settings>()
+        val read = mutableListOf<SinkPlan.Settings>()
         while (true) {
             val current = inForce
             val planned = sinks.map { (val sink) ->
-                current.sinks.firstOrNull { it.sink === sink }?.let { Kept(it) }
+                current.sinks.firstOrNull { it.sink === sink }?.let { SinkPlan.Kept(it) }
                     ?: read.firstOrNull { it.sink === sink }
                     ?: settingsOf(sink).getOrElse { return Err(it) }.also { read += it }
             }
@@ -265,35 +250,35 @@ public class Logger {
     private fun apply(
         next: LoggerConfig,
         current: Delivery,
-        planned: List<Plan>,
+        planned: List<SinkPlan>,
         terms: SinkTerms,
         progress: Progress,
     ): Result<Unit, ConfigError> {
         // The next change has no place to note what is left of this one.
-        unsettled?.let { if (!retire(it)) return noRoomToConfigure }
+        unsettled?.let { if (!removedSinks.retire(it)) return noRoomToConfigure }
         val names = mutableSetOf<String>()
         planned.forEach { if (!names.add(it.name)) return Err(ConfigError.NameTaken(it.name)) }
         planned.forEach { plan ->
-            if (plan is Settings && isInUse(plan.sink)) return Err(ConfigError.StillInUse(plan.name))
+            if (plan is SinkPlan.Settings && removedSinks.isInUse(plan.sink)) {
+                return Err(ConfigError.StillInUse(plan.name))
+            }
         }
         val installed = planned.mapIndexed { index, plan ->
             when (plan) {
-                is Kept -> plan.installed
-                is Settings -> plan.install(next.sinks[index], this, scope, terms)
+                is SinkPlan.Kept -> plan.installed
+                is SinkPlan.Settings -> plan.install(next.sinks[index], this, scope, terms)
             }
         }
         val following = Delivery(next, installed)
-        val removed = current.sinks.filter { it !in installed }
-        val change = Change(current, removed, terms.retireTimeout)
+        val change = RemovedSinks.Change(current, current.sinks.filter { it !in installed }, terms.retireTimeout)
         // Of no effect while current is in force.
         following.follow(current)
         val noRoom = following.noRoom.cells
         val replacedCounts = current.noRoom
         installed.forEachIndexed { place, sink -> sink.runner.countIn(following.noRoom, place, replacedCounts) }
         lock.withLock {
-            val nowRetiring = retiring.filterNot { it.isOver } + removed
+            removedSinks.add(change.removed)
             // Plain fields from here on, as nothing may fail once one of them has changed.
-            retiring = nowRetiring
             unsettled = change
             inForce = following
             // After that, whose write has the counters seen whole by a log call that reads this without a lock.
@@ -309,8 +294,8 @@ public class Logger {
      * Has the sinks and the flows follow the config in force, of which [change] is the last. Every step looks at what
      * is in force now, so this may be done again, and by any thread.
      */
-    private fun settle(change: Change) {
-        var isDone = retire(change)
+    private fun settle(change: RemovedSinks.Change) {
+        var isDone = removedSinks.retire(change)
         orWithoutRoom(
             call = {
                 configureRunners()
@@ -337,74 +322,13 @@ public class Logger {
         } while (inForce !== current)
     }
 
-    /** Has the config that [change] replaced end, and its removed sinks with it. False where there is no room. */
-    private fun retire(change: Change): Boolean {
-        if (change.isRetired) return true
-        orWithoutRoom(
-            call = {
-                val replaced = change.replaced
-                change.removed.forEach { it.markRemoved() }
-                replaced.retire(change.endBy) {
-                    change.removed.forEach { it.remove(change.removedAt) }
-                    if (change.removed.any { it.runner.isBehind }) isAnyBehind = true
-                }
-                replaced.finish()
-                if (replaced.isFirstOfWaiting || replaced.isUnfinished) endLater(replaced)
-                change.isRetired = !replaced.isUnfinished
-            },
-            failed = {},
-        )
-        return change.isRetired
-    }
-
-    /** That a config took the place of [replaced], and [removed] are the sinks it does not have. */
-    private class Change(
-        val replaced: Delivery,
-        val removed: List<InstalledSink>,
-        retireTimeout: Duration,
-    ) {
-        val removedAt = TimeSource.Monotonic.markNow()
-        val endBy = removedAt + (removed.minOfOrNull { it.terms.retireTimeout } ?: retireTimeout)
-
-        /** Whether the end of [replaced] is certain. */
-        @Volatile
-        var isRetired = false
-    }
-
-    /** Whether a handle removed before may still call [sink], which allows only one call at a time. */
-    private fun isInUse(sink: LogSink): Boolean = lock.withLock { retiring.any { it.sink === sink && !it.isOver } }
-
-    /**
-     * Ends [first] and those that wait for it in time, though a log call that sends through one stands still, or ended
-     * without leaving it. One task for all of them, as thousands may wait for one call.
-     */
-    private fun endLater(first: Delivery) {
-        try {
-            // Not on the scope's own dispatcher, whose thread the reports need.
-            val _ = scope.launch(sinkDispatcher()) {
-                var list: Delivery? = first
-                while (list != null) {
-                    val by = list.endBy ?: return@launch
-                    waitInTask(list.ended, by)
-                    list.end()
-                    list.finish()
-                    list = list.next
-                }
-            }
-        } catch (_: Throwable) {
-            first.end()
-        }
-    }
-
     /** Does what a change of the config and the removal of a sink had no room for. */
     private fun catchUp() {
         isAnyBehind = false
         orWithoutRoom(
             call = {
                 unsettled?.let(::settle)
-                val behind = lock.withLock { retiring }.filter { it.runner.isBehind }
-                behind.forEach { it.runner.catchUp() }
-                if (behind.any { it.runner.isBehind }) isAnyBehind = true
+                if (removedSinks.catchUp()) isAnyBehind = true
             },
             failed = { isAnyBehind = true },
         )
@@ -418,8 +342,8 @@ public class Logger {
     /** Lets go of the removed sinks that are over, and of what was reported under names no sink has any more. */
     internal fun forgetOver() {
         val names = lock.withLock {
-            retiring = retiring.filterNot { it.isOver }
-            (inForce.sinks + retiring).mapTo(mutableSetOf()) { it.name }
+            removedSinks.forgetOver()
+            (inForce.sinks + removedSinks.all).mapTo(mutableSetOf()) { it.name }
         }
         reporter.forgetAllBut(names)
     }
@@ -655,9 +579,14 @@ public class Logger {
         return sinksToWaitFor().map { Asking(it, it.runner.close(by)) }
     }
 
+    /** When a call that waits this long, or not at all where it is negative, stops waiting. */
+    // In the class, as a file of its own would first load at a flush, which may find the stack full.
+    private fun Duration.fromNow(): TimeSource.Monotonic.ValueTimeMark =
+        TimeSource.Monotonic.markNow() + coerceAtLeast(Duration.ZERO)
+
     /** The configured sinks, and the removed ones that are not done. What a done one lost was reported then. */
     private fun sinksToWaitFor(): List<InstalledSink> = lock.withLock {
-        inForce.sinks + retiring.filter { !it.runner.isDead || it.heldByNode > 0 }
+        inForce.sinks + removedSinks.all.filter { !it.runner.isDead || it.heldByNode > 0 }
     }
 
     /** @param asked null where there was no room to ask. */
@@ -988,196 +917,19 @@ public class Logger {
     internal fun hold(entry: LogEntry, sent: Sent): Boolean {
         val hasDropped = lock.withLock {
             if (!isHolding) return false
-            val isFull = heldCount == MAX_HELD
-            val fromThisHold = droppedFromThisHold + (if (isFull) 1 else 0)
-            val fromHolds = droppedFromHolds + (if (isFull) 1 else 0)
-            val added = Held(entry, sent.writer)
-            // Plain fields from here on, as nothing may fail once one of them has changed.
-            val last = lastHeld
-            if (last == null) firstHeld = added else last.next = added
-            lastHeld = added
-            if (isFull) firstHeld = firstHeld?.next else heldCount++
-            droppedFromThisHold = fromThisHold
-            droppedFromHolds = fromHolds
-            sent.next = SENT_TO_ALL
-            isFull
+            held.add(entry, sent)
         }
-        if (hasDropped) showHeldDropped()
+        if (hasDropped) held.showDropped()
         return true
     }
-
-    private fun showHeldDropped() = publishedHeldDropped.update { lock.withLock { droppedFromHolds } }
 
     private fun endHold() {
         lock.withLock {
             if (!isHolding) return
-            val none = 0L
-            val dropped = droppedFromThisHold
-            if (dropped > none) {
-                val message = "dropped the $dropped oldest held entries: more than $MAX_HELD were held"
-                replay(Held(internalEntry(LogLevel.WARN, message), writer = null))
-                droppedFromThisHold = none
-            }
-            // One by one, so where this breaks off the next flush or close goes on from there.
-            while (true) {
-                val first = firstHeld ?: break
-                replay(first)
-                firstHeld = first.next
-                heldCount--
-            }
-            lastHeld = null
+            held.replayAll()
             isHolding = false
         }
         // Again, as the call that dropped the last one may have had no room for it.
-        showHeldDropped()
+        held.showDropped()
     }
-
-    /** [offer]s a held entry under [lock], where no call waits for room. Throws where no sink got it. */
-    private fun replay(held: Held) {
-        val sent = Sent(held.writer)
-        sent.offerHeld { val _ = offer(held.entry, waits = null, sent, mayWait = false) }
-    }
-
-    private class Held(val entry: LogEntry, val writer: InstalledSink?) {
-        /** The one held right after it. */
-        var next: Held? = null
-    }
-
-    /** What a config change does with one sink of the new list. */
-    private sealed interface Plan {
-        val name: String
-    }
-
-    /** A sink in both lists, which keeps its handle. */
-    private class Kept(val installed: InstalledSink) : Plan {
-        override val name: String
-            get() = installed.name
-    }
-
-    /** A new sink's properties, read once and checked. */
-    private class Settings(
-        val sink: LogSink,
-        override val name: String,
-        val onFailure: SinkFailure,
-        val capacity: Int,
-        val drop: DropPolicy,
-        val batch: Int,
-        val gather: Duration,
-        val sendTimeout: Duration,
-    ) : Plan {
-        fun install(
-            configured: ConfiguredSink,
-            owner: Logger,
-            scope: CoroutineScope,
-            terms: SinkTerms,
-        ) = InstalledSink(configured, owner, name, onFailure, capacity, drop, batch, gather, sendTimeout, scope, terms)
-    }
-
-    private fun settingsOf(sink: LogSink): Result<Settings, ConfigError> {
-        val name = sink.name
-        val batch = reading(name, "batch") {
-            when (sink) {
-                is SuspendingSink -> sink.batch
-                is BatchSink -> MAX_BATCH
-                else -> 1
-            }
-        }.getOrElse { return Err(it) }
-        val gather = reading(name, "gather") { (sink as? SuspendingSink)?.gather ?: Duration.ZERO }
-            .getOrElse { return Err(it) }
-        val sendTimeout = reading(name, "timeout") { (sink as? SuspendingSink)?.timeout ?: Duration.ZERO }
-            .getOrElse { return Err(it) }
-        val settings = Settings(sink, name, sink.onFailure, sink.capacity, sink.drop, batch, gather, sendTimeout)
-        if (settings.capacity < 1) {
-            return Err(ConfigError.Invalid(name, "capacity must be at least 1, was ${settings.capacity}"))
-        }
-        if (settings.onFailure.backoff.isNegative()) {
-            return Err(ConfigError.Invalid(name, "backoff must not be negative, was ${settings.onFailure.backoff}"))
-        }
-        val atMost = (settings.onFailure as? SinkFailure.Retry)?.atMost
-        if (atMost != null && atMost.isNegative()) {
-            return Err(ConfigError.Invalid(name, "atMost must not be negative, was $atMost"))
-        }
-        val wait = settings.drop as? DropPolicy.Wait
-        if (wait != null && (wait.max.isNegative() || wait.max.isInfinite())) {
-            return Err(ConfigError.Invalid(name, "the wait for room must be finite and not negative, was ${wait.max}"))
-        }
-        sink.refusalOf(sink)?.let { return Err(ConfigError.Invalid(name, it)) }
-        return Ok(settings)
-    }
-
-    /** What [read] gives, the property [what] of the sink [name], whose code is the app's. */
-    private inline fun <T : Any> reading(name: String, what: String, read: () -> T): Result<T, ConfigError> =
-        orWithoutRoom(
-            call = { Ok(read()) },
-            failed = { thrown ->
-                if (thrown.isNoRoom) throw thrown
-                Err(ConfigError.Invalid(name, "its $what threw ${thrown.className}"))
-            },
-        )
 }
-
-/**
- * What a logger gives a sink as it is added.
- *
- * @param retireTimeout how long it may still write once it is removed.
- * @param dropReportQuiet how long it must have dropped nothing before its next drop is reported again.
- * @param dispatchers makes what its worker and its deadlines run on.
- */
-internal class SinkTerms(
-    val retireTimeout: Duration = 5.seconds,
-    val dropReportQuiet: Duration = 1.minutes,
-    val dispatchers: () -> CoroutineDispatcher = ::sinkDispatcher,
-)
-
-/**
- * The process-wide logger, starting with one [PlatformSink]. Change its sinks with [Logger.configure].
- *
- * Use it once as your program starts, such as to configure it. Its first use throws when the stack or the memory is
- * full, and on the JVM a class that first loads just then can stay broken until the process ends.
- */
-public val Log: Logger
-    get() = (if (hasMadeLog) MakingLog.made.load() else null) ?: makeLog()
-
-// Read before [MakingLog], which would otherwise load on the stack of whoever first names [Log]. Without an
-// initializer: one that failed on a full stack or heap would break this file for good, and Log with it. Another thread
-// that sees this too late only comes by [makeLog].
-private var hasMadeLog = false
-
-/**
- * Makes [Log], outside any initializer, so that after a try that failed the next use makes another. No lock is held
- * meanwhile: of several threads that make one, the first to finish wins, and the others' is never used.
- */
-private fun makeLog(): Logger {
-    val made = Logger()
-    val _ = MakingLog.made.compareAndSet(null, made)
-    hasMadeLog = true
-    return MakingLog.made.load() ?: made
-}
-
-/** Apart from the file, which a failure to load this would break for good. */
-internal object MakingLog {
-    val made = AtomicReference<Logger?>(null)
-}
-
-internal val SinkFailure.backoff: Duration
-    get() = when (this) {
-        is SinkFailure.Drop -> backoff
-        is SinkFailure.Retry -> backoff
-    }
-
-/**
- * The pause before the next try, with [failures] in a row before the one it follows. With a limit it is shortened by a
- * quarter of [spread], a number from 0 to 1.
- */
-internal fun SinkFailure.Retry.pauseAfter(failures: Int, spread: Double): Duration {
-    if (atMost == null) return backoff
-    val doubled = backoff * (1 shl failures.coerceIn(0, MAX_DOUBLINGS))
-    return minOf(doubled, atMost) * (1 - spread / 4)
-}
-
-/** As often as one can double as an Int; a second is 34 years by then. */
-private const val MAX_DOUBLINGS = 30
-
-/** When a call that waits this long, or not at all where it is negative, stops waiting. */
-private fun Duration.fromNow(): TimeSource.Monotonic.ValueTimeMark =
-    TimeSource.Monotonic.markNow() + coerceAtLeast(Duration.ZERO)

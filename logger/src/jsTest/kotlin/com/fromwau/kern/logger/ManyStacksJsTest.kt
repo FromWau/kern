@@ -8,6 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 
 /** The engine's settings for the traces of errors. As the test runner has them, those of full stacks take seconds. */
@@ -64,6 +65,14 @@ class ManyStacksJsTest {
     fun cleanup() {
         traces.reset()
         logger.removeAll()
+    }
+
+    /** Runs [test] and waits for its sinks to end, which would otherwise hold up whichever test comes next. */
+    private fun thenEndSinks(test: suspend () -> Unit) = runTest {
+        test()
+        val installed = logger.sinks.value
+        logger.removeAll()
+        installed.forEach { sink -> val _ = sink.state.first { it is SinkState.Done } }
     }
 
     private object FullStack : Throwable() {
@@ -139,69 +148,99 @@ class ManyStacksJsTest {
 
     @Test
     fun `every log call to 2 sinks is written or counted once for each on the first third of stacks`() =
-        runTest { assertWrittenOrCounted(count = 2, stacks = FIRST_THIRD) }
+        thenEndSinks { assertWrittenOrCounted(count = 2, stacks = FIRST_THIRD) }
 
     @Test
     fun `every log call to 2 sinks is written or counted once for each on the second third of stacks`() =
-        runTest { assertWrittenOrCounted(count = 2, stacks = SECOND_THIRD) }
+        thenEndSinks { assertWrittenOrCounted(count = 2, stacks = SECOND_THIRD) }
 
     @Test
     fun `every log call to 2 sinks is written or counted once for each on the last third of stacks`() =
-        runTest { assertWrittenOrCounted(count = 2, stacks = LAST_THIRD) }
+        thenEndSinks { assertWrittenOrCounted(count = 2, stacks = LAST_THIRD) }
 
     @Test
     fun `every log call to 9 sinks is written or counted once for each on the first third of stacks`() =
-        runTest { assertWrittenOrCounted(count = 9, stacks = FIRST_THIRD) }
+        thenEndSinks { assertWrittenOrCounted(count = 9, stacks = FIRST_THIRD) }
 
     @Test
     fun `every log call to 9 sinks is written or counted once for each on the second third of stacks`() =
-        runTest { assertWrittenOrCounted(count = 9, stacks = SECOND_THIRD) }
+        thenEndSinks { assertWrittenOrCounted(count = 9, stacks = SECOND_THIRD) }
 
     @Test
     fun `every log call to 9 sinks is written or counted once for each on the last third of stacks`() =
-        runTest { assertWrittenOrCounted(count = 9, stacks = LAST_THIRD) }
+        thenEndSinks { assertWrittenOrCounted(count = 9, stacks = LAST_THIRD) }
 
     // In sixths, for the same reason.
 
     @Test
     fun `every log call to 17 sinks is written or counted once for each on stacks 0 to 24`() =
-        runTest { assertWrittenOrCounted(count = 17, stacks = 0..24) }
+        thenEndSinks { assertWrittenOrCounted(count = 17, stacks = 0..24) }
 
     @Test
     fun `every log call to 17 sinks is written or counted once for each on stacks 25 to 49`() =
-        runTest { assertWrittenOrCounted(count = 17, stacks = 25..49) }
+        thenEndSinks { assertWrittenOrCounted(count = 17, stacks = 25..49) }
 
     @Test
     fun `every log call to 17 sinks is written or counted once for each on stacks 50 to 74`() =
-        runTest { assertWrittenOrCounted(count = 17, stacks = 50..74) }
+        thenEndSinks { assertWrittenOrCounted(count = 17, stacks = 50..74) }
 
     @Test
     fun `every log call to 17 sinks is written or counted once for each on stacks 75 to 99`() =
-        runTest { assertWrittenOrCounted(count = 17, stacks = 75..99) }
+        thenEndSinks { assertWrittenOrCounted(count = 17, stacks = 75..99) }
 
     @Test
     fun `every log call to 17 sinks is written or counted once for each on stacks 100 to 124`() =
-        runTest { assertWrittenOrCounted(count = 17, stacks = 100..124) }
+        thenEndSinks { assertWrittenOrCounted(count = 17, stacks = 100..124) }
 
     @Test
     fun `every log call to 17 sinks is written or counted once for each on stacks 125 to 149`() =
-        runTest { assertWrittenOrCounted(count = 17, stacks = 125..149) }
+        thenEndSinks { assertWrittenOrCounted(count = 17, stacks = 125..149) }
 
     @Test
     fun `every log call to a full queue is written or counted once`() =
-        runTest { assertWrittenOrCounted(count = 2, capacity = 2) }
+        thenEndSinks { assertWrittenOrCounted(count = 2, capacity = 2) }
+
+    // In tenths, as what these calls leave to do takes Firefox and WebKit far longer than the calls.
 
     @Test
-    fun `no flush or close on a full stack has one with room refused after it on the first third of stacks`() =
-        runTest { assertNoneRefusedAfter(FIRST_THIRD) }
+    fun `no flush or close on a full stack has one with room refused after it on stacks 0 to 14`() =
+        thenEndSinks { assertNoneRefusedAfter(0..14) }
 
     @Test
-    fun `no flush or close on a full stack has one with room refused after it on the second third of stacks`() =
-        runTest { assertNoneRefusedAfter(SECOND_THIRD) }
+    fun `no flush or close on a full stack has one with room refused after it on stacks 15 to 29`() =
+        thenEndSinks { assertNoneRefusedAfter(15..29) }
 
     @Test
-    fun `no flush or close on a full stack has one with room refused after it on the last third of stacks`() =
-        runTest { assertNoneRefusedAfter(LAST_THIRD) }
+    fun `no flush or close on a full stack has one with room refused after it on stacks 30 to 44`() =
+        thenEndSinks { assertNoneRefusedAfter(30..44) }
+
+    @Test
+    fun `no flush or close on a full stack has one with room refused after it on stacks 45 to 59`() =
+        thenEndSinks { assertNoneRefusedAfter(45..59) }
+
+    @Test
+    fun `no flush or close on a full stack has one with room refused after it on stacks 60 to 74`() =
+        thenEndSinks { assertNoneRefusedAfter(60..74) }
+
+    @Test
+    fun `no flush or close on a full stack has one with room refused after it on stacks 75 to 89`() =
+        thenEndSinks { assertNoneRefusedAfter(75..89) }
+
+    @Test
+    fun `no flush or close on a full stack has one with room refused after it on stacks 90 to 104`() =
+        thenEndSinks { assertNoneRefusedAfter(90..104) }
+
+    @Test
+    fun `no flush or close on a full stack has one with room refused after it on stacks 105 to 119`() =
+        thenEndSinks { assertNoneRefusedAfter(105..119) }
+
+    @Test
+    fun `no flush or close on a full stack has one with room refused after it on stacks 120 to 134`() =
+        thenEndSinks { assertNoneRefusedAfter(120..134) }
+
+    @Test
+    fun `no flush or close on a full stack has one with room refused after it on stacks 135 to 149`() =
+        thenEndSinks { assertNoneRefusedAfter(135..149) }
 
     /** That a flush with room is not refused after flushes and closes on each of the full [stacks]. */
     private fun assertNoneRefusedAfter(stacks: IntRange) {

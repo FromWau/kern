@@ -483,8 +483,8 @@ internal object FirstUseNoRoomProgram {
         // Loads the classes, as one that first loads on a full stack can stay broken.
         val _ = Logger().configure { LoggerConfig(emptyList()) }
         val _ = MakingLog.made.load()
-        val retry: SinkFailure = SinkFailure.Retry()
-        val _ = retry.backoff
+        // The file of Log, without a use of it.
+        val _ = Class.forName("com.fromwau.kern.logger.LogKt")
 
         val deep = Thread(null, { val _ = fill() }, "deep", 300_000L)
         deep.start()

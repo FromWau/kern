@@ -42,8 +42,8 @@ internal object TurnDispatcher : CoroutineDispatcher() {
     }
 }
 
-/** Before any timer or input. */
-private fun runSoon(task: () -> Unit): Unit = js("queueMicrotask(() => task())")
+/** Before any timer or input, once nothing of the program runs any more. */
+internal fun runSoon(task: () -> Unit): Unit = js("queueMicrotask(() => task())")
 
 /** After whatever else is due. No timer on Node.js, where one takes a whole tick of the clock, 16 ms on Windows. */
 private fun runLater(task: () -> Unit): Unit = js(
