@@ -704,6 +704,8 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
       `~/Projects/kotoml/graal-image/src/main/resources/META-INF/native-image/com.fromwau.kern/fs-jvm/`
       (`reachability-metadata.json`, and `native-image.properties` with `--enable-native-access=ALL-UNNAMED`).
       `terminal` (isatty fallback) and `env` (`ForeignGetcwd`) make downcalls too, not reached on Linux there.
+      Corrected by kotoml the same day: one entry was never traced and is dropped, so its list is exactly the 28 of
+      klap's `ee260f6`. One list for kern to ship, not two.
     - [ ] `NativeUnavailable` should tell a call that is not registered in an image apart from native access that is
       not enabled (asked by klap, 2026-12-29; to decide).
     - [ ] `env`: `ForeignGetcwd` builds its class names at run time, which an image cannot resolve, so `user.dir` answers.
