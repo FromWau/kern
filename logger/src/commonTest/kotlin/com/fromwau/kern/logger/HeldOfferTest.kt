@@ -14,8 +14,8 @@ class HeldOfferTest {
         levels = TagLevels(takes.map { SinkConfig(if (it) LogLevel.INFO else LogLevel.ERROR) })
         val row = levels.of("app").noRoomRow(LogLevel.INFO.severity, writer = -1)
         sent.startWith(levels.noRoom.cells, row)
-        sent.at[Sent.At.FIRST_TAKER] = takes.indexOf(true)
-        sent.at[Sent.At.NEXT] = place
+        sent.firstTaker = takes.indexOf(true)
+        sent.next = place
         error("no room")
     }
 
@@ -31,7 +31,7 @@ class HeldOfferTest {
 
     @Test
     fun `it counts for no sink once all have it`() {
-        breakOffBefore(place = Sent.At.ALL, takes = listOf(true, true, true))
+        breakOffBefore(place = SENT_TO_ALL, takes = listOf(true, true, true))
 
         assertEquals(listOf(0, 0, 0), counted)
     }

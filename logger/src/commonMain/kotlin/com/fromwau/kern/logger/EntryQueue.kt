@@ -217,14 +217,14 @@ internal class EntryQueue(
      * Queues [entry], or drops one as [drop] says when the queue is full. Never blocks: under [DropPolicy.Wait] it may
      * return [Offered.Waiting], for [awaitRoom]. An entry [behindOwn], with an earlier one of the same log call in
      * line, always gets in line behind it; any other may get in line only where this thread and the caller's [mayWait]
-     * allow it. [next] is that of [Sent] and moves on once the entry is queued, in line or counted as dropped.
+     * allow it. The [Sent.next] of [sent] moves on once the entry is queued, in line or counted as dropped.
      */
-    fun offer(entry: LogEntry, behindOwn: Boolean = false, mayWait: Boolean = true, next: IntArray? = null): Offered {
+    fun offer(entry: LogEntry, behindOwn: Boolean = false, mayWait: Boolean = true, sent: Sent? = null): Offered {
         // Where this throws, for want of stack or memory, the entry is neither queued nor counted.
         val node = Node(entry)
         return lock.withLock {
             val offered = place(node, behindOwn, mayWait)
-            if (next != null) next[0]++
+            if (sent != null) sent.next++
             offered
         }
     }

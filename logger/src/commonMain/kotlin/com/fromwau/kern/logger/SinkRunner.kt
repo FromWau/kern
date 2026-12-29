@@ -163,14 +163,14 @@ internal class SinkRunner(
         entry: LogEntry,
         behindOwn: Boolean = false,
         mayWait: Boolean = true,
-        next: IntArray = IntArray(1),
+        sent: Sent = Sent(writer = null),
     ): Offered.Waiting? {
-        val before = next[0]
+        val before = sent.next
         val offered = orWithoutRoom(
-            call = { queue.offer(entry, behindOwn, mayWait, next) },
+            call = { queue.offer(entry, behindOwn, mayWait, sent) },
             failed = {
                 // Where next has moved on the queue has the entry, and only the wake is lost.
-                if (next[0] == before) noRoom[0] = noRoom[0] + 1 else isWakeLost = true
+                if (sent.next == before) noRoom[0] = noRoom[0] + 1 else isWakeLost = true
                 return null
             },
         )

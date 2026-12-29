@@ -796,8 +796,7 @@ public class Logger {
     ) {
         var counted: IntArray? = null
         var row = 0
-        var begun: Array<IntArray?>? = null
-        var reached: IntArray? = null
+        var begun: Sent? = null
         orWithoutRoom(
             call = {
                 val writer = currentWriter
@@ -806,19 +805,18 @@ public class Logger {
                 row = levels.noRoomRow(severity, current.placeOf(writer))
                 counted = current.noRoom.cells
                 val sent = Sent(writer)
-                begun = sent.cells
-                reached = sent.at
+                begun = sent
                 buildAndSend(tag, level, throwable, error, fields, copyFields, bound, at ?: now(), sent, message)
             },
             // The stack or the memory is full, which must not end the app. The entry counts for the sinks of the config
             // in force, unless it went to others already.
             failed = {
-                val known = begun?.get(0)
-                val next = reached?.get(Sent.At.NEXT) ?: 0
+                val sent = begun
+                val known = sent?.cells
                 val ofTag = counted
                 when {
-                    next == Sent.At.ALL -> Unit
-                    known != null -> countNoRoom(known, (reached?.get(Sent.At.ROW) ?: 0) + next)
+                    sent?.next == SENT_TO_ALL -> Unit
+                    sent != null && known != null -> countNoRoom(known, sent.row + sent.next)
                     ofTag != null && inForce === current -> countNoRoom(ofTag, row)
                     else -> countNoRoom(noRoomInForce[0], noRoomCell(severity))
                 }
@@ -942,7 +940,6 @@ public class Logger {
         sent: Sent,
         mayWait: Boolean = true,
     ): WaitsForRoom? {
-        val at = sent.at
         while (true) {
             val current = inForce
             val missedExits = current.missedExits
@@ -956,15 +953,15 @@ public class Logger {
                 sent.startWith(current.noRoom.cells, levels.noRoomRow(severity, current.placeOf(sent.writer)))
                 current.forEachTaking(severity, levels) { index, sink ->
                     if (sink !== sent.writer) {
-                        at[Sent.At.NEXT] = index
-                        if (at[Sent.At.FIRST_TAKER] > index) at[Sent.At.FIRST_TAKER] = index
+                        sent.next = index
+                        if (sent.firstTaker > index) sent.firstTaker = index
                         val isBehindOwn = all?.isWaitingFor(sink.runner) == true
-                        val waiting = sink.runner.offer(entry, isBehindOwn, mayWait, at)
-                        at[Sent.At.NEXT] = index + 1
+                        val waiting = sink.runner.offer(entry, isBehindOwn, mayWait, sent)
+                        sent.next = index + 1
                         if (waiting != null) all = (all ?: WaitsForRoom()).also { it.add(sink.runner, waiting) }
                     }
                 }
-                at[Sent.At.NEXT] = Sent.At.ALL
+                sent.next = SENT_TO_ALL
                 return all
             } finally {
                 orWithoutRoom(call = { current.exit() }, failed = { missedExits[0] = missedExits[0] + 1 })
@@ -974,7 +971,6 @@ public class Logger {
 
     /** Holds [entry] for every sink but the one that logged it, unless the hold ended meanwhile. */
     internal fun hold(entry: LogEntry, sent: Sent): Boolean {
-        val at = sent.at
         val hasDropped = lock.withLock {
             if (!isHolding) return false
             val isFull = heldCount == MAX_HELD
@@ -988,7 +984,7 @@ public class Logger {
             if (isFull) firstHeld = firstHeld?.next else heldCount++
             droppedFromThisHold = fromThisHold
             droppedFromHolds = fromHolds
-            at[Sent.At.NEXT] = Sent.At.ALL
+            sent.next = SENT_TO_ALL
             isFull
         }
         if (hasDropped) showHeldDropped()

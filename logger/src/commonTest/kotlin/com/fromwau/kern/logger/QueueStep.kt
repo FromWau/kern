@@ -17,7 +17,7 @@ internal enum class QueueStep(val drop: DropPolicy = DropPolicy.Newest) {
 internal class TriedStep(private val step: QueueStep) {
     private val queue = EntryQueue(capacity = 4, step.drop)
     private val offered = entry("e", LogLevel.ERROR)
-    private val next = IntArray(1)
+    private val sent = Sent(writer = null)
     private var drained = emptyList<LogEntry>()
     private val draining = CountLost { drained = it }
 
@@ -35,7 +35,7 @@ internal class TriedStep(private val step: QueueStep) {
             QueueStep.TAKE_ALL -> queue.take(limit = 4)
             QueueStep.TAKE_ONE -> queue.take(limit = 1)
             QueueStep.DRAIN -> queue.drain(draining)
-            QueueStep.REPLACE_OLDEST, QueueStep.REPLACE_LEAST_SEVERE -> queue.offer(offered, next = next)
+            QueueStep.REPLACE_OLDEST, QueueStep.REPLACE_LEAST_SEVERE -> queue.offer(offered, sent = sent)
         }
     }
 
@@ -50,7 +50,7 @@ internal class TriedStep(private val step: QueueStep) {
         val messages = (inHand + left).map { it.message }
 
         // The one offered is not counted here where it was not queued: its log call does that.
-        val isQueued = next.single() == 1
+        val isQueued = sent.next == 1
         val expected = listOf("a", "b", "c", "d").drop(dropped.toInt()) + listOfNotNull("e".takeIf { isQueued })
         assertEquals(expected, messages, "$step, $tried: $dropped dropped")
         assertTrue(dropped <= 1 && (!isQueued || dropped == 1L), "$step, $tried: $dropped dropped")

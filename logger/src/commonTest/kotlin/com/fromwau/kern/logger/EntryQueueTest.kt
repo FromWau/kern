@@ -54,12 +54,12 @@ class EntryQueueTest {
     @Test
     fun `a log call knows that its entry is queued or counted as dropped`() {
         val queue = queue(DropPolicy.LeastSevere, "a", "b")
-        val next = IntArray(1)
+        val sent = Sent(writer = null)
 
-        assertEquals(Offered.Outcome.DroppedFirst, queue.offer(entry("c", LogLevel.DEBUG), next = next))
-        assertEquals(1, next.single())
-        assertEquals(Offered.Outcome.Dropped, queue.offer(entry("d", LogLevel.ERROR), next = next))
-        assertEquals(2, next.single())
+        assertEquals(Offered.Outcome.DroppedFirst, queue.offer(entry("c", LogLevel.DEBUG), sent = sent))
+        assertEquals(1, sent.next)
+        assertEquals(Offered.Outcome.Dropped, queue.offer(entry("d", LogLevel.ERROR), sent = sent))
+        assertEquals(2, sent.next)
         assertEquals(listOf("b", "d"), queue.drained().messages())
     }
 }
