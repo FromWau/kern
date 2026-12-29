@@ -114,7 +114,7 @@ What `close` waits for:
 - A sink in a `Retry` backoff tries again at once.
 - A `Retry` write that fails while close waits is tried again after the sink's backoff. That goes on until it is
   written or the time runs out.
-- Entries logged after the call are not waited for. Those still queued when the time runs out are dropped as well.
+- Entries logged after the call are not waited for. They can be dropped with the others when the time runs out.
 
 With no time, as in `close(Duration.ZERO)`, it drops what is queued before it returns and starts no write of it:
 
