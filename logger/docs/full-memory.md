@@ -39,7 +39,8 @@ In these cases an error can reach you, and the entry may not be counted:
   `InternalError` in Firefox.
 - On a full heap the JVM can end a method that it has compiled without running its `catch` and `finally`. In rare cases
   that hits a log call, which then throws an `OutOfMemoryError` from inside the logger, and its entry may be neither
-  written nor counted. The logger goes on, and the next call that has room works as usual.
+  written nor counted. The logger goes on, and the next call that has room works as usual. Only an entry logged within
+  a second of that can stay queued until a further log call, `flush` or `close`.
 
 ## flush, close and configure
 
