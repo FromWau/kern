@@ -478,6 +478,7 @@ class ThreadedTest {
 
     @Test
     fun `close waits for a removed sink still draining and closes it once`() = runTest {
+        val logger = testLogger(retireTimeout = 10.seconds)
         val slow = Recorder(name = "slow", onWrite = { val _ = runBlockingOrNull { delay(100.milliseconds) } })
         val _ = logger.addOrFail(slow)
         repeat(3) { logger.tag("app").i { "entry $it" } }
