@@ -213,7 +213,7 @@ public class InstalledSink internal constructor(
         val isAsked = ask { error ->
             // Node.js would end the program with what this throws.
             try {
-                if (error != null) lostByNode(entry, SinkError.Dropped(error))
+                if (error != null) runner.lostAfterWrite(entry, SinkError.Dropped(error))
             } catch (_: Throwable) {
                 // No room to count or report it.
             } finally {
@@ -221,16 +221,6 @@ public class InstalledSink internal constructor(
             }
         }
         if (!isAsked) lines.answer()
-    }
-
-    private fun lostByNode(entry: LogEntry, error: SinkError) {
-        runner.lostAfterWrite(entry, error)
-        if (owner.reporter.isFirstDrop(name)) {
-            owner.reporter.lost(
-                name,
-                LossReport(LoggerReport.Loss.NotWritten(error), "lost lines it had taken: ${printed(error)}"),
-            )
-        }
     }
 
     /** Reports what [what] threw while this sink rendered an entry, unless this sink reported the same before. */
@@ -295,7 +285,7 @@ public class InstalledSink internal constructor(
 }
 
 /** What [error] says, which is code of the app's. */
-private fun printed(error: SinkError): String = try {
+internal fun printed(error: SinkError): String = try {
     "$error"
 } catch (e: Throwable) {
     "<error threw ${e.className}>"

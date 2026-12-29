@@ -3,6 +3,8 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
+import com.fromwau.kern.terminal.Stream
+import com.fromwau.kern.terminal.WriteError
 import com.fromwau.kern.test.support.eventually
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -164,6 +166,26 @@ class CalledFromSinkTest {
         }
 
         log.i { "fails" }
+
+        assertRefused("asking")
+    }
+
+    @Test
+    fun `from a report that Node could not write a line of the sink`() = runTest {
+        val installed = addBesideHolding(Recorder("asking"))
+        val _ = logger.configure { config ->
+            config.copy(
+                onReport = { report ->
+                    val loss = (report as? LoggerReport.EntriesLost)?.loss
+                    if (loss is LoggerReport.Loss.NotWritten) askAll(handleOf("other"))
+                },
+            )
+        }
+
+        installed.givenToNode(testEntry("one"), Stream.Out) { answer ->
+            answer(WriteError.BrokenPipe(Stream.Out))
+            true
+        }
 
         assertRefused("asking")
     }

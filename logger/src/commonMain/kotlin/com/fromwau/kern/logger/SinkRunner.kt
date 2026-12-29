@@ -281,7 +281,10 @@ internal class SinkRunner(
     }
 
     /** Counts [entry] as lost to [error] though its write went well, as Node.js tells of a line later. */
-    fun lostAfterWrite(entry: LogEntry, error: SinkError) = books.lostAfterWrite(entry, error)
+    fun lostAfterWrite(entry: LogEntry, error: SinkError) {
+        books.lostAfterWrite(entry, error)
+        host.lost(LossReport(LoggerReport.Loss.NotWritten(error), "lost lines it had taken: ${printed(error)}"))
+    }
 
     /** Reports what [source] threw for this sink, unless it threw one of that class before, for the same [key]. */
     fun threw(source: ThrowSource, message: String, thrown: Throwable, key: String = "") =

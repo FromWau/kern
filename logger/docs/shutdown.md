@@ -204,8 +204,7 @@ that sink, and does nothing: no sink is flushed or closed. That goes for all for
 included, when they are called:
 
 - from a sink's `write`, `close()` or `send`, or from [its function](sinks.md#a-function-for-a-sinks-entries),
-- from `onReport` for a report about that sink, other than the one that Node.js could not write its lines
-  (`Loss.NotWritten`),
+- from `onReport` for a report about that sink,
 - from a collector of that sink's `state` or `health` that its worker
   [resumes in place](failures.md#watching-a-sinks-health).
 
