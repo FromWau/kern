@@ -13,10 +13,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
-import kotlinx.atomicfu.update
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.first
@@ -144,12 +142,15 @@ internal class FailingDispatcher(private val isFailing: () -> Boolean, private v
         if (isFailing()) fail() else behind.dispatch(context, block)
 }
 
-// What the sinks of each testLogger get, as Logger has no constructor that takes it.
-private val termsOf = atomic(emptyMap<Logger, SinkTerms>())
+private val termsLock = reentrantLock()
+
+// What the sinks of each testLogger get, as Logger has no constructor that takes it. Changed in place, as a copy for
+// each logger takes longer with every one made before it.
+private val termsOf = mutableMapOf<Logger, SinkTerms>()
 
 /** [Logger.configure] that gives the sinks it adds what [testLogger] was asked for. */
 internal fun Logger.configureHere(transform: (LoggerConfig) -> LoggerConfig): Result<Unit, ConfigError> =
-    configureOn(termsOf.value[this] ?: SinkTerms(), transform)
+    configureOn(termsLock.withLock { termsOf[this] } ?: SinkTerms(), transform)
 
 /**
  * A logger with no sink, reporting its own failures into [reports] rather than standard error, for as long as its
@@ -162,7 +163,7 @@ internal fun testLogger(
     dropReportQuiet: Duration = 1.minutes,
     dispatchers: () -> CoroutineDispatcher = ::sinkDispatcher,
 ): Logger = Logger().also { logger ->
-    termsOf.update { it + (logger to SinkTerms(retireTimeout, dropReportQuiet, dispatchers)) }
+    termsLock.withLock { termsOf[logger] = SinkTerms(retireTimeout, dropReportQuiet, dispatchers) }
     // Sinks fail on their own workers, so two reports can arrive at once.
     val lock = reentrantLock()
     val initial = logger.sinks.value
