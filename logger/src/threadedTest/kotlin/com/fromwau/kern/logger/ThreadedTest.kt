@@ -43,10 +43,15 @@ import kotlinx.coroutines.yield
 /** Runs on real threads: each sink's worker, and Dispatchers.Default for the callers. */
 class ThreadedTest {
     private val logger = testLogger()
+    private val reports = Reports()
+
+    // Gives a removed sink longer than its tests wait, so that it loses nothing only because the machine is slow.
+    private val patientLogger = testLogger(reports, retireTimeout = 20.seconds)
 
     @AfterTest
     fun cleanup() {
         logger.removeAll()
+        patientLogger.removeAll()
     }
 
     /**
@@ -327,6 +332,7 @@ class ThreadedTest {
 
     @Test
     fun `many threads logging while sinks come and go lose nothing but what is counted as dropped`() = runTest {
+        val logger = patientLogger
         val threads = 8
         val perThread = 2_000
         val stable = Recorder("stable", capacity = 500)
@@ -372,6 +378,7 @@ class ThreadedTest {
 
     @Test
     fun `every entry logged while the sink list changes reaches exactly one of the old and new sinks`() = runTest {
+        val logger = patientLogger
         val threads = 4
         val perThread = 5_000
         // Room for every entry, so a sink that falls behind never drops one.
@@ -405,6 +412,7 @@ class ThreadedTest {
         }
         assertEquals(Ok(Flushed.FullyWritten), logger.awaitFlushed(10.seconds))
         eventually(10.seconds) { rounds.dropLast(1).all { it.closes == 1 } }
+        assertEquals(emptyList(), reports, "what a sink lost, as a flush tells of no sink that is closed for good")
 
         assertTrue(rounds.size > 10, "only ${rounds.size} rounds")
         repeat(threads) { thread ->
@@ -417,6 +425,7 @@ class ThreadedTest {
 
     @Test
     fun `configure returns while a removed slow sink is still draining`() = runTest {
+        val logger = patientLogger
         val release = Gate()
         val slow = Recorder(name = "slow", onWrite = { release.await() })
         val _ = logger.addOrFail(slow)
@@ -435,6 +444,7 @@ class ThreadedTest {
 
     @Test
     fun `flush waits for a removed sink still draining`() = runTest {
+        val logger = patientLogger
         val slow = Recorder(name = "slow", onWrite = { val _ = runBlockingOrNull { delay(100.milliseconds) } })
         val _ = logger.addOrFail(slow)
         repeat(3) { logger.tag("app").i { "entry $it" } }
@@ -464,6 +474,7 @@ class ThreadedTest {
 
     @Test
     fun `flush running out of time reports a removed sink still draining`() = runTest {
+        val logger = patientLogger
         val release = Gate()
         val slow = Recorder(name = "slow", onWrite = { release.await() })
         val installed = logger.addOrFail(slow)
