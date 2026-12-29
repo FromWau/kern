@@ -549,7 +549,7 @@ internal class SinkBooks(
     }
 
     private fun nameOf(call: Call): String = when (call) {
-        is Call.Close -> if (sends) "send" else "close"
+        is Call.Close -> if (sends && !call.isInClose[0]) "send" else "close"
         is Call.Write -> if (!call.batch.isTransformed) "transform" else if (sends) "send" else "write"
     }
 

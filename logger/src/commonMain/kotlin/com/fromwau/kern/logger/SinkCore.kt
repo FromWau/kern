@@ -87,6 +87,9 @@ internal sealed interface Call {
 
     class Close : Call {
         override val isMade: BooleanArray = BooleanArray(1)
+
+        /** One element: whether the sink's own close was called, and not only the write of a warning before it. */
+        val isInClose: BooleanArray = BooleanArray(1)
     }
 }
 

@@ -11,7 +11,7 @@ import kotlinx.atomicfu.update
 
 /**
  * Records the calls of the [SuspendingSink] it builds, each as the messages it was given. [onSend] runs in each call
- * and decides whether it fails; the first call is number one.
+ * and decides whether it fails; the first call is number one. [onClose] runs in each close.
  */
 internal class SendRecorder(
     name: String = "remote",
@@ -20,6 +20,7 @@ internal class SendRecorder(
     batch: Int = 256,
     gather: Duration = 1.minutes,
     timeout: Duration = 10.seconds,
+    private val onClose: () -> Unit = {},
     private val onSend: suspend (call: Int, entries: List<LogEntry>) -> SinkError? = { _, _ -> null },
 ) {
     private val begun = atomic(0)
@@ -37,9 +38,24 @@ internal class SendRecorder(
     val landed: List<String>
         get() = written.value.flatten().map { it.message }
 
-    val sink: LogSink = SuspendingSink(name, onFailure, capacity, batch = batch, gather = gather, timeout = timeout) {
-            entries, _ ->
-        send(entries)
+    private val closeCount = atomic(0)
+
+    /** Closes begun. */
+    val closes: Int
+        get() = closeCount.value
+
+    val sink: LogSink = Closing(
+        SuspendingSink(name, onFailure, capacity, batch = batch, gather = gather, timeout = timeout) { entries, _ ->
+            send(entries)
+        } as SuspendingSink,
+    )
+
+    private inner class Closing(sending: SuspendingSink) : SuspendingSink by sending {
+        override fun close(): EmptyResult<SinkError> {
+            val _ = closeCount.incrementAndGet()
+            onClose()
+            return Ok(Unit)
+        }
     }
 
     private suspend fun send(entries: List<LogEntry>): EmptyResult<SinkError> {

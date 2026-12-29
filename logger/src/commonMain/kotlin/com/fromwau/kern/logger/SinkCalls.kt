@@ -297,9 +297,11 @@ internal class SinkCalls(
     private fun closeSink(call: Call.Close): SinkError? {
         var thrown: Throwable? = null
         val isMade = call.isMade
+        val isInClose = call.isInClose
         val error = try {
             host.inside {
                 isMade[0] = true
+                isInClose[0] = true
                 sink.close().errorOrNull()
             }
         } catch (e: Throwable) {

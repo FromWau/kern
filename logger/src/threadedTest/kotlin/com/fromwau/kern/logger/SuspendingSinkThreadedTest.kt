@@ -103,6 +103,19 @@ class SuspendingSinkThreadedTest {
     }
 
     @Test
+    fun `a removed sink let go of in its own close is reported as hung in a close`() = runTest {
+        val reports = Reports()
+        val logger = testLogger(reports, retireTimeout = 200.milliseconds)
+        val remote = SendRecorder(timeout = 1.milliseconds, onClose = { release.await(20.seconds) })
+        val installed = logger.addOrFail(remote.sink)
+
+        logger.removeOrFail(remote.sink)
+
+        assertEquals<SinkState>(SinkState.Done.Abandoned, installed.state.first { it is SinkState.Done })
+        eventually { reports.any { "was let go of in a close that does not return" in it } }
+    }
+
+    @Test
     fun `every flush among threads that log cuts the gathering short and nothing is lost`() = runTest {
         val remote = SendRecorder(batch = 7)
         val _ = logger.addOrFail(remote.sink)
