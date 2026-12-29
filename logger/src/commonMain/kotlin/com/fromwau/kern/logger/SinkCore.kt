@@ -76,30 +76,27 @@ internal sealed interface Phase {
 }
 
 /** One call into the sink, known by its identity: a retry of the same batch is another call. */
-internal sealed interface Call {
+internal sealed class Call {
     /**
      * One element: whether the call counts as failed where it breaks off, and is not made again. A write from when a
      * worker begins to make it, or a flush or close on a full stack has handed the sink its batch. A close from when
      * the sink's own close is called, and not only the write of a warning before it.
      */
-    val isMade: BooleanArray
+    val isMade: BooleanArray = BooleanArray(1)
 
     /**
      * One element: what the last thing asked of the sink for this threw, noted before anything that may find no room.
      * Of any type, as code in JS can throw what is no [Throwable].
      */
-    val thrown: Array<Any?>
+    val thrown: Array<Any?> = arrayOfNulls(1)
+
+    /** Whether it broke off before it [isMade] and is made once more. Only of whoever makes the calls. */
+    var isAgain: Boolean = false
 
     /** @param failures how many tries of [batch] failed in a row before this one. */
-    class Write(val batch: Batch, val failures: Int) : Call {
-        override val isMade: BooleanArray = BooleanArray(1)
-        override val thrown: Array<Any?> = arrayOfNulls(1)
-    }
+    class Write(val batch: Batch, val failures: Int) : Call()
 
-    class Close : Call {
-        override val isMade: BooleanArray = BooleanArray(1)
-        override val thrown: Array<Any?> = arrayOfNulls(1)
-    }
+    class Close : Call()
 }
 
 /** What a sink was told to do beyond writing what is logged. */

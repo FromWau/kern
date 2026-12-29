@@ -37,9 +37,6 @@ internal class SinkBooks(
     private val losses = Losses()
     private var failures = Failures()
 
-    // The last call that was to be made again. Only of whoever makes the calls, one at a time.
-    private var again: Call? = null
-
     // How many of noRoom the losses count already: noRoom itself is never set back, as log calls add to it meanwhile.
     private var countedNoRoom = 0
 
@@ -301,7 +298,7 @@ internal class SinkBooks(
      * a close that is made again, as it may have broken off in its warning.
      */
     fun toTell(call: Call): Gap? = lock.withLock {
-        if (runningPhase?.call !== call || call is Call.Close && again === call) return null
+        if (runningPhase?.call !== call || call is Call.Close && call.isAgain) return null
         countDropped()
         losses.toTell()
     }
@@ -377,8 +374,8 @@ internal class SinkBooks(
                 is Phase.Between, is Phase.Retrying, is Phase.Dead.Closed, is Phase.Dead.Unclosed -> null
             }
         } ?: return Todo.Ask
-        if (!call.isMade[0] && again !== call && isCurrent(call)) {
-            again = call
+        if (!call.isMade[0] && !call.isAgain && isCurrent(call)) {
+            call.isAgain = true
             return when (call) {
                 is Call.Write -> Todo.Write(call)
                 is Call.Close -> Todo.Close(call)
