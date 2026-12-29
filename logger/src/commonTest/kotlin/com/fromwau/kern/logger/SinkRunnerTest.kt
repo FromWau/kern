@@ -27,6 +27,26 @@ import kotlinx.coroutines.test.runTest
 private val dropAtOnce = SinkFailure.Drop(Duration.ZERO)
 private val retryLate = SinkFailure.Retry(never)
 
+/** Holds back the tasks of a runner until [release]. */
+private class HeldTasks {
+    private val held = atomic<List<Runnable>?>(emptyList())
+
+    fun dispatcher(): CoroutineDispatcher {
+        val behind = sinkDispatcher()
+        return object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                val before = held.getAndUpdate { it?.plus(block) }
+                if (before == null) behind.dispatch(context, block)
+            }
+        }
+    }
+
+    fun release() {
+        // Each block belongs to a dispatcher of its own, and the last to be woken is the worker.
+        held.getAndSet(null)?.forEach { sinkDispatcher().dispatch(EmptyCoroutineContext, it) }
+    }
+}
+
 /** One sink run for real: what is written, lost, retried and closed, and what its logger hears of it. */
 class SinkRunnerTest {
     // Writing
@@ -600,11 +620,13 @@ class SinkRunnerTest {
     @Test
     fun `a removed sink writes what it holds and closes for good`() = runTest {
         val sink = Recorder()
-        val test = RunnerUnderTest(sink)
+        val held = HeldTasks()
+        val test = RunnerUnderTest(sink, dispatchers = held::dispatcher)
         test.log("1", "2")
 
         test.remove()
         test.log("late")
+        held.release()
 
         eventually { test.runner.state.value == SinkState.Done.Closed }
         assertEquals(listOf("1", "2"), sink.entries.logged.shown)
@@ -634,26 +656,14 @@ class SinkRunnerTest {
 
     @Test
     fun `a removal is told of in a task and not by the call that asks for it`() = runTest {
-        val held = atomic<List<Runnable>?>(emptyList())
-        val test = RunnerUnderTest(
-            Recorder(),
-            dispatchers = {
-                val behind = sinkDispatcher()
-                object : CoroutineDispatcher() {
-                    override fun dispatch(context: CoroutineContext, block: Runnable) {
-                        val before = held.getAndUpdate { it?.plus(block) }
-                        if (before == null) behind.dispatch(context, block)
-                    }
-                }
-            },
-        )
+        val held = HeldTasks()
+        val test = RunnerUnderTest(Recorder(), dispatchers = held::dispatcher)
 
         test.remove()
 
         assertEquals(SinkState.Active, test.runner.state.value)
         assertEquals(SinkState.Draining, test.runner.stateNow)
-        // Each block belongs to a dispatcher of its own, and the last to be woken is the worker.
-        held.getAndSet(null)?.forEach { sinkDispatcher().dispatch(EmptyCoroutineContext, it) }
+        held.release()
         eventually { test.runner.state.value == SinkState.Done.Closed }
     }
 

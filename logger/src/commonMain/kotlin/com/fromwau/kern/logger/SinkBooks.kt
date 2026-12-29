@@ -65,7 +65,8 @@ internal class SinkBooks(
     // How many of the entries that closes gave up on were reported.
     private var reportedClosed = 0L
 
-    // Whether the end of the sink was reported, with all it lost.
+    // Whether the end of the sink was reported, with all it lost. An entry of a log call that stood still for longer
+    // than the removal took is lost after that, and shows in health alone.
     private var isEndReported = false
 
     // Made ahead, as every write looks for what the queue dropped.
