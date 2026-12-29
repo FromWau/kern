@@ -15,9 +15,6 @@ import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.io
 import java.io.File
 import java.io.FileInputStream
-import java.net.StandardProtocolFamily
-import java.net.UnixDomainSocketAddress
-import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.attribute.FileTime
@@ -161,10 +158,7 @@ class FileReadsJvmTest {
     fun `fileType tells a FIFO from a character device and a socket where the file system has unix attributes`() {
         val fifo = dir / "pipe"
         assumeTrue(fifo.mkfifo() is Result.Success, "no mkfifo")
-        val socket = dir / "sock"
-        ServerSocketChannel
-            .open(StandardProtocolFamily.UNIX)
-            .use { it.bind(UnixDomainSocketAddress.of(socket.toString())) }
+        val socket = (dir / "sock").makeSocket()
 
         assertEquals(Ok(FileType.Fifo), fifo.fileType())
         assertEquals(Ok(FileType.CharacterDevice), Path("/dev/null").fileType())

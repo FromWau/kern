@@ -9,6 +9,9 @@ import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_INT
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.attribute.BasicFileAttributes
@@ -47,6 +50,23 @@ internal fun canList(path: Path): Boolean = File(path.toString()).list() != null
 /** Makes this path a second name for [target]'s file. */
 internal fun Path.rawHardLinkTo(target: Path): Path = also {
     Files.createLink(Paths.get(toString()), Paths.get(target.toString()))
+}
+
+/**
+ * Makes a socket here, bound through a short link to its folder: a socket's address holds 104 bytes on macOS, fewer
+ * than a path in its temp folder may take.
+ */
+internal fun Path.makeSocket(): Path = also {
+    val short = Files.createTempDirectory(Paths.get("/tmp"), "kern")
+    val folder = short.resolve("d")
+    try {
+        Files.createSymbolicLink(folder, Paths.get(folderOrDot().toString()))
+        val address = UnixDomainSocketAddress.of(folder.resolve(checkNotNull(nameOrNull()).toString()))
+        ServerSocketChannel.open(StandardProtocolFamily.UNIX).use { it.bind(address) }
+    } finally {
+        Files.deleteIfExists(folder)
+        Files.delete(short)
+    }
 }
 
 /** The first block device in `/dev`, or null when this machine shows none or has no unix attributes to tell one by. */

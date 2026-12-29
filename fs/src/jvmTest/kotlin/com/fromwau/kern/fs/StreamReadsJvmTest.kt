@@ -10,9 +10,6 @@ import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.map
 import com.fromwau.kern.test.support.io
 import java.io.RandomAccessFile
-import java.net.StandardProtocolFamily
-import java.net.UnixDomainSocketAddress
-import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.attribute.PosixFilePermissions
@@ -121,10 +118,7 @@ class StreamReadsJvmTest {
 
     @Test
     fun `a folder and a socket are NotRegularFile with streams`() {
-        val socket = dir / "sock"
-        ServerSocketChannel
-            .open(StandardProtocolFamily.UNIX)
-            .use { it.bind(UnixDomainSocketAddress.of(socket.toString())) }
+        val socket = (dir / "sock").makeSocket()
 
         assertEquals(Err(FileError.NotRegularFile(dir, FileType.Directory)), dir.readText(streams = true))
         assertEquals(Err(FileError.NotRegularFile(socket, FileType.Socket)), socket.readText(streams = true))
