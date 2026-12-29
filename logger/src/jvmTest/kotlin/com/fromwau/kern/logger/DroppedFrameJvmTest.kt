@@ -16,6 +16,7 @@ import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.minusAssign
 import kotlin.concurrent.atomics.plusAssign
 import kotlin.concurrent.thread
 import kotlin.coroutines.CoroutineContext
@@ -53,7 +54,10 @@ internal object DroppedLoggerFrameProgram {
     /** All that `Dispatchers.IO` has. */
     private const val SHARED_THREADS = 64
 
-    /** In each of three rounds. HotSpot's C2 takes a method after 5,000 calls, later where it has much to compile. */
+    /** On three cores and JDK 17, C2 has only one thread and gets to the waking after five rounds. */
+    private const val ROUNDS = 8
+
+    /** In each round. HotSpot's C2 takes a method after 5,000 calls, later where it has much to compile. */
     private const val WAKES = 8_000
 
     private const val SHARED = "shared"
@@ -91,12 +95,30 @@ internal object DroppedLoggerFrameProgram {
     private class Trapping(private val behind: CoroutineDispatcher) : CoroutineDispatcher() {
         override fun dispatch(context: CoroutineContext, block: Runnable) {
             if (place == EndedAt.WAKING.name || place == EndedAt.THROWING.name) DroppedFrames.trap(block)
-            behind.dispatch(context, block)
+            unfinished += 1
+            behind.dispatch(context, Finishing(block))
             if (place == EndedAt.WOKEN.name) DroppedFrames.trap(block)
         }
     }
 
+    /** [task], which wakes the thread that logs once it is over. Only then does the worker sleep for sure. */
+    private class Finishing(private val task: Runnable) : WatchedTask {
+        override fun run() {
+            task.run()
+            unfinished -= 1
+            LockSupport.unpark(logging)
+        }
+
+        override fun died() {
+            (task as? WatchedTask)?.died()
+        }
+    }
+
     private val done = Ok(Unit)
+    private val logging = Thread.currentThread()
+
+    /** The worker's tasks that wait or run. */
+    private val unfinished = AtomicInt(0)
     private var place = ""
 
     private val start = TimeSource.Monotonic.markNow()
@@ -160,7 +182,7 @@ internal object DroppedLoggerFrameProgram {
         logger.configureOn(terms) { LoggerConfig(listOf(ConfiguredSink(sink)), onReport = {}) }.assertSuccess()
         val installed = logger.sinks.value.single()
         val log = logger.tag("app")
-        repeat(3) { round ->
+        repeat(ROUNDS) { round ->
             step("round $round")
             repeat(200_000) { log.i { "warm" } }
             // Waking the worker has to be compiled as well. A call wakes it only once it has written the line before
@@ -169,9 +191,8 @@ internal object DroppedLoggerFrameProgram {
             repeat(WAKES) {
                 val before = sink.written.load()
                 logWaking(log, "warm")
-                while (sink.written.load() == before || !installed.isAsleep) Thread.yield()
-                // It counts as asleep a moment before it is, and a line that comes in that moment wakes nothing.
-                LockSupport.parkNanos(20_000)
+                // No timed park, which takes milliseconds where timers are late, nor a yield, which does on busy cores.
+                while (sink.written.load() == before || !installed.isAsleep || unfinished.load() != 0) LockSupport.park()
                 wakes += 1
             }
             // The JIT compiles beside this.

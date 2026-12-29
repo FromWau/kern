@@ -14,8 +14,8 @@ public val DROPPED_FRAME_ARGS: List<String> = listOf(
     "-XX:CompileCommand=dontinline,com.fromwau.kern.test.support.DroppedFrames::fillIfAsked",
 )
 
-/** How many milliseconds the thread that is to fill the heap may take to get there. */
-private const val MOST_WAITS = 20_000
+/** How long the thread that is to fill the heap may take to get there. */
+private const val MOST_WAIT_NANOS = 20_000_000_000
 
 /** Has the JVM end one method with none of its `finally` and `catch` blocks run, as it can on a full heap. */
 public object DroppedFrames {
@@ -70,6 +70,8 @@ public object DroppedFrames {
 
     /** Runs [block], in which a [trap] ends the method around it, and frees the heap. Returns what reached this. */
     public fun endOne(block: () -> Unit): Throwable? {
+        // The clock's first use can need memory, which there is none of once the heap is full.
+        val end = System.nanoTime() + MOST_WAIT_NANOS
         isAsked = true
         // No runCatching, as that makes an object of its own on the full heap.
         val thrown = try {
@@ -79,9 +81,8 @@ public object DroppedFrames {
             e
         }
         // The method that ends may be one on another thread, which gets there late on a busy machine and would then fill
-        // the heap after this freed it. No clock, whose first use can need memory that this thread may have filled.
-        var waits = 0
-        while (heap.load() == null && waits++ < MOST_WAITS) Thread.sleep(1)
+        // the heap after this freed it.
+        while (heap.load() == null && System.nanoTime() < end) Thread.sleep(1)
         Thread.sleep(500)
         heap.store(null)
         System.gc()
