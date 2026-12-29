@@ -14,7 +14,6 @@ import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 
 /** A sink that suspends, run for real: when its entries go out, and what a call that hangs or fails leads to. */
@@ -143,8 +142,9 @@ class SinkRunnerSendTest {
             listOf("lost: was let go of in a send that does not return: 2 entries lost", "ended"),
             test.host.events,
         )
+        assertEquals(0, remote.closes)
         val _ = goOn.complete(Unit)
-        delay(moment)
+        eventually { remote.closes == 1 }
         // What came of the send changes nothing.
         assertEquals(0, test.health.failures)
         assertEquals(1, remote.sent.size)
