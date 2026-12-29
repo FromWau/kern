@@ -1,7 +1,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.host.Errno
+import com.fromwau.kern.host.HostOs
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.toKernPath
 import com.fromwau.kern.result.Err
@@ -545,7 +547,9 @@ class FileWritesJvmTest {
         Files.createSymbolicLink(Paths.get(file.toString()), Paths.get((missing / "zzz").toString()))
         val source = (dir / "source.txt").writeRaw("x")
         try {
-            val refused = Err(FileError.WriteFailed(file, SystemCause.Denied, null, at = FailedAt.Folder(missing)))
+            // The system volume at / is mounted read-only on macOS, for root too.
+            val cause = if (hostOs == HostOs.Apple.MacOs) SystemCause.ReadOnly else SystemCause.Denied
+            val refused = Err(FileError.WriteFailed(file, cause, null, at = FailedAt.Folder(missing)))
 
             assertEquals(refused, file.writeText("x"))
             assertEquals(refused, file.writeBytes(byteArrayOf(1), WriteMode.InPlace))
