@@ -735,6 +735,10 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
   before 1.0.
 - `time`'s Android device test (`./gradlew :time:atdApi30AndroidDeviceTest -PkmpDeviceTests=true`) runs by hand only;
   it proves the bundled table loads from an APK. Passed once on 2026-12-22.
+- [ ] `shellQuoted()` costs 2,500 to 5,000 instructions for a short plain word such as `auto` (klap's measurement on 0.7.0,
+  linuxX64 release, cold process; not repeated here). It makes a list of the code points and looks each up as printable
+  first. A way out at the top: not `always`, and every char in `SAFE`, returns the word itself. klap skips the call for
+  plain words until then and does not wait for it.
 - [ ] **GraalVM Native Image:** a JVM app that uses kern should build and run as a native image (owner, 2026-12-27;
   kotoml would probably want it).
   - `env`, `exec`, `fs`, `fs-coroutines` and `socket` call C through `java.lang.foreign`. Native Image needs each call's
