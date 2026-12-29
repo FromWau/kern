@@ -273,6 +273,22 @@ class HandoverNodeTest {
     }
 
     @Test
+    fun `a removed sink is refused until Node has written its lines`() = holding { stdout ->
+        val removed = logger.addOrFail(PlatformSink())
+        log.i { "held" }
+        assertEquals(written, logger.flush())
+        logger.removeOrFail(removed.sink)
+        eventually { removed.state.value == SinkState.Done.Closed }
+        fun readd() = logger.configureHere { it.copy(sinks = listOf(ConfiguredSink(removed.sink))) }
+
+        assertEquals<Any>(Err(ConfigError.StillInUse("platform")), readd())
+
+        stdout.release()
+        assertEquals<Any>(Ok(Unit), logger.awaitClosed())
+        assertEquals<Any>(Ok(Unit), readd())
+    }
+
+    @Test
     fun `a warning Node could not write is no loss of a suspending sink either`() = holding(stdout = false) { stderr ->
         val installed = logger.addOrFail(throughPlatformSink("remote"))
         installed.lose(2)

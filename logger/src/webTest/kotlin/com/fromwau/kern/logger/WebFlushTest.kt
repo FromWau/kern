@@ -163,7 +163,7 @@ class WebFlushTest {
         val printed = printedDuring {
             log.i("files" to 412) { "scan complete" }
             log.d { "cache hit" }
-            Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+            Log.close().onError { error -> println("log entries lost: $error") }
         }
 
         assertEquals(null, lost)

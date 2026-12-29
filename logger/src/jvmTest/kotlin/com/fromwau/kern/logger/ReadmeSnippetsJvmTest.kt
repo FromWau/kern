@@ -58,7 +58,7 @@ class ReadmeSnippetsJvmTest {
     fun `the quick start logs to the platform sink and closes without losing an entry`() {
         log.i("files" to 412) { "scan complete" }
         log.d { "cache hit" }
-        Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+        Log.close().onError { error -> println("log entries lost: $error") }
 
         assertEquals(emptyList<String>(), printed)
     }
@@ -354,7 +354,7 @@ class ReadmeSnippetsJvmTest {
 
         workers.shutdown()
         workers.awaitTermination(10, TimeUnit.SECONDS)
-        Log.close().onError { failed -> println("log entries lost: ${failed.errors}") }
+        Log.close().onError { error -> println("log entries lost: $error") }
 
         assertEquals(emptyList<String>(), printed)
         assertEquals(100, sink.entries.size)

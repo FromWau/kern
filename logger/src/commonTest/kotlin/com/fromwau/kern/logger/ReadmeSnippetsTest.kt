@@ -8,6 +8,7 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.result.errorOrNull
+import com.fromwau.kern.result.onError
 import com.fromwau.kern.test.support.eventually
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -19,7 +20,11 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val email = Regex("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+")
 
@@ -284,5 +289,101 @@ class ReadmeSnippetsTest {
 
         assertEquals(listOf("good 1", "good 2"), client.stored.take(2))
         assertEquals(1, installed.health.value.dropped)
+    }
+
+    @Test
+    fun `a flush and a close name the sink that lost entries and how many`() = runTest {
+        val printed = mutableListOf<String>()
+        fun println(message: String) {
+            printed += message
+        }
+        val file = Recorder(
+            "file:app.log",
+            onFailure = SinkFailure.Drop(Duration.ZERO),
+            failWith = { attempt, _ -> SinkError.Dropped(UploadError.Refused).takeIf { attempt <= 2 } },
+        )
+        val installed = Log.addOrFail(file)
+        repeat(2) { Log.tag("App").i { "line $it" } }
+        eventually { installed.health.value.dropped == 2L }
+
+        // Twice, as every flush tells the whole count again.
+        repeat(2) {
+            Log.flush().onError { error ->
+                when (error) {
+                    is FlushError.Lost -> error.lost.forEach { (val name = key, val lost = value) ->
+                        println("$name lost ${lost.count}")
+                    }
+                    is FlushError.CalledFromSink, FlushError.NoRoom -> println("not flushed: $error")
+                }
+            }
+        }
+        Log.close().onError { error ->
+            if (error is CloseError.Failed) {
+                error.errors["file:app.log"]?.let { errors -> println("app.log: $errors") }
+            }
+        }
+
+        val lost = "Lost(count=2, lastError=Dropped(error=Refused))"
+        assertEquals(listOf("file:app.log lost 2", "file:app.log lost 2", "app.log: [$lost]"), printed)
+    }
+
+    @Test
+    fun `a removed sink is waited for until it is closed and has written all`() = runTest {
+        val file = Recorder("file:app.log")
+        val _ = Log.addOrFail(file)
+        repeat(3) { Log.tag("App").i { "line $it" } }
+
+        val old = Log.sinks.value.single { it.sink === file }
+        Log.configure { config -> config.copy(sinks = config.sinks.filter { it.sink !== file }) }.assertSuccess()
+        // On a real clock, unlike that of runTest.
+        withContext(Dispatchers.Default) {
+            withTimeoutOrNull(10.seconds) { old.state.first { it == SinkState.Done.Closed } }
+        }
+
+        assertEquals(SinkState.Done.Closed, old.state.value)
+        assertEquals(1, file.closes)
+        assertEquals(listOf("line 0", "line 1", "line 2"), file.messages)
+    }
+
+    private data object BeaconFull : ResultError
+
+    @Test
+    fun `a page that closes hands its warnings to a beacon and keeps those it had no room for`() = runTest {
+        val sent = mutableListOf<String>()
+        var room = 1
+        // Stands in for navigator.sendBeacon.
+        fun beacon(entry: LogEntry): Boolean = (room > 0).also { hasRoom ->
+            if (hasRoom) {
+                sent += entry.message
+                room--
+            }
+        }
+        val remote = Recorder("remote")
+        val log = Log.tag("App")
+        val beacons = LogSink("beacons", onFailure = SinkFailure.Retry()) { entry, _ ->
+            if (beacon(entry)) Ok(Unit) else Err(SinkError.Dropped(BeaconFull))
+        }
+        Log.configure { config ->
+            config.copy(
+                sinks = config.sinks +
+                    ConfiguredSink(beacons, SinkConfig(level = LogLevel.WARN)) +
+                    ConfiguredSink(remote) { entry -> entry.takeIf { it.level < LogLevel.WARN } },
+            )
+        }.assertSuccess()
+
+        log.i { "opened" }
+        log.w { "slow" }
+        log.e { "failed" }
+        val flushed = Log.flush()
+        assertEquals(listOf("slow"), sent.toList())
+        assertEquals(
+            Ok(Flushed.StillQueued(mapOf("beacons" to Pending.GaveUp(1, SinkError.Dropped(BeaconFull))))),
+            flushed,
+        )
+        room = 1
+        val _ = Log.flush()
+
+        assertEquals(listOf("slow", "failed"), sent.toList())
+        assertEquals(listOf("opened"), remote.messages)
     }
 }
