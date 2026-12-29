@@ -234,6 +234,53 @@ internal object EarlyTimeoutProgram {
     }
 }
 
+/** Waits from a full stack for an answer that never comes and prints how often one came before the time was over. */
+internal object EarlyAnswerProgram {
+    private const val WAIT_NANOS = 30_000_000L
+
+    /** As in [EarlyTimeoutProgram]. */
+    private const val ENOUGH = 10
+
+    private val waiter = Waiter()
+
+    @JvmField
+    var early = 0
+
+    @JvmField
+    var cutShort = 0
+
+    @JvmField
+    var waited = 0
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val wait = WAIT_NANOS.nanoseconds
+        fun ask(): String? {
+            val never = SinkWait(look = { null }, soFar = { "so far" })
+            return Asked(never, TimeSource.Monotonic.markNow() + wait, waiter, { "here" }, { "so far" }).block()
+        }
+        repeat(3) { val _ = ask() }
+        repeat(10) {
+            waited = 0
+            onFullStack(innermost = 300) {
+                if (waited == ENOUGH) return@onFullStack
+                val start = System.nanoTime()
+                val answer = try {
+                    ask()
+                } catch (_: StackOverflowError) {
+                    // No room to begin the wait.
+                    return@onFullStack
+                }
+                val isOver = System.nanoTime() - start >= WAIT_NANOS
+                if (answer == null) cutShort++ else if (!isOver) early++
+                if (answer != null && isOver) waited++ else waited = 0
+            }
+        }
+        println(if (cutShort > 0 && early == 0) "fine" else "$early too early, $cutShort cut short")
+        exitProcess(0)
+    }
+}
+
 /** Logs, or ends a hold, from a full stack while entries are held, and prints what counts other than once. */
 internal object HeldNoRoomProgram {
     private const val HELD = 3
@@ -522,4 +569,7 @@ class NoRoomJvmTest {
     @Test
     fun `a flush on a full stack never says that its time is over before it is`() =
         assertFine(EarlyTimeoutProgram::class.java.name)
+
+    @Test
+    fun `a wait that a full stack cuts short has no answer`() = assertFine(EarlyAnswerProgram::class.java.name)
 }
