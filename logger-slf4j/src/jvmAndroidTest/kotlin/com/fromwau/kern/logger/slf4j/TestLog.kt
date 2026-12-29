@@ -5,6 +5,7 @@ import com.fromwau.kern.logger.Log
 import com.fromwau.kern.logger.LogEntry
 import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.logger.LoggerConfig
+import com.fromwau.kern.logger.LoggerReport
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.test.TestSink
 import com.fromwau.kern.result.assertSuccess
@@ -47,13 +48,18 @@ internal fun printedToStderr(block: () -> Unit): String {
     return printed.toString()
 }
 
-/** What the global `Log` reports of its own failures in [block], which else goes to standard error. */
+/**
+ * What the global `Log` reports of its own failures in [block], which else goes to standard error. Fails where [block]
+ * replaces the config, as [onlySink] and [removeSinks] do: what is reported after that would be missing.
+ */
 internal fun reportsOf(block: () -> Unit): List<String> {
     val reports = CopyOnWriteArrayList<String>()
+    val collect = { report: LoggerReport -> reports += report.text }
     val before = Log.config.value.onReport
-    Log.configure { it.copy(onReport = { report -> reports += report.text }) }.assertSuccess()
+    Log.configure { it.copy(onReport = collect) }.assertSuccess()
     try {
         block()
+        check(Log.config.value.onReport === collect) { "the block replaced onReport, so its reports are not collected" }
     } finally {
         Log.configure { it.copy(onReport = before) }.assertSuccess()
     }
