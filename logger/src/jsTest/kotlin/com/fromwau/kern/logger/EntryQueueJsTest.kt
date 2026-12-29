@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
- * An [EntryQueue] whose offer breaks off at one call after the other, as on a full stack. Those on a [Long] alone,
+ * An [EntryQueue] whose steps break off at one call after the other, as on a full stack. Those on a [Long] alone,
  * which has methods on JS that can be replaced: a real stack ends at such a place too seldom for a test.
  */
 class EntryQueueJsTest {
@@ -50,7 +50,7 @@ class EntryQueueJsTest {
     fun `an entry whose offer breaks off at any call is not in the queue`() {
         val entry = LogEntry(Instant.fromEpochSeconds(1), "app", LogLevel.INFO, "entry")
         val refused = List(MOST_CALLS) { calls ->
-            val queue = EntryQueue(capacity = 4, DropPolicy.Newest, onDropped = {})
+            val queue = EntryQueue(capacity = 4, DropPolicy.Newest)
             refuseCall(calls + 1)
             val isRefused = try {
                 val _ = queue.offer(entry)
@@ -66,6 +66,28 @@ class EntryQueueJsTest {
 
         assertTrue(refused.first(), "no call was refused")
         assertTrue(!refused.last(), "an offer makes more calls")
+    }
+
+    @Test
+    fun `a step that breaks off at any call loses no entry and gives none out twice`() {
+        QueueStep.entries.forEach { step ->
+            val refused = List(MOST_CALLS) { calls ->
+                val tried = TriedStep(step)
+                refuseCall(calls + 1)
+                val isRefused = try {
+                    tried.run()
+                    false
+                } catch (_: dynamic) {
+                    true
+                }
+                cleanup()
+                tried.assertNoneLost("call ${calls + 1} was refused: $isRefused")
+                isRefused
+            }
+
+            assertTrue(refused.first(), "no call of $step was refused")
+            assertTrue(!refused.last(), "$step makes more calls")
+        }
     }
 
     private companion object {

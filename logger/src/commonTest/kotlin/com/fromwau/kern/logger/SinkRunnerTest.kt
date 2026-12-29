@@ -205,7 +205,7 @@ class SinkRunnerTest {
 
     /** What is kept of an entry that a sink failed on, for whoever tells the sink. */
     private fun keptOfAFailedWrite(tellsGivenUp: Boolean): List<LogEntry> {
-        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere, onDropped = {})
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
         val books = SinkBooks(
             queue,
             onFailure = dropAtOnce,

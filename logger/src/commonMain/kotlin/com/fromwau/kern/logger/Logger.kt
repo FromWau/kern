@@ -1149,10 +1149,6 @@ internal val SinkFailure.backoff: Duration
         is SinkFailure.Retry -> backoff
     }
 
-/** The pause after a first failure. */
-internal val SinkFailure.firstPause: Duration
-    get() = if (this is SinkFailure.Retry && atMost != null) minOf(backoff, atMost) else backoff
-
 /**
  * The pause before the next try, with [failures] in a row before the one it follows. With a limit it is shortened by a
  * quarter of [spread], a number from 0 to 1.

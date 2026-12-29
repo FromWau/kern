@@ -31,16 +31,7 @@ internal data class Gap(val count: Long, val from: Instant, val to: Instant) {
     } catch (_: Throwable) {
         "at a time that cannot be printed"
     }
-
-    fun plus(other: Gap?): Gap = if (other == null) {
-        this
-    } else {
-        Gap(count + other.count, minOf(from, other.from), maxOf(to, other.to))
-    }
 }
-
-internal fun Gap?.plus(entry: LogEntry): Gap = (this ?: Gap(0, entry.timestamp, entry.timestamp))
-    .plus(Gap(1, entry.timestamp, entry.timestamp))
 
 internal fun entries(count: Long): String = if (count == 1L) "1 entry" else "$count entries"
 

@@ -61,8 +61,7 @@ internal class SinkRunner(
     /** One number: how many entries this had no room to queue. Those that did not get here are in [NoRoomCounts]. */
     val noRoom = IntArray(1)
 
-    // The books count what the queue dropped when they next look.
-    private val queue = EntryQueue(capacity, drop, onDropped = {})
+    private val queue = EntryQueue(capacity, drop)
     private val books = SinkBooks(
         queue,
         onFailure,

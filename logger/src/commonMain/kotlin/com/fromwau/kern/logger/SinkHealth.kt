@@ -22,9 +22,6 @@ public data class SinkHealth(
     /** How many entries the sink never got, for any [DropCause]. */
     val dropped: Long
         get() = droppedBy.values.sum()
-
-    internal fun losing(count: Long, cause: DropCause): SinkHealth =
-        if (count == 0L) this else copy(droppedBy = droppedBy + (cause to (droppedBy[cause] ?: 0) + count))
 }
 
 /** What made a sink lose entries, as [SinkHealth.droppedBy] counts them. */

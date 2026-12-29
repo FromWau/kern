@@ -160,7 +160,7 @@ class ManyStacksJsTest {
     @Test
     fun `an entry whose offer to a queue throws is not in the queue`() {
         val at = Instant.fromEpochSeconds(1)
-        val queues = Array(STACKS * QUEUE_FRAMES + WARM) { EntryQueue(capacity = 4, DropPolicy.Newest, onDropped = {}) }
+        val queues = Array(STACKS * QUEUE_FRAMES + WARM) { EntryQueue(capacity = 4, DropPolicy.Newest) }
         val entry = LogEntry(at, "app", LogLevel.INFO, "entry")
         val hasReturned = BooleanArray(queues.size)
         var place = 0

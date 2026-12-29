@@ -3,7 +3,6 @@
 package com.fromwau.kern.logger
 
 import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.EmptyCoroutineContext
@@ -76,12 +75,6 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
     /** How many wait, for a test. */
     internal val waiting: Int
         get() = lock.withLock { waits.size }
-
-    /** Runs on the thread each time it wakes, so a test can have it never go on, as on a full heap. */
-    internal val afterPark = AtomicReference<(() -> Unit)?>(null)
-
-    /** Runs before a wait is ended, so a test can fail that. */
-    internal val beforeEnd = AtomicReference<(() -> Unit)?>(null)
 
     /** Whether a thread serves the waits, for a test. */
     internal val isRunning: Boolean
@@ -205,7 +198,6 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
             next
         }
         parkUntil(thread, until) { run.isWoken.load() }
-        afterPark.load()?.invoke()
         return true
     }
 
@@ -234,7 +226,6 @@ internal class Waiter(private val dispatcher: () -> CoroutineDispatcher = ::sink
     private fun resume(wait: Wait) {
         while (!wait.over.isCompleted) {
             try {
-                beforeEnd.load()?.invoke()
                 val _ = wait.over.complete()
             } catch (_: Throwable) {
                 // A full heap can fail this before it did a thing. Where it did, the caller's dispatcher refused it.

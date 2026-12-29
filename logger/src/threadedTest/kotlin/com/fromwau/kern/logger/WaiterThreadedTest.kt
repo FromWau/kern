@@ -1,9 +1,6 @@
-@file:OptIn(ExperimentalAtomicApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.test.support.eventually
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,6 +10,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlin.time.measureTime
 import kotlinx.atomicfu.atomic
@@ -23,7 +21,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -167,19 +164,42 @@ class WaiterThreadedTest {
         assertEquals(Unit, inTime, "the wait went on past its limit")
     }
 
+    /** A mark that fails the first looks at it once it has passed, right before the wait for it is to end. */
+    private class FailingAtFirst(private val mark: TimeMark) : TimeMark by mark {
+        val failuresLeft = atomic(3)
+
+        override fun hasPassedNow(): Boolean {
+            val hasPassed = mark.hasPassedNow()
+            if (hasPassed && failuresLeft.getAndDecrement() > 0) error("full")
+            return hasPassed
+        }
+    }
+
     @Test
     fun `a wait whose end fails at first is ended all the same`() = test {
         listOf(Dispatchers.Default, Dispatchers.Unconfined).forEach { caller ->
-            val isFirst = atomic(true)
-            waiter.beforeEnd.store { if (isFirst.compareAndSet(expect = true, update = false)) error("full") }
+            val limit = FailingAtFirst(inTime(50.milliseconds))
 
             val inTime = withTimeoutOrNull(5.seconds) {
-                launch(caller) { waiter.awaitEnded(never, inTime(50.milliseconds)) }.join()
+                launch(caller) { waiter.awaitEnded(never, limit) }.join()
             }
 
             assertEquals(Unit, inTime, "the wait of a caller on $caller went on past its limit")
-            assertFalse(isFirst.value)
+            assertTrue(limit.failuresLeft.value < 0)
         }
+    }
+
+    @Test
+    fun `a caller for whom no thread can be had is resumed where its wait ended`() = test {
+        val wait = launch(Dispatchers.Unconfined) { waiter.awaitEnded(never, inTime(300.milliseconds)) }
+        eventually { waiter.isRunning && starts.value == 2 }
+        isRefusing.value = true
+
+        val inTime = withTimeoutOrNull(5.seconds) { wait.join() }
+
+        wait.cancel()
+        assertEquals(Unit, inTime, "the wait went on past its limit")
+        assertEquals(3, starts.value)
     }
 
     @Test
@@ -219,16 +239,22 @@ class WaiterThreadedTest {
         assertServed(stranded, next = 50.milliseconds)
     }
 
-    @Test
-    fun `a wait is over in time though the thread ends as it is woken from a long one`() = test {
-        val stranded = launch { waiter.awaitEnded(never, inTime(800.milliseconds)) }
-        eventually { waiter.waiting == 1 && waiter.isRunning }
-        delay(100.milliseconds)
-        val isFirst = atomic(true)
-        val release = Gate()
-        waiter.afterPark.store {
-            if (isFirst.compareAndSet(expect = true, update = false)) release.await(20.seconds)
+    /** A mark whose first wait takes its thread for good, or until [release]: only a wait asks whether it is ahead. */
+    private class TakingThread(private val mark: TimeMark, private val release: Gate) : TimeMark by mark {
+        val hasTaken = atomic(false)
+
+        override fun hasNotPassedNow(): Boolean {
+            if (hasTaken.compareAndSet(expect = false, update = true)) release.await(20.seconds)
+            return mark.hasNotPassedNow()
         }
+    }
+
+    @Test
+    fun `a wait is over in time though the thread never returns from a long one`() = test {
+        val release = Gate()
+        val limit = TakingThread(inTime(800.milliseconds), release)
+        val stranded = launch { waiter.awaitEnded(never, limit) }
+        eventually { limit.hasTaken.value }
 
         assertServed(stranded, next = 50.milliseconds)
         release.open()

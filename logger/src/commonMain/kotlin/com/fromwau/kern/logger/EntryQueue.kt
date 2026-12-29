@@ -28,24 +28,12 @@ internal class Batch(
     var isTransformed: Boolean = false
         private set
 
-    /** How many closes had given up on the queue when these left it, or left their last wait for a retry. */
-    var abandonsBefore: Long = 0
-
-    /** When a write that failed is tried again. Kept here, as another worker may take over the wait for it. */
-    var retryAt: TimeMark? = null
-
-    /** The sink's wakes before the write that failed: one since then ends the wait for its retry. */
-    var wakesBefore: Long = 0
-
     /**
      * One element: what the sink's last call with these returned; null until it did. Noted at once, in an array looked
      * up before, as whoever made the call may have no room left for another. If that breaks off there, only what the
      * sink did not take is lost.
      */
     val answer = arrayOfNulls<EmptyResult<SinkError>>(1)
-
-    /** Whether a close dropped them before the call that was to write them. */
-    var isLostToClose: Boolean = false
 
     val size: Int
         get() = entries.size
@@ -115,10 +103,6 @@ internal sealed interface Offered {
         var outcome: Outcome? = null
             private set
 
-        /** When the entry was logged. */
-        val time: Instant
-            get() = node.entry.timestamp
-
         /** Whether the wait ended without room, and the entry is not in line any more. */
         var isOutOfLine: Boolean = false
 
@@ -156,16 +140,10 @@ internal fun interface CountDropped {
  *
  * Each level has a line of its own, and each entry its position in the whole, so the oldest entry and the oldest of
  * the least severe are both found by looking at the head of each line.
- *
- * @param onDropped runs for each entry a full or ended queue drops, before a flush or close can see it gone. It runs
- *   under the queue's lock, so it must do no more than count.
- * @param onTaking runs for each entry the worker or a close takes, before any leaves the queue, for a test to throw in.
  */
 internal class EntryQueue(
     private val capacity: Int,
     private val drop: DropPolicy,
-    private val onDropped: () -> Unit,
-    private val onTaking: () -> Unit = {},
 ) {
     // Held for a few steps at a time, with nothing else locked under it and nothing of the user's run. What each entry
     // needs is made before: on native the collector may stop a thread as it makes an object, and every other would wait
@@ -234,9 +212,6 @@ internal class EntryQueue(
         val oldest = taken?.firstPosition ?: oldestLine()?.first?.position
         oldest == null || oldest > target
     }
-
-    /** How many entries of the batch taken, if it began before the position [target], are not settled. */
-    fun unsettled(target: Long): Int = lock.withLock { taken?.takeIf { it.firstPosition <= target }?.size ?: 0 }
 
     /**
      * Queues [entry], or drops one as [drop] says when the queue is full. Never blocks: under [DropPolicy.Wait] it may
@@ -331,7 +306,6 @@ internal class EntryQueue(
         val batch: Batch
         val left: Int
         if (single != null) {
-            onTaking()
             batch = single.filledWith(oldest)
             left = waiting - 1
             val _ = line.removeFirst()
@@ -493,7 +467,6 @@ internal class EntryQueue(
         val to = maxOf(entry.timestamp, droppedTo)
         val count = droppedCount + 1
         val outcome = if (count == 1L) Offered.Outcome.DroppedFirst else Offered.Outcome.Dropped
-        onDropped()
         leave()
         droppedCount = count
         droppedFrom = from
@@ -515,7 +488,6 @@ internal class EntryQueue(
         if (isUnlinking) unlinkTaken()
         lines.forEachIndexed { index, line -> cursors[index] = line.first }
         return List(count) {
-            onTaking()
             var next = 0
             for (index in cursors.indices) {
                 val node = cursors[index] ?: continue

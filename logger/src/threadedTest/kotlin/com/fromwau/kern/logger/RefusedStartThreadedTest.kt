@@ -8,6 +8,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -84,5 +85,22 @@ class RefusedStartThreadedTest {
         val _ = logger.addOrFail(sink)
 
         assertEndsInTime { logger.removeAll() }
+    }
+
+    @Test
+    fun `a worker that cannot start is reported once and costs no entry`() = runTest {
+        isRefusing.value = true
+        val _ = logger.addOrFail(sink)
+        val log = logger.tag("app")
+        log.i { "1" }
+        log.i { "2" }
+        fun refused() = reports.filter { "a task of the logger failed" in it && "no thread" in it }
+        eventually { refused().isNotEmpty() }
+        isRefusing.value = false
+
+        log.i { "3" }
+
+        eventually { sink.messages == listOf("1", "2", "3") }
+        assertEquals(1, refused().size, "$reports")
     }
 }

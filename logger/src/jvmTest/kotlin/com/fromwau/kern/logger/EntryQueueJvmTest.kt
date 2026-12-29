@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
@@ -15,9 +16,37 @@ class EntryQueueJvmTest {
     private fun entry(message: String) =
         LogEntry(Instant.fromEpochSeconds(1), "app", LogLevel.INFO, message)
 
+    @Test
+    fun `a step on a full stack loses no entry and gives none out twice`() {
+        QueueStep.entries.forEach { step ->
+            // The first loads classes.
+            TriedStep(step).apply { run() }.assertNoneLost("with room")
+            val tries = Array(TRIES) { TriedStep(step) }
+            val isRefused = BooleanArray(TRIES)
+            val begun = IntArray(1)
+            repeat(THREADS) {
+                onFullStack(innermost = TRIES / THREADS) {
+                    val index = begun[0]
+                    if (index < TRIES) {
+                        begun[0] = index + 1
+                        try {
+                            tries[index].run()
+                        } catch (_: StackOverflowError) {
+                            isRefused[index] = true
+                        }
+                    }
+                }
+            }
+
+            assertTrue(isRefused.count { it } >= THREADS, "$step: ${isRefused.count { it }} broke off")
+            assertTrue(isRefused.any { !it }, "every $step broke off")
+            tries.forEachIndexed { index, tried -> tried.assertNoneLost("try $index broke off: ${isRefused[index]}") }
+        }
+    }
+
     /** What this thread allocates to take one entry of a full queue, with or without a call that waits for room. */
     private fun bytesToTake(hasCaller: Boolean): Long {
-        val queue = EntryQueue(capacity = 2, DropPolicy.Wait(1.minutes), onDropped = {})
+        val queue = EntryQueue(capacity = 2, DropPolicy.Wait(1.minutes))
         repeat(2) { val _ = queue.offer(entry("queued")) }
         if (hasCaller) assertIs<Offered.Waiting>(queue.offer(entry("waits")))
         val before = threads.currentThreadAllocatedBytes
@@ -37,7 +66,7 @@ class EntryQueueJvmTest {
     }
 
     private fun bytesToTakeDropped(): Long {
-        val queue = EntryQueue(capacity = 1, DropPolicy.Newest, onDropped = {})
+        val queue = EntryQueue(capacity = 1, DropPolicy.Newest)
         repeat(2) { val _ = queue.offer(entry("same")) }
         var taken: Gap? = null
         val count = CountDropped { dropped, _ -> taken = dropped }
@@ -63,5 +92,10 @@ class EntryQueueJvmTest {
         repeat(5) { val _ = listOf(true, false).map(::bytesToTake) }
 
         assertEquals(bytesToTake(hasCaller = false), bytesToTake(hasCaller = true))
+    }
+
+    private companion object {
+        const val THREADS = 20
+        const val TRIES = THREADS * 100
     }
 }

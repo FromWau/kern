@@ -9,7 +9,7 @@ import kotlin.time.TimeSource
 
 /** The queue's own answers to an offer, where a thread may wait. */
 class EntryQueueThreadedTest {
-    private val queue = EntryQueue(capacity = 1, drop = DropPolicy.Wait(1.seconds), onDropped = {})
+    private val queue = EntryQueue(capacity = 1, drop = DropPolicy.Wait(1.seconds))
 
     private fun entry(message: String) = LogEntry(Instant.DISTANT_PAST, "app", LogLevel.INFO, message)
 
@@ -39,7 +39,7 @@ class EntryQueueThreadedTest {
 
     @Test
     fun `an entry whose wait is over does not pass one that got in line before it`() {
-        val queue = EntryQueue(capacity = 2, drop = DropPolicy.Wait(1.seconds), onDropped = {})
+        val queue = EntryQueue(capacity = 2, drop = DropPolicy.Wait(1.seconds))
         val _ = queue.offer(entry("queued"))
         val _ = queue.offer(entry("queued too"))
         // A full heap can end the call of an entry in line, so that nobody waits for it.
