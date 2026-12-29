@@ -188,8 +188,8 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
      * the engine does not tell that much of a trace.
      */
     private fun leak(): String? {
-        js("Error").prepareStackTrace = { _: dynamic, frames: dynamic ->
         if (!traces.tellsFrames()) return null
+        js("Error").prepareStackTrace = { _: dynamic, frames: dynamic ->
             val steps = frames[0].getLineNumber() - frames[0].getEnclosingLineNumber()
             "${frames[0].getFunctionName()} +$steps < ${frames[1].getFunctionName()}"
         }
@@ -338,6 +338,23 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
 
         targets.forEach { val _ = it.logger.awaitFlushed() }
         assertEquals(emptyList(), targets.flatMap { it.wrong() })
+        assertClosesOnce(calling)
+    }
+
+    /** That a call closed each sink it is for once where it says so, and no sink twice. */
+    private fun assertClosesOnce(calling: Int) {
+        val onceClosed = when (calling) {
+            CLOSE -> listOf(1, 1)
+            CLOSE_SINK -> listOf(1, 0)
+            else -> listOf(0, 0)
+        }
+        val wrong = targets.mapIndexedNotNull { index, target ->
+            val closes = target.sinks.map { it.closes }
+            val isNoneTwice = target.sinks.indices.all { closes[it] <= onceClosed[it] }
+            val isRight = if (answers[index] == Ok(Unit)) closes == onceClosed else isNoneTwice
+            "$closes closes for ${answers[index]}".takeUnless { isRight }
+        }
+        assertEquals(emptyList(), wrong)
     }
 
     private companion object {
