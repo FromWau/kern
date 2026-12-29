@@ -259,7 +259,9 @@ public class Logger {
         val names = mutableSetOf<String>()
         planned.forEach { if (!names.add(it.name)) return Err(ConfigError.NameTaken(it.name)) }
         planned.forEach { plan ->
-            if (plan is SinkPlan.Settings && removedSinks.isInUse(plan.sink)) return Err(ConfigError.StillInUse(plan.name))
+            if (plan is SinkPlan.Settings && removedSinks.isInUse(plan.sink)) {
+                return Err(ConfigError.StillInUse(plan.name))
+            }
         }
         val installed = planned.mapIndexed { index, plan ->
             when (plan) {
