@@ -84,8 +84,9 @@ public sealed interface ConfigError : ResultError {
 
     /**
      * The new sink [name] was removed from this logger before and is still in use: it is writing what it had queued, or
-     * a call into it has not returned. One sink object gets one call at a time, so add it again once its old handle is
-     * [SinkState.Done.Closed], or add another object, which may have the same name.
+     * a call into it, the close after a late one included, has not returned. One sink object gets one call at a time,
+     * so add it again once its old handle is [SinkState.Done.Closed], or add another object, which may have the same
+     * name.
      *
      * On Node.js the sink is also in use while Node still holds console lines of it for a pipe, though its old handle
      * may be [SinkState.Done.Closed] by then.
@@ -105,7 +106,7 @@ public sealed interface ConfigError : ResultError {
     /**
      * The stack or the memory was full before the change. Or the block of [Logger.configure], or a property of a new
      * sink, threw what looks the same: a `VirtualMachineError` on the JVM and Android, a `RangeError` on JS, which
-     * `"x".repeat(-1)` throws too, or an `OutOfMemoryError` on native.
+     * `ByteArray(-1)` throws too, or an `OutOfMemoryError` on native.
      */
     public data object NoRoom : ConfigError
 }

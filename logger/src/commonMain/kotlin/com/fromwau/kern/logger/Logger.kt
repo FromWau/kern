@@ -158,20 +158,21 @@ public class Logger {
      * ```
      *
      * Every entry logged before the change goes to the old list's sinks by their old levels, and every entry after it
-     * to the new list's sinks by their new ones. A removed sink waits for a log call under way, but no longer than it
-     * has to finish: a call that stands still for longer, as on a thread that a debugger holds, loses its entry to that
-     * sink, which counts it as lost.
+     * to the new list's sinks by their new ones. A removed sink waits for a log call under way, but for no more
+     * than five seconds: a call that stands still for longer, as on a thread that a debugger holds, loses its entry to
+     * that sink, which counts it as lost.
      *
      * A sink in both lists, the same object, keeps its [InstalledSink], with its queue and health, and takes the
      * settings its [ConfiguredSink] has now. An added sink starts taking entries.
      *
      * A removed sink takes no further entries, writes what it had queued and is then closed, all on its own worker
      * within five seconds, or longer for a [SuspendingSink] with a longer timeout; this call does not wait for that.
-     * What is not written by then is lost, and a sink whose write or close has still not returned is
-     * [SinkState.Done.Abandoned]: the logger waits for it no more. What a removed sink lost in all is reported once, as
-     * it is done. Its handle is of no use for a [InstalledSink.close] from the removal on. Added back, the same object
-     * gets a new handle with an empty queue, but it is refused with [ConfigError.StillInUse] while a call into it may
-     * still run, and on Node.js also while Node holds console lines of it for a pipe.
+     * What is not written by then is lost. A close that begins only then has one more second. A sink whose write or
+     * close has still not returned is [SinkState.Done.Abandoned]: the logger waits for it no more. What a removed sink
+     * lost in all is reported once, as it is done. Its handle is of no use for a [InstalledSink.close] from the removal
+     * on. Added back, the same object gets a new handle with an empty queue, but it is refused with
+     * [ConfigError.StillInUse] while a call into it may still run, and on Node.js also while Node holds console lines
+     * of it for a pipe.
      *
      * Unlike logging, configuring catches nothing but one kind of throw: any other from [transform], or from a new
      * sink's [LogSink.name], [LogSink.onFailure], [LogSink.capacity] or [LogSink.drop], read here on your thread,
@@ -182,7 +183,7 @@ public class Logger {
      * the change, and what it had no room to do for a removed sink is done by the next flush or close, or the next log
      * call that some sink takes. The same throw of your own cannot be told from it. So every `VirtualMachineError` on
      * the JVM and Android, every `OutOfMemoryError` on native and every `RangeError` on JS, such as that of
-     * `"x".repeat(-1)`, becomes [ConfigError.NoRoom] where it comes out of [transform] or such a property.
+     * `ByteArray(-1)`, becomes [ConfigError.NoRoom] where it comes out of [transform] or such a property.
      *
      * @param transform makes the new config from the current one. It runs once, and one call at a time, so two calls
      *   from different threads never undo each other's change. Only another configure waits for it: until it returns,

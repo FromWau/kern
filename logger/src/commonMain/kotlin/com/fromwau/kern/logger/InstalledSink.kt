@@ -72,7 +72,7 @@ public class InstalledSink internal constructor(
      * To delete what the sink wrote, wait for Closed alone: an Abandoned sink may still be inside its call.
      *
      * A collector that is resumed in place, as on `Dispatchers.Unconfined`, runs on the thread that makes the change,
-     * the sink's own worker included, so it must not block. A flush or close it asks for there is refused.
+     * the sink's own worker included, so it must not block. A flush or close it asks for there can be refused.
      */
     public val state: StateFlow<SinkState>
         get() = runner.state
