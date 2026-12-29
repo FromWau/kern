@@ -34,6 +34,7 @@ class AppendingJvmTest {
 
     @Test
     fun `an append to a name not in UTF-8 writes that file and no other`() {
+        assumeFalse(onlyUtf8NamesHere, ONLY_UTF8_NAMES)
         val name = byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte(), 0x2E, 0x6C, 0x6F, 0x67)
         val file = dir / OsString.fromEncodedBytesOrNull(name)!!
         val opened = openAppendFile(file, permissions = null, newMode = NEW_FILE_MODE).assertSuccess()
@@ -144,6 +145,7 @@ class AppendingJvmTest {
     @Test
     fun `an append file keeps no descriptor once it is closed twice`() {
         val opened = file.openAppend().assertSuccess()
+        assertEquals(1, descriptorsOn(file).size, "open")
         opened.close()
         // Has the numbers the closed file had, which a second close must leave alone.
         val others = List(4) { Files.newByteChannel(Paths.get(file.toString())) }
@@ -157,7 +159,7 @@ class AppendingJvmTest {
         finished.finish().assertSuccess()
         finished.close()
 
-        assertEquals(emptyList(), heldOpenAtOrBelow(file), "still open")
+        assertEquals(emptyList(), descriptorsOn(file), "still open")
     }
 
     @Test
@@ -215,6 +217,13 @@ class AppendingJvmTest {
         }
     }
 
+    /** This process's descriptors open on [file], found by its device and inode, since macOS has no `/proc`. */
+    private fun descriptorsOn(file: Path): List<Int> {
+        val calls = FfmFiles.calls().posix
+        val key = calls.statusOf(file, followLinks = false).key
+        return (0..<MOST_DESCRIPTORS).filter { calls.statusOf(it).orNull()?.key == key }
+    }
+
     /** Moves [file] to [rotated] while it is open, skipping the test where the platform refuses, as Windows does. */
     private fun moveOpenFile() {
         val moved = try {
@@ -224,5 +233,10 @@ class AppendingJvmTest {
             false
         }
         assumeTrue(moved, "an open file cannot be moved on this platform")
+    }
+
+    private companion object {
+        /** Past every number this process has open, as a new descriptor takes the lowest one free. */
+        const val MOST_DESCRIPTORS = 10_240
     }
 }
