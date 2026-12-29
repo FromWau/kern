@@ -580,23 +580,24 @@ internal class WaitsForRoom {
 
     private val waits = mutableListOf<Wait>()
 
-    fun add(runner: SinkRunner, caller: Offered.Waiting) {
+    fun add(runner: SinkRunner, caller: Offered.Waiting, sent: Sent) {
         // Where there is no room, nobody would wait for it, nor let a later entry of its thread behind it.
-        orWithoutRoom(call = { waits += Wait(runner, caller) }, failed = { runner.leaveLine(caller) })
+        orWithoutRoom(call = { waits += Wait(runner, caller) }, failed = { runner.leaveLine(caller, sent) })
     }
 
     fun isWaitingFor(runner: SinkRunner): Boolean = waits.any { it.runner === runner }
 
-    /** Never throws. */
-    fun await() {
+    /** Never throws. [sent] is of the call that waits, for whoever finds it ended while it woke a sink. */
+    fun await(sent: Sent) {
         try {
             val start = TimeSource.Monotonic.markNow()
             // The shortest first, so none ends late behind a longer one. Those of one sink keep their order.
             waits.sortBy { it.caller.max }
-            waits.forEach { it.runner.awaitRoom(it.caller, start) }
+            waits.forEach { it.runner.awaitRoom(it.caller, start, sent) }
         } catch (_: Throwable) {
+            sent.noteLostWake()
             // By index, as an iterator is one more object on what may be a full heap.
-            for (index in waits.indices) waits[index].runner.leaveLine(waits[index].caller)
+            for (index in waits.indices) waits[index].runner.leaveLine(waits[index].caller, sent)
         }
     }
 }

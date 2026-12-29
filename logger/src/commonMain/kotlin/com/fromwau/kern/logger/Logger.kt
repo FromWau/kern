@@ -872,7 +872,7 @@ public class Logger {
         }
         val entry = LogEntry(time, tag, level, text, kept.withTextKeys(), throwable, error)
         waits = holdOrOffer(entry, waits, sent)
-        waits?.await()
+        waits?.await(sent)
     }
 
     /**
@@ -891,7 +891,7 @@ public class Logger {
     ) {
         val report = throwReport(message, thrown, sink, failed)
         val sent = Sent(from)
-        val _ = sent.notingLostWake { holdOrOffer(report, waits = null, sent)?.await() }
+        val _ = sent.notingLostWake { holdOrOffer(report, waits = null, sent)?.await(sent) }
     }
 
     /** [throwReport] for the [part] of an entry that threw [thrown]. */
@@ -973,7 +973,7 @@ public class Logger {
                         val isBehindOwn = all?.isWaitingFor(sink.runner) == true
                         val waiting = sink.runner.offer(entry, isBehindOwn, mayWait, sent)
                         sent.next = index + 1
-                        if (waiting != null) all = (all ?: WaitsForRoom()).also { it.add(sink.runner, waiting) }
+                        if (waiting != null) all = (all ?: WaitsForRoom()).also { it.add(sink.runner, waiting, sent) }
                     }
                 }
                 sent.next = SENT_TO_ALL

@@ -192,16 +192,20 @@ internal class SinkRunner(
         return offered as? Offered.Waiting
     }
 
-    /** Says that an [offer] ended while it woke the worker, with no `catch` of its own run, as on a full JVM heap. */
+    /**
+     * Says that an [offer] or a wait for room ended while it woke the worker, with no `catch` of its own run, as on a
+     * full JVM heap.
+     */
     fun wakeBrokeOff() {
         isWakeLost = true
     }
 
     /** Waits until [caller] has room, or its entry or another is dropped, for at most its whole time since [start]. */
-    fun awaitRoom(caller: Offered.Waiting, start: TimeMark) = leavingLine(caller) { queue.awaitRoom(caller, start) }
+    fun awaitRoom(caller: Offered.Waiting, start: TimeMark, sent: Sent) =
+        leavingLine(caller, sent) { queue.awaitRoom(caller, start) }
 
     /** Has the entry of [caller], whose log call cannot wait, take the place of another one now. */
-    fun leaveLine(caller: Offered.Waiting) = leavingLine(caller) { queue.leaveLine(caller) }
+    fun leaveLine(caller: Offered.Waiting, sent: Sent) = leavingLine(caller, sent) { queue.leaveLine(caller) }
 
     /**
      * Has all that is queued written at once. The answer comes once it is written or lost, once a write that began
@@ -307,7 +311,7 @@ internal class SinkRunner(
     fun threw(source: ThrowSource, message: String, thrown: Throwable, key: String = "") =
         calls.threw(source, message, thrown, key)
 
-    private inline fun leavingLine(caller: Offered.Waiting, leave: () -> Offered.Outcome?) {
+    private inline fun leavingLine(caller: Offered.Waiting, sent: Sent, leave: () -> Offered.Outcome?) {
         // Where it breaks off, out of line now, so that no later entry of its thread passes it.
         val outcome = orWithoutRoom(call = leave, failed = { leaveLineOrNull(caller) })
         if (outcome == null) {
@@ -315,7 +319,9 @@ internal class SinkRunner(
             return
         }
         // As in offer.
+        sent.waking = this
         orWithoutRoom(call = { follow(outcome) }, failed = { isWakeLost = true })
+        sent.waking = null
     }
 
     /** Null also where there is no room: it is still in line then, and gets its place as soon as there is. */

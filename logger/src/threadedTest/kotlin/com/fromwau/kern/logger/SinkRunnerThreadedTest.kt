@@ -180,7 +180,7 @@ class SinkRunnerThreadedTest {
         val waiting = assertNotNull(test.runner.offer(testEntry("3")))
 
         release.open()
-        test.runner.awaitRoom(waiting, TimeSource.Monotonic.markNow())
+        test.runner.awaitRoom(waiting, TimeSource.Monotonic.markNow(), Sent(writer = null))
 
         assertEquals(FlushEnd.Settled, test.flush())
         assertEquals(listOf("1", "2", "3"), sink.messages)
@@ -196,7 +196,7 @@ class SinkRunnerThreadedTest {
         test.log("2")
         val waiting = assertNotNull(test.runner.offer(testEntry("3")))
 
-        test.runner.awaitRoom(waiting, TimeSource.Monotonic.markNow())
+        test.runner.awaitRoom(waiting, TimeSource.Monotonic.markNow(), Sent(writer = null))
 
         assertEquals(mapOf(DropCause.QUEUE_FULL to 1L), test.health.droppedBy)
         release.open()
@@ -214,7 +214,7 @@ class SinkRunnerThreadedTest {
         val waiting = assertNotNull(test.runner.offer(testEntry("3")))
 
         test.remove(moment)
-        test.runner.awaitRoom(waiting, TimeSource.Monotonic.markNow())
+        test.runner.awaitRoom(waiting, TimeSource.Monotonic.markNow(), Sent(writer = null))
 
         assertEquals(mapOf(DropCause.CLOSED to 3L), test.health.droppedBy)
         assertEquals(0, test.runner.queued)
