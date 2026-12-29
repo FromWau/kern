@@ -636,6 +636,15 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
       not help there. A fresh tracing run gives the same 14 downcalls for a readable file, a missing one and a
       directory, and none for stdin alone. The list depends on the platform (C `long` differs), so the metadata kern
       ships needs one set per platform.
+      klap again (2026-12-29, GraalVM CE 25.6.5.1+2.1, Linux x64, not rerun here): the 0.7.0 published to Maven Local
+      on 2026-12-28 23:47 makes 28 kinds of downcalls to read a file, the build before it 14. An image built with
+      metadata for the old 14 fails every file read with "native access is not enabled". So a consumer's own list
+      breaks with every change of the calls `fs` binds: the metadata has to ship in the `fs-jvm` jar
+      (`META-INF/native-image`), before 0.7.0 is released. klap's list, for the calls its read makes only:
+      `example/graal-image/src/main/resources/META-INF/native-image/com.fromwau.kern/fs-jvm/reachability-metadata.json`
+      (klap, local `dev`, `ee260f6`).
+    - [ ] `NativeUnavailable` should tell a call that is not registered in an image apart from native access that is
+      not enabled (asked by klap, 2026-12-29; to decide).
     - [ ] `env`: `ForeignGetcwd` builds its class names at run time, which an image cannot resolve, so `user.dir` answers.
       Only where there is no `/proc`, so macOS (not run). The metadata for it is on the branch and worked on Linux.
     - [ ] `env`: in a deleted folder `System.getProperty("user.dir")` throws a `java.lang.Error` in an image, uncaught.
