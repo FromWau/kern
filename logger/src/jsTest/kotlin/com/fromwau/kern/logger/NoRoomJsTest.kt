@@ -138,14 +138,19 @@ class FullConfigureJsTest {
     }
 }
 
-/** Calls to the logger from each of the innermost frames of a few full stacks. */
+// Two of the 8 full stacks each, as all at once would take Mocha's 2 seconds on a busy runner.
+
 class NoRoomEvenJsTest : NoRoomJsTest(firstStack = 0)
 
-/** The same on the stacks in between, apart so that each test stays far from Mocha's 2 seconds. */
 class NoRoomOddJsTest : NoRoomJsTest(firstStack = 1)
 
+class NoRoomNextEvenJsTest : NoRoomJsTest(firstStack = 2)
+
+class NoRoomNextOddJsTest : NoRoomJsTest(firstStack = 3)
+
 /**
- * Calls to the logger on a full stack. JS alone, as Kotlin on Wasm cannot catch the engine's error for one.
+ * Calls to the logger from each of the innermost frames of full stacks. JS alone, as Kotlin on Wasm cannot catch the
+ * engine's error for one.
  *
  * @param firstStack how many frames of another size the first stack begins with, which has it end at another place.
  */
@@ -311,7 +316,7 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
         repeat(WARM) { callHere() }
         repeat(STACKS) { stack ->
             framesLeft = FRAMES * apart
-            val _ = fillBehind(firstStack + 2 * stack)
+            val _ = fillBehind(firstStack + CLASSES * stack)
         }
         assertTrue(tries > MOST_CALLS / 2, "only $tries calls were made")
         assertEquals(null, leak(), "threw from inside the logger")
@@ -513,7 +518,9 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
         const val CONFIGURE = 8
         const val LOG_THROWABLE = 9
 
-        const val STACKS = 4
+        // One class for each first stack, and as far apart are the stacks of one class.
+        const val CLASSES = 4
+        const val STACKS = 2
         const val FRAMES = 40
 
         // How deep the write of a sink goes, which has it need more stack than the logger's calls around it.
@@ -522,9 +529,9 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
         // More than the logger makes sure of.
         const val DEEP_SINK_FRAMES = 3000
 
-        // How many of the 160 calls of one test the engine may refuse before their first step, which nothing in the
-        // logger can catch. In 24 runs or more of each test on Node 22 to 26 it refused at most 33.
-        const val MOST_REFUSED = 40
+        // How many of the 80 calls of one test the engine may refuse before their first step, which nothing in the
+        // logger can catch. In 48 runs of each test on Node 22 to 26 it refused at most 10.
+        const val MOST_REFUSED = 20
         const val WARM = 3
         const val MOST_CALLS = STACKS * FRAMES + WARM
     }

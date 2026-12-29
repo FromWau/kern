@@ -135,11 +135,19 @@ class ManyStacksJsTest {
         assertTrue(counted > 0, "nothing had no room")
     }
 
-    @Test
-    fun `every log call to 2 sinks is written or counted once for each`() =
-        runTest { assertWrittenOrCounted(count = 2) }
-
     // In thirds, as each test has Mocha's 2 seconds, which all stacks at once took on a busy runner.
+
+    @Test
+    fun `every log call to 2 sinks is written or counted once for each on the first third of stacks`() =
+        runTest { assertWrittenOrCounted(count = 2, stacks = FIRST_THIRD) }
+
+    @Test
+    fun `every log call to 2 sinks is written or counted once for each on the second third of stacks`() =
+        runTest { assertWrittenOrCounted(count = 2, stacks = SECOND_THIRD) }
+
+    @Test
+    fun `every log call to 2 sinks is written or counted once for each on the last third of stacks`() =
+        runTest { assertWrittenOrCounted(count = 2, stacks = LAST_THIRD) }
 
     @Test
     fun `every log call to 9 sinks is written or counted once for each on the first third of stacks`() =
@@ -153,24 +161,50 @@ class ManyStacksJsTest {
     fun `every log call to 9 sinks is written or counted once for each on the last third of stacks`() =
         runTest { assertWrittenOrCounted(count = 9, stacks = LAST_THIRD) }
 
-    @Test
-    fun `every log call to 17 sinks is written or counted once for each on the first third of stacks`() =
-        runTest { assertWrittenOrCounted(count = 17, stacks = FIRST_THIRD) }
+    // In sixths, for the same reason.
 
     @Test
-    fun `every log call to 17 sinks is written or counted once for each on the second third of stacks`() =
-        runTest { assertWrittenOrCounted(count = 17, stacks = SECOND_THIRD) }
+    fun `every log call to 17 sinks is written or counted once for each on stacks 0 to 24`() =
+        runTest { assertWrittenOrCounted(count = 17, stacks = 0..24) }
 
     @Test
-    fun `every log call to 17 sinks is written or counted once for each on the last third of stacks`() =
-        runTest { assertWrittenOrCounted(count = 17, stacks = LAST_THIRD) }
+    fun `every log call to 17 sinks is written or counted once for each on stacks 25 to 49`() =
+        runTest { assertWrittenOrCounted(count = 17, stacks = 25..49) }
+
+    @Test
+    fun `every log call to 17 sinks is written or counted once for each on stacks 50 to 74`() =
+        runTest { assertWrittenOrCounted(count = 17, stacks = 50..74) }
+
+    @Test
+    fun `every log call to 17 sinks is written or counted once for each on stacks 75 to 99`() =
+        runTest { assertWrittenOrCounted(count = 17, stacks = 75..99) }
+
+    @Test
+    fun `every log call to 17 sinks is written or counted once for each on stacks 100 to 124`() =
+        runTest { assertWrittenOrCounted(count = 17, stacks = 100..124) }
+
+    @Test
+    fun `every log call to 17 sinks is written or counted once for each on stacks 125 to 149`() =
+        runTest { assertWrittenOrCounted(count = 17, stacks = 125..149) }
 
     @Test
     fun `every log call to a full queue is written or counted once`() =
         runTest { assertWrittenOrCounted(count = 2, capacity = 2) }
 
     @Test
-    fun `no flush or close on a full stack has one with room refused after it`() = runTest {
+    fun `no flush or close on a full stack has one with room refused after it on the first third of stacks`() =
+        runTest { assertNoneRefusedAfter(FIRST_THIRD) }
+
+    @Test
+    fun `no flush or close on a full stack has one with room refused after it on the second third of stacks`() =
+        runTest { assertNoneRefusedAfter(SECOND_THIRD) }
+
+    @Test
+    fun `no flush or close on a full stack has one with room refused after it on the last third of stacks`() =
+        runTest { assertNoneRefusedAfter(LAST_THIRD) }
+
+    /** That a flush with room is not refused after flushes and closes on each of the full [stacks]. */
+    private fun assertNoneRefusedAfter(stacks: IntRange) {
         val sink = Recorder("app")
         val installed = logger.addOrFail(sink)
         val calls = listOf({ val _ = logger.flush() }, { val _ = logger.close() }, { val _ = installed.close() })
@@ -179,6 +213,7 @@ class ManyStacksJsTest {
 
         callOnFullStacks(
             FLUSH_FRAMES,
+            stacks,
             between = {
                 val flushed = logger.flush().errorOrNull()
                 if (flushed != null && flushed !is FlushError.Lost) refused += flushed
