@@ -91,25 +91,34 @@ class ManyStacksJsTest {
     /** Has a frame of its own size, so each more of them ends the stack at another place. */
     private fun fillBehind(frames: Int): Int = if (frames == 0) fillThenCall() else fillBehind(frames - 1) + 1
 
-    /** Makes [call] from the innermost [frames] of full stacks, with [between] after each, with room again. */
-    private fun callOnFullStacks(frames: Int, between: () -> Unit = {}, call: () -> Unit) {
+    /** Makes [call] from the innermost [frames] of the full [stacks], with [between] after each, with room again. */
+    private fun callOnFullStacks(
+        frames: Int,
+        stacks: IntRange = 0..<STACKS,
+        between: () -> Unit = {},
+        call: () -> Unit,
+    ) {
         this.call = call
         val _ = FullStack
         repeat(WARM) { call() }
-        repeat(STACKS) { stack ->
+        stacks.forEach { stack ->
             framesLeft = frames
             val _ = fillBehind(stack)
             between()
         }
-        assertEquals(STACKS * frames, tries)
+        assertEquals(stacks.count() * frames, tries)
     }
 
     /** That each sink of [count] wrote or lost each entry, but for those whose call threw at the caller. */
-    private suspend fun assertWrittenOrCounted(count: Int, capacity: Int = 10_000) {
+    private suspend fun assertWrittenOrCounted(
+        count: Int,
+        capacity: Int = 10_000,
+        stacks: IntRange = 0..<STACKS,
+    ) {
         val sinks = List(count) { Recorder("$it", capacity = capacity) }
         val installed = sinks.map { logger.addOrFail(it) }
         val message = { "${tries - 1}" }
-        callOnFullStacks(LOG_FRAMES) {
+        callOnFullStacks(LOG_FRAMES, stacks) {
             log.i(message = message)
             isDone = true
         }
@@ -130,13 +139,31 @@ class ManyStacksJsTest {
     fun `every log call to 2 sinks is written or counted once for each`() =
         runTest { assertWrittenOrCounted(count = 2) }
 
-    @Test
-    fun `every log call to 9 sinks is written or counted once for each`() =
-        runTest { assertWrittenOrCounted(count = 9) }
+    // In thirds, as each test has Mocha's 2 seconds, which all stacks at once took on a busy runner.
 
     @Test
-    fun `every log call to 17 sinks is written or counted once for each`() =
-        runTest { assertWrittenOrCounted(count = 17) }
+    fun `every log call to 9 sinks is written or counted once for each on the first third of stacks`() =
+        runTest { assertWrittenOrCounted(count = 9, stacks = FIRST_THIRD) }
+
+    @Test
+    fun `every log call to 9 sinks is written or counted once for each on the second third of stacks`() =
+        runTest { assertWrittenOrCounted(count = 9, stacks = SECOND_THIRD) }
+
+    @Test
+    fun `every log call to 9 sinks is written or counted once for each on the last third of stacks`() =
+        runTest { assertWrittenOrCounted(count = 9, stacks = LAST_THIRD) }
+
+    @Test
+    fun `every log call to 17 sinks is written or counted once for each on the first third of stacks`() =
+        runTest { assertWrittenOrCounted(count = 17, stacks = FIRST_THIRD) }
+
+    @Test
+    fun `every log call to 17 sinks is written or counted once for each on the second third of stacks`() =
+        runTest { assertWrittenOrCounted(count = 17, stacks = SECOND_THIRD) }
+
+    @Test
+    fun `every log call to 17 sinks is written or counted once for each on the last third of stacks`() =
+        runTest { assertWrittenOrCounted(count = 17, stacks = LAST_THIRD) }
 
     @Test
     fun `every log call to a full queue is written or counted once`() =
@@ -189,6 +216,9 @@ class ManyStacksJsTest {
     private companion object {
         const val WARM = 3
         const val STACKS = 150
+        val FIRST_THIRD = 0..<50
+        val SECOND_THIRD = 50..<100
+        val LAST_THIRD = 100..<STACKS
 
         // From where all of a call has room.
         const val QUEUE_FRAMES = 12
