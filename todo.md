@@ -266,8 +266,7 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     replaced `Dispatchers.IO.limitedParallelism(1)`. The reason given, a dispatch on a full stack breaking that pool
     for the whole app, was not reproduced by the reviewer and has no test. Prove it with a test and keep them, keep
     them as they are, or go back to the shared pool. Waiting on it: new threads inherit thread locals and priority; a
-    mark left set on a pooled thread after a full heap sends its later reports to standard error; `SinkThreadsJvmTest`
-    starts about 4,000 threads per program. Also with it: every caller that waits in a flush or close can start a
+    mark left set on a pooled thread after a full heap sends its later reports to standard error. Also with it: every caller that waits in a flush or close can start a
     thread of its own (`Waiter.add`, `SinkThread.run`), which then idles up to 10 s; only one stays serving, but
     nothing bounds the peak below the number of callers (277 for 1,000 flushes on Windows CI, 54 on Linux here).
     **Evidence (2026-12-29, branch `b1-sink-threads`, `83773fb4`, not merged):** reproduced for a full stack on
@@ -287,7 +286,7 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     dispatcher loses the full-stack promise and the docs say so; native runs on `Dispatchers.IO.limitedParallelism(1)`
     today (`Blocking.native.kt:8`), so own threads there are new code (whether a stack overflow can be caught there
     at all is unchecked). The seam is `SinkTerms.dispatchers`, internal. Still open from B1: new threads inherit
-    thread locals and priority; `SinkThreadsJvmTest` starts about 4,000 threads; no bound on the peak of threads of
+    thread locals and priority; no bound on the peak of threads of
     waiting callers.
   - [ ] **Open, cause unknown:** `DroppedFrameJvmTest` "the logger goes on after a full heap ended the report of a
     throwing block without its finally" timed out once on Windows CI (run 52502704553, JDK 25: one child not over
@@ -296,6 +295,16 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     its count of wakes twice 2 s apart and every thread's stack: wakes rising means a slow runner, standing still a
     hang. Candidates: the warm-up loop has no limit of its own; `DroppedFrames.endOne` counts 20,000 sleeps, not
     time. Not the `FullHeapJvmTest` case.
+  - [x] **First macOS results for the rebuilt core** (2026-12-29, runs 52502704663 and the one on `8794b802`): no
+    logger defect, every failure a test that assumed more cores, punctual timers or Linux's thread limit (the runner:
+    3 cores, 7 GB, timers about 90 ms late, 2048 threads per process). Fixed in the tests: removed sinks in
+    `ThreadedTest` get 20 s to drain and not 500 ms; `ManyStacksJsTest` with 9 and 17 sinks runs in thirds; a blocked
+    collector has a gate per flow; `EarlyTimeoutProgram` stops a stack once it has room; `SinkThreadsJvmTest` peaks
+    near 1,030 threads and counts only dispatches cut off inside the dispatcher; `LateWarningTest` ends its send
+    without a timer. New tests from the review: `SinkRunnerSendTest` "a close whose time a warning took tells of the
+    batch it then dropped", `NoRoomJvmTest` "a wait that a full stack cuts short has no answer" (the `isCutShort`
+    check in `SinkWait.kt` was pinned by none). On `8794b802` iOS, tvOS, macosArm64 and Node.js on macOS are green;
+    the JVM job is still to be seen with these fixes, and failed there once more in `FullHeapJvmTest` (the 1 in 100).
   - [ ] `ManyStacksJsTest` leaves its sinks ending for the next test: in WebKit the first test after it takes 10 to
     11 s, and one with a 5 s wait placed there would fail as `NoRoomJsTest` did in CI (fixed there, `179531b9`).
   - [ ] **Owner to decide:** a log call to a sink that does nothing is about 17 % slower than before the rebuild
