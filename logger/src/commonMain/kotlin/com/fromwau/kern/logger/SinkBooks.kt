@@ -1,9 +1,6 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
-import com.fromwau.kern.result.Err
-import com.fromwau.kern.result.Ok
-import com.fromwau.kern.result.errorOrNull
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -37,9 +34,6 @@ internal class SinkBooks(
     private var core = SinkCore()
     private val losses = Losses()
     private var failures = Failures()
-
-    // The last call that was to be made again. Only of whoever makes the calls, one at a time.
-    private var again: Call? = null
 
     // How many of noRoom the losses count already: noRoom itself is never set back, as log calls add to it meanwhile.
     private var countedNoRoom = 0
@@ -196,7 +190,7 @@ internal class SinkBooks(
     /** Has what is queued written at once, a retry included, and gives what waits for that. */
     fun flush(): Begun<FlushEnd> = begin({ Action.Hurry }) { target ->
         urgentUpTo = target
-        flushed(target, running = runningPhase?.call)
+        flushWait(queue, target, running = runningPhase?.call)
     }
 
     /**
@@ -206,7 +200,7 @@ internal class SinkBooks(
     fun close(by: ComparableTimeMark): Begun<EmptyResult<SinkError>> =
         begin({ if (core.order is Order.Remove) Action.Hurry else Action.Close(by) }) { target ->
             countDropped()
-            closed(target, droppedBefore = losses[DropCause.CLOSED])
+            closeWait(queue, losses, target)
         }
 
     /** Says what [choose] picks and has [waitFor] wait for what comes of it, given the position of the newest entry. */
@@ -234,10 +228,10 @@ internal class SinkBooks(
     /** Waits until [mark] is no longer when the sink gives up. */
     fun watch(mark: ComparableTimeMark): SinkWait<Unit> {
         val wait = SinkWait(
-            look = { _ -> if (core.phase !is Phase.Dead && core.deadline == mark) null else Unit },
+            look = { _, core -> if (core.phase !is Phase.Dead && core.deadline == mark) null else Unit },
             soFar = {},
         )
-        val isOver = lock.withLock { wait.isAnsweredBy(said = null).also { if (!it) waits += wait } }
+        val isOver = lock.withLock { wait.isAnsweredBy(said = null, core).also { if (!it) waits += wait } }
         if (isOver) {
             val _ = wait.over.complete()
         }
@@ -257,10 +251,7 @@ internal class SinkBooks(
 
     fun isSettled(target: Long): Boolean = queue.isSettled(target)
 
-    fun stillQueued(error: SinkError?): FlushEnd {
-        val count = queue.size
-        return FlushEnd.StillQueued(if (error == null) Pending.TimedOut(count) else Pending.GaveUp(count, error))
-    }
+    fun stillQueued(error: SinkError?): FlushEnd = queue.stillQueued(error)
 
     /** Whether [call] is what the sink does now. What comes of any other call changes nothing. */
     fun isCurrent(call: Call): Boolean = lock.withLock { runningPhase?.call === call }
@@ -302,7 +293,7 @@ internal class SinkBooks(
      * a close that is made again, as it may have broken off in its warning.
      */
     fun toTell(call: Call): Gap? = lock.withLock {
-        if (runningPhase?.call !== call || call is Call.Close && again === call) return null
+        if (runningPhase?.call !== call || call is Call.Close && call.isAgain) return null
         countDropped()
         losses.toTell()
     }
@@ -375,11 +366,11 @@ internal class SinkBooks(
             when (val phase = core.phase) {
                 is Phase.Calling -> phase.call
                 is Phase.Dead.LetGo -> phase.call
-                is Phase.Between, is Phase.Retrying, is Phase.Dead.Closed -> null
+                is Phase.Between, is Phase.Retrying, is Phase.Dead.Closed, is Phase.Dead.Unclosed -> null
             }
         } ?: return Todo.Ask
-        if (!call.isMade[0] && again !== call && isCurrent(call)) {
-            again = call
+        if (!call.isMade[0] && !call.isAgain && isCurrent(call)) {
+            call.isAgain = true
             return when (call) {
                 is Call.Write -> Todo.Write(call)
                 is Call.Close -> Todo.Close(call)
@@ -397,7 +388,9 @@ internal class SinkBooks(
         }
         val isNew = answered(call, failure, hasTaken = failure != broken)
         if (isNew && failure != null && thrown != null) failed(failure, thrown)
-        return tell(Action.Returned(call, if (failure == null) Ok(Unit) else Err(failure), spread = 0.0))
+        val result = resultOf(failure)
+        val isUnmade = call is Call.Close && !call.isMade[0]
+        return tell(if (isUnmade) Action.Unmade(call, result) else Action.Returned(call, result, spread = 0.0))
     }
 
     /** A wait that began, with what is left to do for it and the newest entry it is for. */
@@ -420,7 +413,7 @@ internal class SinkBooks(
             }
         }
         // One answered before is told of by whoever answered it, once that has told of the news before it.
-        waits.forEach { if (it.answer == null && it.isAnsweredBy(action)) news[News.ANSWER] = true }
+        waits.forEach { if (it.answer == null && it.isAnsweredBy(action, core)) news[News.ANSWER] = true }
         return watched?.let { Todo.Watch(it, todo) } ?: todo
     }
 
@@ -493,6 +486,7 @@ internal class SinkBooks(
                 },
             )
         }
+        gatherEnd = null
     }
 
     /**
@@ -538,64 +532,16 @@ internal class SinkBooks(
         val dropped = closed - reportedClosed
         val report = when {
             isEndReported -> null
-            phase is Phase.Dead.LetGo -> LossReport(
-                LoggerReport.Loss.Abandoned(inAll),
-                "was let go of in a ${nameOf(phase.call)} that does not return: ${entries(inAll)} lost",
-            )
-            phase is Phase.Dead.Closed && inAll > 0 -> LossReport(
-                LoggerReport.Loss.Removed(inAll),
-                "was removed and closed: ${entries(inAll)} lost in all",
-            )
+            phase is Phase.Dead -> lossAtEnd(phase, inAll, sends)
             // Told of as the removal ends.
             dropped == 0L || core.order is Order.Remove -> null
             // A failing sink has been reported for its failure already.
             failures.since != null -> null
-            else -> LossReport(
-                LoggerReport.Loss.CloseTimedOut(dropped),
-                "dropped ${entries(dropped)}: a close ran out of time",
-            )
+            else -> lossOfClose(dropped)
         }
         isEndReported = phase is Phase.Dead
         reportedClosed = closed
         return report
-    }
-
-    private fun nameOf(call: Call): String = when (call) {
-        is Call.Close -> if (sends && !call.isMade[0]) "send" else "close"
-        is Call.Write -> if (!call.batch.isTransformed) "transform" else if (sends) "send" else "write"
-    }
-
-    /** Waits for the entries up to [target], or for a write under Retry to fail that began after [running]. */
-    private fun flushed(target: Long, running: Call?): SinkWait<FlushEnd> = SinkWait(
-        look = { said ->
-            val failed = (said as? Action.Returned)?.takeIf { core.phase is Phase.Retrying && it.call !== running }
-            when {
-                queue.isSettled(target) -> FlushEnd.Settled
-                failed != null -> stillQueued(failed.result.errorOrNull())
-                else -> null
-            }
-        },
-        soFar = { stillQueued(error = null) },
-    )
-
-    /** Waits for a close behind the entries up to [target], when closes had given up on [droppedBefore] in all. */
-    private fun closed(target: Long, droppedBefore: Long): SinkWait<EmptyResult<SinkError>> {
-        fun dropped() = (losses[DropCause.CLOSED] - droppedBefore).toInt()
-
-        fun orDropped(result: EmptyResult<SinkError>): EmptyResult<SinkError> =
-            if (dropped() > 0) Err(SinkError.TimedOut(dropped())) else result
-
-        return SinkWait(
-            look = {
-                when (val phase = core.phase) {
-                    is Phase.Between.Closed -> if (queue.isSettled(target)) orDropped(phase.result) else null
-                    is Phase.Dead.Closed -> orDropped(phase.result)
-                    is Phase.Dead.LetGo -> Err(SinkError.TimedOut(dropped()))
-                    Phase.Between.Idle, is Phase.Calling, is Phase.Retrying -> null
-                }
-            },
-            soFar = { Err(SinkError.TimedOut(dropped() + queue.size)) },
-        )
     }
 
     private fun madeHealth(): SinkHealth {
@@ -679,7 +625,7 @@ private val SinkCore.batchInHand: Batch?
 
 private fun shown(core: SinkCore): SinkState = when (core.phase) {
     is Phase.Dead.Closed -> SinkState.Done.Closed
-    is Phase.Dead.LetGo -> SinkState.Done.Abandoned
+    is Phase.Dead.LetGo, is Phase.Dead.Unclosed -> SinkState.Done.Abandoned
     is Phase.Between, is Phase.Calling, is Phase.Retrying ->
         if (core.order is Order.Remove) SinkState.Draining else SinkState.Active
 }

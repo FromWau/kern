@@ -67,8 +67,9 @@ public sealed interface LoggerReport {
         public data class CloseTimedOut(val count: Long) : Loss
 
         /**
-         * The sink was removed and a call into it does not return, so the logger let go of it. It lost [count] entries
-         * in all while it was the logger's, those it still held included.
+         * The sink was removed and a call into it does not return, or its close could not be called for want of memory
+         * or stack, so the logger let go of it. It lost [count] entries in all while it was the logger's, those it
+         * still held included.
          */
         public data class Abandoned(val count: Long) : Loss
 

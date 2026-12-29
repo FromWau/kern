@@ -67,36 +67,36 @@ internal sealed interface Phase {
     sealed interface Dead : Phase {
         data class Closed(val result: EmptyResult<SinkError>) : Dead
 
+        /** The sink's own close could not be called, which [result] says why. */
+        data class Unclosed(val result: EmptyResult<SinkError>) : Dead
+
         /** The time of the removal, or of a close that began after it, ended during [call], which may still run. */
         data class LetGo(val call: Call) : Dead
     }
 }
 
 /** One call into the sink, known by its identity: a retry of the same batch is another call. */
-internal sealed interface Call {
+internal sealed class Call {
     /**
      * One element: whether the call counts as failed where it breaks off, and is not made again. A write from when a
      * worker begins to make it, or a flush or close on a full stack has handed the sink its batch. A close from when
      * the sink's own close is called, and not only the write of a warning before it.
      */
-    val isMade: BooleanArray
+    val isMade: BooleanArray = BooleanArray(1)
 
     /**
      * One element: what the last thing asked of the sink for this threw, noted before anything that may find no room.
      * Of any type, as code in JS can throw what is no [Throwable].
      */
-    val thrown: Array<Any?>
+    val thrown: Array<Any?> = arrayOfNulls(1)
+
+    /** Whether it broke off before it [isMade] and is made once more. Only of whoever makes the calls. */
+    var isAgain: Boolean = false
 
     /** @param failures how many tries of [batch] failed in a row before this one. */
-    class Write(val batch: Batch, val failures: Int) : Call {
-        override val isMade: BooleanArray = BooleanArray(1)
-        override val thrown: Array<Any?> = arrayOfNulls(1)
-    }
+    class Write(val batch: Batch, val failures: Int) : Call()
 
-    class Close : Call {
-        override val isMade: BooleanArray = BooleanArray(1)
-        override val thrown: Array<Any?> = arrayOfNulls(1)
-    }
+    class Close : Call()
 }
 
 /** What a sink was told to do beyond writing what is logged. */
@@ -138,6 +138,9 @@ internal sealed interface Action {
      * and then what its batch holds is lost.
      */
     data class Skipped(val call: Call.Write) : Action
+
+    /** [call] ended with [result] before the sink's own close was called, and is not made again. */
+    data class Unmade(val call: Call.Close, val result: EmptyResult<SinkError>) : Action
 
     /** A flush waits for the sink, so a retry is due at once. */
     data object Hurry : Action
@@ -230,6 +233,7 @@ internal fun next(
     is Action.Took -> core.begin(Call.Write(action.batch, failures = 0), now)
     is Action.Returned -> core.returned(action, onFailure, now)
     is Action.Skipped -> core.skipped(action.call)
+    is Action.Unmade -> core.unmade(action, queue)
     Action.Hurry -> core.hurried(now).let { Next(it, it.wakeUp(queue)) }
     is Action.Close -> core.close(action.by, queue, now)
     is Action.Remove -> core.remove(action.by, queue, now)
@@ -295,6 +299,14 @@ private fun SinkCore.skipped(call: Call.Write): Next =
     } else {
         returnedLate(call)
     }
+
+/** Leaves the sink open, for a later close to call its own, but a removed one with nothing left to write as it is. */
+private fun SinkCore.unmade(action: Action.Unmade, queue: QueueView): Next = when {
+    phase !is Phase.Calling.Closing || phase.call !== action.call -> returnedLate(action.call)
+    queue.oldest != null && order.covers(queue.oldest) -> Next(copy(phase = Phase.Between.Idle), Todo.Ask)
+    order is Order.Remove -> Next(copy(phase = Phase.Dead.Unclosed(action.result)), Todo.End)
+    else -> Next(copy(phase = Phase.Between.Idle, order = Order.None), Todo.Ask)
+}
 
 /** What whoever made [call] does once the state has left it. */
 private fun SinkCore.returnedLate(call: Call): Next {

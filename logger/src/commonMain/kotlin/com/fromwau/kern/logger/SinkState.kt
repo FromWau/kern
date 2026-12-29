@@ -19,7 +19,9 @@ public sealed interface SinkState {
         /**
          * A call into it did not return in the time a removed sink has, so the logger let go of it, and what it held is
          * lost. Once the call returns, the sink is closed, unless that call was its close. [Logger.configure] refuses
-         * to add the same sink again until the call, and the close after it, have returned.
+         * to add the same sink again until the call, and the close after it, have returned or can never return.
+         *
+         * Also a sink whose close could not even be called, for want of memory or stack: it was never closed.
          */
         public data object Abandoned : Done
     }

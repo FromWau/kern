@@ -102,11 +102,6 @@ internal class SinkRunner(
     @Volatile
     private var isNewsOwed = false
 
-    // Whether held entries are offered, under the logger's lock, where no code of the app's may run. A plain field, as
-    // whoever sets it back may have no room for a call.
-    @Volatile
-    private var isReplaying = false
-
     /**
      * Whether a step is under way, a suspended send included: from before it asks until what came of it is published,
      * which may run code of the app's. A plain field is enough, as only [stepHere] reads it, where there is one thread.
@@ -155,7 +150,7 @@ internal class SinkRunner(
 
     /** Whether no call into the sink runs any more and none will: only then may another runner have the same sink. */
     val isOver: Boolean
-        get() = books.isDead && !(books.isLetGo && hasWorker)
+        get() = books.isDead && !(books.isLetGo && place.load()?.worker?.isStopped == false)
 
     /** Has the calls from the next one on use the settings and the transform of [configured], for the same sink. */
     fun configure(configured: ConfiguredSink) = calls.configured.store(configured)
@@ -167,8 +162,8 @@ internal class SinkRunner(
      * Queues [entry], or drops one as the sink's [DropPolicy] says when the queue is full, or [entry] itself once the
      * sink was removed. Returns a log call in line for room, for [awaitRoom] or [leaveLine]; null for any other.
      *
-     * @param mayWait false for a held entry, offered under the logger's lock by a flush or close. That is to ask this
-     *   runner next, which tells of what came of the offer.
+     * @param mayWait false for a held entry, offered under the logger's lock, where no code of the app's may run, by a
+     *   flush or close. That is to ask this runner next, which tells of what came of the offer.
      */
     fun offer(
         entry: LogEntry,
@@ -185,12 +180,10 @@ internal class SinkRunner(
                 return null
             },
         )
-        if (!mayWait) isReplaying = true
         sent.waking = this
         // The entry is in the books, and the next call wakes.
-        orWithoutRoom(call = { follow(offered) }, failed = { isWakeLost = true })
+        orWithoutRoom(call = { follow(offered, isReplay = !mayWait) }, failed = { isWakeLost = true })
         sent.waking = null
-        if (!mayWait) isReplaying = false
         return offered as? Offered.Waiting
     }
 
@@ -331,13 +324,13 @@ internal class SinkRunner(
         orWithoutRoom(call = { queue.leaveLine(caller) }, failed = { null })
 
     /** Does what became of an entry asks for. */
-    private fun follow(offered: Offered) {
+    private fun follow(offered: Offered, isReplay: Boolean = false) {
         when (offered) {
             Offered.Outcome.DroppedAtEnd -> Unit
-            Offered.Outcome.ForIdleWorker, is Offered.Waiting -> wake()
-            Offered.Outcome.Queued, Offered.Outcome.Dropped -> wakeIfStopped()
+            Offered.Outcome.ForIdleWorker, is Offered.Waiting -> wake(isReplay)
+            Offered.Outcome.Queued, Offered.Outcome.Dropped -> wakeIfStopped(isReplay)
             Offered.Outcome.DroppedFirst -> {
-                wakeIfStopped()
+                wakeIfStopped(isReplay)
                 host.lost(queueFull)
             }
         }
@@ -535,20 +528,18 @@ internal class SinkRunner(
 
     private class Place(val worker: Worker, val isAsleep: Boolean)
 
-    private val hasWorker: Boolean
-        get() = place.load()?.worker?.let { it.hasEnded || it.job.isCancelled } == false
-
-    private fun wakeIfStopped() {
-        if (isWakeLost || place.load()?.worker?.isStopped != false) wake()
+    private fun wakeIfStopped(isReplay: Boolean = false) {
+        if (isWakeLost || place.load()?.worker?.isStopped != false) wake(isReplay)
     }
 
-    private fun wake() {
+    /** @param isReplay whether this runs under the logger's lock, as [offer] may. */
+    private fun wake(isReplay: Boolean = false) {
         val wasLost = isWakeLost
         // First, so that a wake lost from here on is seen.
         isWakeLost = false
         orWithoutRoom(
             call = {
-                startWorker(wasLost)
+                startWorker(wasLost, isReplay)
                 val placed = place.load()
                 if (placed != null) placed.worker.wake()
             },
@@ -560,10 +551,15 @@ internal class SinkRunner(
     }
 
     /** Starts a worker where there is none, or where one sleeps whose wake [isLost]. */
-    private fun startWorker(isLost: Boolean) {
+    private fun startWorker(isLost: Boolean, isReplay: Boolean) {
         val last = place.load()
         val goesOn = last != null && !last.worker.isStopped && !(isLost && last.isAsleep)
         if (goesOn || books.isDead) return
+        if (isReplay && last != null) {
+            // The end of the last one runs code of the app's, so this is for the flush or close that follows.
+            isWakeLost = true
+            return
+        }
         val next = Worker()
         if (!place.compareAndSet(last, next.asleep)) return next.job.cancel()
         try {
@@ -571,8 +567,8 @@ internal class SinkRunner(
         } catch (e: Throwable) {
             next.job.cancel()
             books.startFailed(e)
-            // Looked at after it is noted: where the replay still runs, the flush or close that follows finds it.
-            if (!isReplaying) books.tellHealth()
+            // The flush or close that follows a replay tells of it.
+            if (!isReplay) books.tellHealth()
         }
         last?.worker?.end()
     }

@@ -69,6 +69,8 @@ public class InstalledSink internal constructor(
      * old.state.first { it is SinkState.Done }
      * ```
      *
+     * A close can return a moment before this shows what came of it.
+     *
      * To delete what the sink wrote, wait for Closed alone: an Abandoned sink may still be inside its call.
      *
      * A collector that is resumed in place, as on `Dispatchers.Unconfined`, runs on the thread that makes the change,
