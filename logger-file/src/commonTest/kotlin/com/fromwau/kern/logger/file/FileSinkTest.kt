@@ -426,7 +426,7 @@ class FileSinkTest {
         return KeptThenDeleted(sink, sink.write(after, SinkConfig()))
     }
 
-    private data class KeptThenDeleted(val sink: FileSink, val written: EmptyResult<SinkError>)
+    private data class KeptThenDeleted(val sink: FileAppender, val written: EmptyResult<SinkError>)
 
     @Test
     fun `a retry after a write cut short inside the kept lines of a deleted file writes every kept line`() {

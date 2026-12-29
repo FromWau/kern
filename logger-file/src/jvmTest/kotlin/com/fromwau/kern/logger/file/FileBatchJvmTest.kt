@@ -54,7 +54,7 @@ class FileBatchJvmTest {
         capacity: Int = 10_000,
         beforeAppend: (index: Int) -> Unit = {},
         failAppend: (index: Int) -> Boolean = { false },
-    ): FileSink {
+    ): FileAppender {
         val index = AtomicInteger()
         return testFileSink(file, capacity = capacity, onFailure = onFailure) { path ->
             path.openAppend().map { Recorded(it, index, beforeAppend, failAppend) }
@@ -77,7 +77,7 @@ class FileBatchJvmTest {
     }
 
     /** Logs "first", holds its append until [queued] more entries are logged, then lets the sink go on. */
-    private fun logBehindABusyFile(queued: Int, sink: (holdFirstAppend: (Int) -> Unit) -> FileSink) {
+    private fun logBehindABusyFile(queued: Int, sink: (holdFirstAppend: (Int) -> Unit) -> FileAppender) {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val _ = logger.addOrFail(

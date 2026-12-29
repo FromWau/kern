@@ -135,7 +135,7 @@ class FileSinkJvmTest {
             file.writeText("before\n").assertSuccess()
             file.chmod(0b110_000_000).assertSuccess()
             assumeTrue(setsAccessList("u:nobody:r"), "setfacl is missing or $dir takes no access control list")
-            val sink = FileSink(file, rolling = rolling).also { it.timeSource = time }
+            val sink = testFileSink(file, timeSource = time, rolling = rolling)
             sink.write(entry, SinkConfig()).assertSuccess()
             if (rolling == null) file.moveTo(Path(dir, "taken")).assertSuccess()
             time += FILE_CHECK_INTERVAL
@@ -154,7 +154,7 @@ class FileSinkJvmTest {
     }
 
     /** A sink whose first append fails, as a full disk would, leaving the torn-line check for the next write. */
-    private fun failingOnce(): FileSink {
+    private fun failingOnce(): FileAppender {
         var fail = true
         return testFileSink(file) { path ->
             path.openAppend().map { opened ->

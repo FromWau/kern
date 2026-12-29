@@ -19,6 +19,7 @@ import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.fs.writer
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.host.effectiveUserId
+import com.fromwau.kern.logger.BatchSink
 import com.fromwau.kern.logger.ConfigError
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.LogEntry
@@ -73,23 +74,23 @@ class FileRollingTest {
             .takeWhile { it.exists() }
             .map { log -> log.messages().map { it.toInt() } }
 
-    private fun FileSink.log(vararg numbers: Int): EmptyResult<SinkError> =
+    private fun BatchSink.log(vararg numbers: Int): EmptyResult<SinkError> =
         withRenderingReportsTo({ reports += it }) { writeBatch(numbers.map(::numbered), SinkConfig()) }
 
     /** A sink for [lines] lines a file, on a clock that stands still. */
     private fun sink(
         lines: Int = 2,
         keep: Int = 3,
-        openFile: (Path) -> Result<AppendFile, FileError> = { it.openAppend() },
-    ): FileSink {
+        calls: LogCalls = file.logCalls(),
+        openFile: ((Path) -> Result<AppendFile, FileError>)? = null,
+    ): FileAppender {
         val rolling = Rolling(maxBytes = lines * line.toLong(), keep)
-        return testFileSink(file, timeSource = time, rolling = rolling, openFile = openFile)
+        return testFileSink(file, timeSource = time, rolling = rolling, calls = calls, openFile = openFile)
     }
 
     /** Lets each move of a roll pass [onMove] first, which may answer a failure in its place. */
-    private fun FileSink.onMoves(onMove: (from: Int, to: Int) -> FileError?): FileSink = apply {
-        val real = rollCalls
-        rollCalls = object : RollCalls by real {
+    private fun onMoves(onMove: (from: Int, to: Int) -> FileError?): LogCalls = rollingBy { real ->
+        object : RollCalls by real {
             override fun files(): Result<NumberedFiles, FileError> = real.files().map { files ->
                 object : NumberedFiles by files {
                     override fun move(
@@ -100,6 +101,10 @@ class FileRollingTest {
             }
         }
     }
+
+    /** The calls on the log with those of a roll replaced by what [replace] makes of the real ones. */
+    private fun rollingBy(replace: (real: RollCalls) -> RollCalls): LogCalls =
+        file.logCalls().let { it.copy(roll = replace(it.roll)) }
 
     @Test
     fun `a full file is moved to number 1 and the oldest past keep is replaced`() {
@@ -205,9 +210,8 @@ class FileRollingTest {
             sink.log(1, 2, 3).assertSuccess()
             sink.close().assertSuccess()
             var moves = 0
-            val stopped = sink(lines = 1, keep = 3).onMoves { _, _ ->
-                if (moves++ == movesDone) throw Stopped() else null
-            }
+            val stopping = onMoves { _, _ -> if (moves++ == movesDone) throw Stopped() else null }
+            val stopped = sink(lines = 1, keep = 3, calls = stopping)
             try {
                 val _ = stopped.log(4)
             } catch (_: Stopped) {
@@ -225,10 +229,11 @@ class FileRollingTest {
     fun `a roll that fails writes on to the file and is reported once and tried once a second`() {
         var tries = 0
         var fails = true
-        val sink = sink(lines = 1).onMoves { _, _ ->
+        val calls = onMoves { _, _ ->
             tries++
             failed.takeIf { fails }
         }
+        val sink = sink(lines = 1, calls = calls)
 
         sink.log(1).assertSuccess()
         for (number in 2..5) sink.log(number).assertSuccess()
@@ -257,8 +262,12 @@ class FileRollingTest {
     fun `in a logger a failed roll is reported under the name of the sink and fails no entry`() {
         val logger = testLogger()
         logger.configure { it.copy(onReport = { report -> reports += report.text }) }.assertSuccess()
-        val sink = FileSink(file, name = "file", rolling = Rolling(maxBytes = line.toLong(), keep = 1))
-            .onMoves { _, _ -> failed }
+        val sink = testFileSink(
+            file,
+            name = "file",
+            rolling = Rolling(maxBytes = line.toLong(), keep = 1),
+            calls = onMoves { _, _ -> failed },
+        )
         val installed = logger.addOrFail(sink)
 
         for (number in 1..3) logger.tag("app").i { "00$number" }
@@ -277,8 +286,12 @@ class FileRollingTest {
         val taken = mutableListOf<LoggerReport>()
         val logger = testLogger()
         val _ = logger.configure { it.copy(onReport = { report -> taken += report }) }
-        val sink = FileSink(file, name = "file", rolling = Rolling(maxBytes = line.toLong(), keep = 1))
-            .onMoves { _, _ -> failed }
+        val sink = testFileSink(
+            file,
+            name = "file",
+            rolling = Rolling(maxBytes = line.toLong(), keep = 1),
+            calls = onMoves { _, _ -> failed },
+        )
         val _ = logger.addOrFail(sink)
 
         for (number in 1..3) logger.tag("app").i { "00$number" }
@@ -294,7 +307,7 @@ class FileRollingTest {
         val before = sink(lines = 1, keep = 3)
         before.log(1, 2, 3, 4).assertSuccess()
         before.close().assertSuccess()
-        val sink = sink(lines = 1, keep = 3).onMoves { from, _ -> failed.takeIf { from == 0 } }
+        val sink = sink(lines = 1, keep = 3, calls = onMoves { from, _ -> failed.takeIf { from == 0 } })
 
         for (number in 5..8) {
             sink.log(number).assertSuccess()
@@ -568,15 +581,17 @@ class FileRollingTest {
     @Test
     fun `a lock that could not be taken for another reason leaves the wait for a held one whole`() {
         var refused = true
-        val sink = sink(lines = 1)
-        val real = sink.rollCalls
-        sink.rollCalls = object : RollCalls by real {
-            override fun files(): Result<NumberedFiles, FileError> = real.files().map { files ->
-                object : NumberedFiles by files {
-                    override fun tryLock(): Result<FileLock, FileError> = if (refused) Err(failed) else files.tryLock()
+        val calls = rollingBy { real ->
+            object : RollCalls by real {
+                override fun files(): Result<NumberedFiles, FileError> = real.files().map { files ->
+                    object : NumberedFiles by files {
+                        override fun tryLock(): Result<FileLock, FileError> =
+                            if (refused) Err(failed) else files.tryLock()
+                    }
                 }
             }
         }
+        val sink = sink(lines = 1, calls = calls)
         sink.log(1, 2).assertSuccess()
         refused = false
         time += ROLL_RETRY_INTERVAL
@@ -610,14 +625,15 @@ class FileRollingTest {
 
     @Test
     fun `a log another process has just moved is opened anew without a wait or a report`() {
-        val sink = sink(lines = 1)
-        val real = sink.rollCalls
-        sink.rollCalls = object : RollCalls by real {
-            override fun files(): Result<NumberedFiles, FileError> {
-                file.moveTo(rolled(1)).assertSuccess()
-                return real.files()
+        val calls = rollingBy { real ->
+            object : RollCalls by real {
+                override fun files(): Result<NumberedFiles, FileError> {
+                    file.moveTo(rolled(1)).assertSuccess()
+                    return real.files()
+                }
             }
         }
+        val sink = sink(lines = 1, calls = calls)
 
         sink.log(1, 2).assertSuccess()
         sink.close().assertSuccess()

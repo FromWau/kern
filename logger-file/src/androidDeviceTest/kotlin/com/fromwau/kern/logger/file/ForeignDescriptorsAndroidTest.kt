@@ -3,8 +3,11 @@ package com.fromwau.kern.logger.file
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writer
+import com.fromwau.kern.logger.DropPolicy
+import com.fromwau.kern.logger.LogFormat
 import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.logger.SinkConfig
+import com.fromwau.kern.logger.SinkFailure
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.assertSuccess
 import java.nio.file.Files
@@ -35,10 +38,20 @@ class ForeignDescriptorsAndroidTest {
         beforeDescriptorLook { link -> looks.add(Files.readSymbolicLink(link).toString()) }
         try {
             val folder = dir.writer().assertSuccess()
-            for (sink in listOf(FileSink(file), FileSink(folder, "app.log"))) {
+            for (calls in listOf(file.logCalls(), folder.logCalls("app.log"))) {
                 // Past the time after which the sink looks at its path again.
                 val time = TestTimeSource()
-                sink.timeSource = time
+                val sink = FileAppender(
+                    file,
+                    LogFormat.TEXT,
+                    name = "file",
+                    SinkFailure.Retry(),
+                    capacity = 10_000,
+                    DropPolicy.LeastSevere,
+                    rolling = null,
+                    time,
+                    calls,
+                )
                 val config = SinkConfig(LogLevel.VERBOSE)
                 sink.write(entry, config).assertSuccess()
                 Files.move(log, Paths.get("$log.${rotated++}"))

@@ -2,10 +2,11 @@ package com.fromwau.kern.logger.file
 
 import com.fromwau.kern.fs.AppendFile
 import com.fromwau.kern.fs.FileError
-import com.fromwau.kern.fs.openAppend
 import com.fromwau.kern.logger.ConfiguredSink
+import com.fromwau.kern.logger.DropPolicy
 import com.fromwau.kern.logger.InstalledSink
 import com.fromwau.kern.logger.LogEntry
+import com.fromwau.kern.logger.LogFormat
 import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.logger.LogSink
 import com.fromwau.kern.logger.Logger
@@ -67,18 +68,27 @@ internal fun Logger.configureOrFail(sink: LogSink, transform: (SinkConfig) -> Si
     }.assertSuccess()
 }
 
-/** A [FileSink] with the clock and the open call it uses replaced. */
+/** What a [FileSink] on [path] does, with the clock and the calls it uses replaced, or its open call by [openFile]. */
 internal fun testFileSink(
     path: Path,
+    name: String = "file:$path",
     capacity: Int = 10_000,
     onFailure: SinkFailure = SinkFailure.Retry(),
     timeSource: TimeSource = TimeSource.Monotonic,
     rolling: Rolling? = null,
-    openFile: (Path) -> Result<AppendFile, FileError> = { it.openAppend() },
-): FileSink = FileSink(path, onFailure = onFailure, capacity = capacity, rolling = rolling).also {
-    it.timeSource = timeSource
-    it.openFile = { opened, _ -> openFile(opened) }
-}
+    calls: LogCalls = path.logCalls(),
+    openFile: ((Path) -> Result<AppendFile, FileError>)? = null,
+): FileAppender = FileAppender(
+    path,
+    LogFormat.TEXT,
+    name,
+    onFailure,
+    capacity,
+    DropPolicy.LeastSevere,
+    rolling,
+    timeSource,
+    if (openFile == null) calls else calls.copy(open = { opened, _ -> openFile(opened) }),
+)
 
 /** An exception whose every description throws, as a broken `toString()` override does. */
 internal class HostileException : Exception() {

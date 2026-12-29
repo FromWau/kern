@@ -16,6 +16,7 @@ import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.fs.writer
 import com.fromwau.kern.host.SystemCause
+import com.fromwau.kern.logger.LogSink
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Err
@@ -29,7 +30,7 @@ import kotlin.time.TestTimeSource
 
 /** Who may read a log and its lock once a [FileSink] on its path has rolled it. */
 class PathRollingPermissionsTest : FileRollingPermissionsContract() {
-    override fun fileSink(rolling: Rolling?): FileSink = FileSink(file, rolling = rolling)
+    override fun calls(): LogCalls = file.logCalls()
 }
 
 /** The same for a [FileSink] below a shared [Writer]. */
@@ -39,7 +40,7 @@ class WriterRollingPermissionsTest : FileRollingPermissionsContract() {
     @AfterTest
     fun closeWriter() = writer.close()
 
-    override fun fileSink(rolling: Rolling?): FileSink = FileSink(writer, "app.log", rolling = rolling)
+    override fun calls(): LogCalls = writer.logCalls("app.log")
 
     @Test
     fun `below a private writer a new file is for its owner alone whatever the last one was given`() {
@@ -100,13 +101,17 @@ abstract class FileRollingPermissionsContract {
     protected fun mode(path: Path): String = path.permissions().assertSuccess().toString()
 
     /** A sink that by default rolls before every entry but the first of an empty file. */
-    protected fun sink(maxBytes: Long = 1): FileSink =
-        fileSink(Rolling(maxBytes, keep = 3)).also { it.timeSource = time }
+    internal fun sink(maxBytes: Long = 1, calls: LogCalls = calls()): FileAppender =
+        fileSink(Rolling(maxBytes, keep = 3), calls)
 
     /** A sink on [file]. */
-    protected abstract fun fileSink(rolling: Rolling?): FileSink
+    private fun fileSink(rolling: Rolling?, calls: LogCalls = calls()): FileAppender =
+        testFileSink(file, timeSource = time, rolling = rolling, calls = calls)
 
-    protected fun FileSink.log(times: Int = 1) =
+    /** How the sink reaches [file]. */
+    internal abstract fun calls(): LogCalls
+
+    protected fun LogSink.log(times: Int = 1) =
         repeat(times) { write(entry, SinkConfig()).assertSuccess() }
 
     protected fun makeLog(mode: Int) {
@@ -137,7 +142,7 @@ abstract class FileRollingPermissionsContract {
             for (rolling in listOf(null, Rolling(maxBytes = 10_000, keep = 3))) {
                 for ((val how = key, val goes = value) in gone) {
                     makeLog(bits(mode))
-                    val sink = fileSink(rolling).also { it.timeSource = time }
+                    val sink = fileSink(rolling)
                     sink.log()
                     goes()
                     time += FILE_CHECK_INTERVAL
@@ -176,11 +181,11 @@ abstract class FileRollingPermissionsContract {
         if (!hasModes) return
         makeLog(0b110_100_100)
         file.moveTo(rolled(1)).assertSuccess()
-        val sink = sink()
-        val real = sink.rollCalls
-        sink.rollCalls = object : RollCalls by real {
+        val real = calls()
+        val refusing = object : RollCalls by real.roll {
             override fun openRolled() = Err(FileError.WriteFailed(rolled(1), SystemCause.Denied, null))
         }
+        val sink = sink(calls = real.copy(roll = refusing))
 
         sink.log()
         sink.close().assertSuccess()
@@ -192,10 +197,10 @@ abstract class FileRollingPermissionsContract {
     fun `a file others may read is made for its owner alone first`() {
         if (!hasModes) return
         makeLog(0b110_100_000)
-        val sink = fileSink(rolling = null).also { it.timeSource = time }
-        val real = sink.openFile
+        val real = calls()
         val opened = mutableListOf<String>()
-        sink.openFile = { path, privately -> real(path, privately).also { opened += mode(file) } }
+        val noting = real.copy(open = { path, privately -> real.open(path, privately).also { opened += mode(file) } })
+        val sink = fileSink(rolling = null, noting)
         sink.log()
         file.delete().assertSuccess()
         time += FILE_CHECK_INTERVAL
@@ -243,11 +248,13 @@ abstract class FileRollingPermissionsContract {
         if (!hasModes) return
         for (mode in listOf("rw-------", "rw-r-----")) {
             makeLog(bits(mode))
-            val stopped = sink()
             val failed = FileError.WriteFailed(file, SystemCause.NoSpace, null)
             var opens = 0
-            val real = stopped.openFile
-            stopped.openFile = { path, privately -> if (opens++ == 0) real(path, privately) else Err(failed) }
+            val real = calls()
+            val stopping = real.copy(
+                open = { path, privately -> if (opens++ == 0) real.open(path, privately) else Err(failed) },
+            )
+            val stopped = sink(calls = stopping)
             stopped.log()
             stopped.close().assertSuccess()
 
@@ -284,14 +291,14 @@ abstract class FileRollingPermissionsContract {
     fun `a log another process moves just before it is opened stays with its owner`() {
         if (!hasModes) return
         makeLog(OWNER_ONLY)
-        val sink = sink()
-        val real = sink.rollCalls
+        val real = calls()
         var looks = 0
-        sink.rollCalls = object : RollCalls by real {
-            override fun info(number: Int): Result<FileInfo, FileError> = real.info(number).also {
+        val moving = object : RollCalls by real.roll {
+            override fun info(number: Int): Result<FileInfo, FileError> = real.roll.info(number).also {
                 if (looks++ == 0) file.moveTo(rolled(1)).assertSuccess()
             }
         }
+        val sink = sink(calls = real.copy(roll = moving))
 
         sink.log()
         sink.close().assertSuccess()

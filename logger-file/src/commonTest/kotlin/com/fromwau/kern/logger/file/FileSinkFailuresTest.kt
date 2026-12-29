@@ -53,7 +53,7 @@ class FileSinkFailuresTest {
     fun cleanup() = dir.deleteRecursively().assertSuccess()
 
     /** A sink whose first append puts only the first [written] bytes in and answers [FileError.PartlyWritten]. */
-    private fun cutShortOnce(written: Int): FileSink = CutShortOnce(written).sink
+    private fun cutShortOnce(written: Int): FileAppender = CutShortOnce(written).sink
 
     /**
      * A sink whose first append once [armed] puts only the first [written] bytes in and answers
@@ -413,7 +413,7 @@ class FileSinkFailuresTest {
     private fun movedSink(
         time: TestTimeSource,
         refused: () -> FileError?,
-    ): FileSink {
+    ): FileAppender {
         val sink = testFileSink(file, timeSource = time) { path -> refused()?.let { Err(it) } ?: path.openAppend() }
         sink.write(entry.copy(message = "one"), SinkConfig()).assertSuccess()
         file.moveTo(taken).assertSuccess()

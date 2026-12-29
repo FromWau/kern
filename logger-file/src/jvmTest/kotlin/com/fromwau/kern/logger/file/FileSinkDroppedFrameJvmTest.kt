@@ -35,9 +35,8 @@ internal object DroppedWriteProgram {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        val sink = FileSink(Path(args.single()))
+        val sink = testFileSink(Path(args.single()), timeSource = Time)
         val entries = listOf(LogEntry(Clock.System.now(), "app", LogLevel.INFO, "line"))
-        sink.timeSource = Time
         repeat(3) {
             repeat(100_000) { val _ = sink.writeBatch(entries, SinkConfig()) }
             // The JIT compiles beside this.
