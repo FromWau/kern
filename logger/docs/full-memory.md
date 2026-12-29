@@ -73,7 +73,9 @@ resume it.
 In the same way it can lose a `send` of a [`SuspendingSink`](your-own-sink.md#a-sink-that-suspends):
 
 - Before your code in it runs, that is a failed write with the JVM's error. `onFailure` decides about the entries, and
-  the sink goes on.
+  the sink goes on at once, or with the next log call, `flush` or `close` that has room. If what was lost is the
+  warning about dropped entries right before the sink closes, it closes without that warning. `health` still counts
+  those entries.
 - Once your code in it has begun, the sink can stay silent, with its entries in `queued`. Every `flush` and `close` says
   so in time. The logger does not send them again by itself, as the destination may have them. Remove the sink and add a
   new one.

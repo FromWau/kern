@@ -254,9 +254,6 @@ internal class SinkCalls(
         val worker = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
         val answer = answerOf(call, entries)
         val noted = call.thrown
-        val isMade = call.isMade
-        // The warning before a close comes first, so where that is lost the sink knows nothing of the close either.
-        val isMadeIfLost = call is Call.Write
         return answered(call, entries, answer) {
             // Not what withTimeoutOrNull returns, which is null too for a call that ends by itself after the time.
             var error: SinkError? = SinkError.Dropped(SendTimedOut(sink.timeout))
@@ -268,6 +265,7 @@ internal class SinkCalls(
                         call = {
                             withContext(inside) {
                                 inside.around = coroutineContext[Job]
+                                inside.refusal?.let { throw it }
                                 val result = sink.send(entries, config)
                                 answer[0] = result
                                 error = result.errorOrNull().answerTo(entries)
@@ -277,7 +275,6 @@ internal class SinkCalls(
                             if (inside.around == null) {
                                 isLost[0] = true
                                 noted[0] = thrown
-                                isMade[0] = isMadeIfLost
                             }
                             throw thrown
                         },
@@ -285,7 +282,6 @@ internal class SinkCalls(
                 }
             } finally {
                 isLost[0] = false
-                isMade[0] = true
             }
             error
         }
@@ -345,14 +341,12 @@ internal class SinkCalls(
     private fun closeSink(call: Call.Close): SinkError? {
         var thrown: Throwable? = null
         val isMade = call.isMade
-        val isInClose = call.isInClose
         val noted = call.thrown
         noted[0] = null
         val error = try {
             noting(noted) {
                 host.inside {
                     isMade[0] = true
-                    isInClose[0] = true
                     sink.close().errorOrNull()
                 }
             }
@@ -409,8 +403,19 @@ internal class InsideSink(
     @JvmField
     var around: Job? = null
 
-    /** Whether [job] is the worker's own, and not of a coroutine the sink started, which it may go on without. */
-    fun isAround(job: Job?): Boolean = around.let { it == null || it === job }
+    /**
+     * What the dispatcher threw as it was given the send, which then fails with that and never reaches the sink, though
+     * the dispatcher may run it all the same; null for nothing, or where the send had begun by then.
+     */
+    @Volatile
+    @JvmField
+    var refusal: Throwable? = null
+
+    /**
+     * Whether [job] is the worker's own, and not of a coroutine the sink started, which it may go on without, as it
+     * does without a send that was refused.
+     */
+    fun isAround(job: Job?): Boolean = refusal == null && around.let { it == null || it === job }
 
     override fun dispatch(context: CoroutineContext, block: Runnable) =
         worker.dispatch(context, Runnable { inside { block.run() } })

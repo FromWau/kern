@@ -75,8 +75,9 @@ internal sealed interface Phase {
 /** One call into the sink, known by its identity: a retry of the same batch is another call. */
 internal sealed interface Call {
     /**
-     * One element: whether the call counts as failed where it breaks off, and is not made again. So from when a worker
-     * begins to make it, or a flush or close on a full stack has handed the sink what it is for.
+     * One element: whether the call counts as failed where it breaks off, and is not made again. A write from when a
+     * worker begins to make it, or a flush or close on a full stack has handed the sink its batch. A close from when
+     * the sink's own close is called, and not only the write of a warning before it.
      */
     val isMade: BooleanArray
 
@@ -95,9 +96,6 @@ internal sealed interface Call {
     class Close : Call {
         override val isMade: BooleanArray = BooleanArray(1)
         override val thrown: Array<Any?> = arrayOfNulls(1)
-
-        /** One element: whether the sink's own close was called, and not only the write of a warning before it. */
-        val isInClose: BooleanArray = BooleanArray(1)
     }
 }
 

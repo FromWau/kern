@@ -297,9 +297,12 @@ internal class SinkBooks(
             isCurrent
         }
 
-    /** What the sink's next warning has to tell; null for nothing, or where [call] is not current any more. */
+    /**
+     * What the sink's next warning has to tell; null for nothing, or where [call] is not current any more. Null too for
+     * a close that is made again, as it may have broken off in its warning.
+     */
     fun toTell(call: Call): Gap? = lock.withLock {
-        if (runningPhase?.call !== call) return null
+        if (runningPhase?.call !== call || call is Call.Close && again === call) return null
         countDropped()
         losses.toTell()
     }
@@ -558,7 +561,7 @@ internal class SinkBooks(
     }
 
     private fun nameOf(call: Call): String = when (call) {
-        is Call.Close -> if (sends && !call.isInClose[0]) "send" else "close"
+        is Call.Close -> if (sends && !call.isMade[0]) "send" else "close"
         is Call.Write -> if (!call.batch.isTransformed) "transform" else if (sends) "send" else "write"
     }
 

@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -404,6 +405,11 @@ internal class SinkRunner(
         @Volatile
         private var hasRun = false
 
+        /** Whether its code has ended. Its job may never say so, where that waits for a scope that was never made. */
+        @Volatile
+        @JvmField
+        var hasEnded = false
+
         /**
          * One element: whether nothing resumes it after the piece that runs now, as the library lost what it waits for.
          * Of that piece alone, and an array, as whoever sets it may have no room for a call.
@@ -411,25 +417,22 @@ internal class SinkRunner(
         @JvmField
         val isLost = BooleanArray(1)
 
-        // Lazy, so that of two threads that make one only one starts it.
+        // Lazy, so that of two threads that make one only one starts it. With a parent of its own, as that of all the
+        // logger's tasks would keep one that never ends, and its batch, in memory.
         val job: Job = scope.launch(
-            Watched(dispatchers()) + noting(scope.coroutineContext[CoroutineExceptionHandler]),
+            SupervisorJob() + Watched(dispatchers()) + noting(scope.coroutineContext[CoroutineExceptionHandler]),
             CoroutineStart.LAZY,
         ) {
-            val isLost = isLost
-            orWithoutRoom(
-                call = { if (wakeUp()) work(this@Worker) },
-                failed = { thrown ->
-                    // Its job may wait for a scope that was never made, and never say that it ended.
-                    isLost[0] = true
-                    throw thrown
-                },
-            )
+            try {
+                if (wakeUp()) work(this@Worker)
+            } finally {
+                hasEnded = true
+            }
         }
 
         /** Whether nothing of it runs any more, or will. It is cancelled only once another has its place. */
         val isStopped: Boolean
-            get() = job.isCompleted || job.isCancelled || isBroken || place.load() === asleep && isOverdue
+            get() = hasEnded || job.isCancelled || isBroken || place.load() === asleep && isOverdue
 
         /** Whether no other has taken its place. */
         val hasPlace: Boolean
@@ -494,13 +497,19 @@ internal class SinkRunner(
 
         private inner class Watched(private val behind: CoroutineDispatcher) : CoroutineDispatcher() {
             override fun dispatch(context: CoroutineContext, block: Runnable) {
+                val beginning = (context[ContinuationInterceptor] as? InsideSink)?.takeIf { it.around == null }
                 try {
                     behind.dispatch(context, Piece(context, block))
                 } catch (e: Throwable) {
-                    // A send that cannot begin throws into the worker, which goes on.
-                    val hasNotBegun = (context[ContinuationInterceptor] as? InsideSink)?.around == null
-                    if (context[ContinuationInterceptor] is Watched || !hasNotBegun && isOwn(context)) isBroken = true
-                    throw e
+                    if (beginning == null) {
+                        if (isOwn(context)) isBroken = true
+                        throw e
+                    }
+                    // In this order, as the send sets around before it looks at the refusal: either it stops, or this
+                    // sees that it runs. Refused, it throws into the worker, which goes on.
+                    beginning.refusal = e
+                    if (beginning.around == null) throw e
+                    beginning.refusal = null
                 }
             }
         }
@@ -515,7 +524,7 @@ internal class SinkRunner(
                     died()
                 }
                 // Only now, as a send that fails to begin may as well return, and its worker goes on.
-                if (isLost[0]) broke()
+                if (context[ContinuationInterceptor] is Watched && (isLost[0] || hasEnded)) broke()
             }
 
             override fun died() {
@@ -527,7 +536,7 @@ internal class SinkRunner(
     private class Place(val worker: Worker, val isAsleep: Boolean)
 
     private val hasWorker: Boolean
-        get() = place.load()?.worker?.job?.isCompleted == false
+        get() = place.load()?.worker?.let { it.hasEnded || it.job.isCancelled } == false
 
     private fun wakeIfStopped() {
         if (isWakeLost || place.load()?.worker?.isStopped != false) wake()
@@ -586,10 +595,7 @@ internal class SinkRunner(
                     if (hasFailed) yield()
                     next
                 }
-                is Todo.Close -> {
-                    now.call.isMade[0] = true
-                    stepping { tell(calls.closeOrSend(now.call, worker.isLost)) }
-                }
+                is Todo.Close -> stepping { tell(calls.closeOrSend(now.call, worker.isLost)) }
                 Todo.Sleep -> if (worker.sleep(mark = null)) Todo.Ask else return
                 is Todo.SleepUntil -> if (worker.sleep(now.mark)) Todo.Ask else return
                 Todo.CloseAndEnd -> return stepping { calls.closeLetGo() }

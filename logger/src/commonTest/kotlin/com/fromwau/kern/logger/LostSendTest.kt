@@ -28,36 +28,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** A send that the coroutine library loses before the sink's code runs, as it can on a full heap. */
 class LostSendTest {
-    /** Counts down to the scope that the library fails to make. */
-    private class ScopeFailure {
-        private val left = atomic(0)
-
-        /** Fails the scope number [count] from now on. */
-        fun failAt(count: Int) {
-            left.value = count
-        }
-
-        fun countScope() {
-            if (left.value > 0 && left.decrementAndGet() == 0) throw Error(NO_MEMORY)
-        }
-    }
-
     /**
-     * [behind] for a library that runs out of memory as [failure] says: a scope adds itself to its context right after
-     * it became a child of the scope around it, which then waits for it for ever.
+     * Runs the first piece of the first send only after [late], and where it [fails] throws as it is given that, as a
+     * dispatcher may that queues a task and then finds no thread for it.
      */
-    private class FailingContext(
-        private val behind: CoroutineContext,
-        private val failure: ScopeFailure,
-    ) : CoroutineContext by behind {
-        override fun plus(context: CoroutineContext): CoroutineContext {
-            if (context is Job) failure.countScope()
-            return FailingContext(behind + context, failure)
-        }
-    }
-
-    /** Runs the first piece of a send only after [late]. */
-    private class LateDispatcher(private val late: Duration) : CoroutineDispatcher() {
+    private class LateDispatcher(private val late: Duration, private val fails: Boolean = false) :
+        CoroutineDispatcher() {
         private val behind = sinkDispatcher()
         private val isLate = atomic(true)
 
@@ -68,38 +44,17 @@ class LostSendTest {
                 realDelay(late)
                 behind.dispatch(context, block)
             }
+            if (fails) throw Error(NO_MEMORY)
         }
     }
 
-    private val failure = ScopeFailure()
-
-    // Of the sends that begin, counted as their time is read, which the scope around each send is made with.
-    private val lost = atomic(emptySet<Int>())
-    private val begun = atomic(0)
-
-    private fun failing(context: CoroutineContext): CoroutineContext = FailingContext(context, failure)
-
-    /** [recorder]'s sink, whose sends with the numbers in [lost] are lost. */
-    private fun losing(recorder: SendRecorder, vararg numbers: Int): LogSink {
-        lost.value = numbers.toSet()
-        val sink = recorder.sink as SuspendingSink
-        return object : SuspendingSink by sink {
-            private var reads = 0
-
-            override val timeout: Duration
-                get() {
-                    // Read once for the error of a send that takes too long, and once for the send.
-                    if (++reads % 2 == 0 && begun.incrementAndGet() in lost.value) failure.failAt(count = 2)
-                    return sink.timeout
-                }
-        }
-    }
+    private val failures = ScopeFailures()
 
     @Test
     fun `a scope the library fails to make holds the one around it for ever`() = runTest {
         var thrown: Throwable? = null
-        val job = CoroutineScope(failing(Job())).launch(sinkDispatcher()) {
-            failure.failAt(count = 2)
+        val job = CoroutineScope(failures.failing(Job())).launch(sinkDispatcher()) {
+            failures.failAt(count = 2)
             val _ = withTimeoutOrNull(20.milliseconds) {
                 try {
                     withContext(sinkDispatcher()) {}
@@ -119,7 +74,7 @@ class LostSendTest {
     @Test
     fun `a sink goes on after a lost send whose batch counts as failed`() = runTest {
         val remote = SendRecorder(batch = 2, gather = Duration.ZERO)
-        val test = RunnerUnderTest(losing(remote, 1), context = ::failing)
+        val test = RunnerUnderTest(failures.losing(remote, 1), context = failures::failing)
 
         test.log("1")
         eventually { test.health.failures == 1L }
@@ -139,7 +94,7 @@ class LostSendTest {
     @Test
     fun `a lost batch is written again without a further call where failures are retried`() = runTest {
         val remote = SendRecorder(onFailure = SinkFailure.Retry(10.milliseconds), batch = 2, gather = Duration.ZERO)
-        val test = RunnerUnderTest(losing(remote, 1, 3), context = ::failing)
+        val test = RunnerUnderTest(failures.losing(remote, 1, 3), context = failures::failing)
 
         test.log("1", "2", "3", "4", "5")
 
@@ -167,7 +122,7 @@ class LostSendTest {
             sending.decrementAndGet()
             null
         }
-        val test = RunnerUnderTest(losing(remote, 1), context = ::failing)
+        val test = RunnerUnderTest(failures.losing(remote, 1), context = failures::failing)
         val messages = List(30) { "$it" }
 
         // Their sends go on while the time of the lost one ends.
@@ -188,23 +143,118 @@ class LostSendTest {
     }
 
     @Test
-    fun `a sink whose warning before a close was lost is warned again and closed`() = runTest {
-        val remote = SendRecorder(gather = Duration.ZERO)
-        val test = RunnerUnderTest(losing(remote, 1), context = ::failing)
+    fun `a sink whose warning before a close is lost is closed without it and tells of the entries later`() = runTest {
+        val remote = SendRecorder(onFailure = SinkFailure.Retry(1.milliseconds), gather = Duration.ZERO)
+        val test = RunnerUnderTest(failures.losing(remote, 1, 2), context = failures::failing)
         test.runner.lostBySink(3, testTime, testTime)
 
         assertEquals(Ok(Unit), test.close())
 
-        assertEquals(listOf(listOf("warning of 3")), remote.sent.map { it.shown })
+        assertEquals(1, remote.closes)
+        assertEquals(emptyList(), remote.sent)
+        assertEquals(mapOf(DropCause.OTHER to 3L), test.health.droppedBy)
+        test.log("1")
+        eventually { "1" in remote.landed }
+        assertEquals(listOf("warning of 3", "1"), remote.sent.flatten().shown)
+    }
+
+    @Test
+    fun `a removed sink whose warning before its close is lost is closed`() = runTest {
+        val remote = SendRecorder(gather = Duration.ZERO)
+        val test = RunnerUnderTest(failures.losing(remote, 1, 2), context = failures::failing)
+        test.runner.lostBySink(3, testTime, testTime)
+
+        test.remove()
+
+        eventually { test.runner.isDead }
+        assertEquals(1, remote.closes)
+        assertEquals(SinkState.Done.Closed, test.runner.state.value)
+        assertEquals(mapOf(DropCause.OTHER to 3L), test.health.droppedBy)
+    }
+
+    @Test
+    fun `several sends lost in a row cost no entry and each counts as a failure`() = runTest {
+        val remote = SendRecorder(onFailure = SinkFailure.Retry(1.milliseconds), batch = 1, gather = Duration.ZERO)
+        val test = RunnerUnderTest(failures.losing(remote, 1, 2, 3, 5, 6), context = failures::failing)
+
+        test.log("1", "2", "3")
+
+        eventually { remote.landed.size == 3 }
+        assertEquals(listOf("1", "2", "3"), remote.sent.flatten().map { it.message })
+        assertEquals(5, test.health.failures)
+        assertEquals(0, test.health.dropped)
+    }
+
+    @Test
+    fun `a close whose send is lost writes the batch again and closes the sink`() = runTest {
+        val remote = SendRecorder(onFailure = SinkFailure.Retry(1.milliseconds))
+        val test = RunnerUnderTest(failures.losing(remote, 1), context = failures::failing)
+        test.log("1", "2")
+
+        assertEquals(Ok(Unit), test.close())
+
+        assertEquals(listOf(listOf("1", "2")), remote.sentMessages)
+        assertEquals(1, remote.closes)
+        assertEquals(1, test.health.failures)
+    }
+
+    @Test
+    fun `a send whose dispatch failed and that runs all the same leaves the worker its place`() = runTest {
+        val made = atomic(0)
+        val goOn = CompletableDeferred<Unit>()
+        val remote = SendRecorder(onFailure = SinkFailure.Retry(1.milliseconds), gather = Duration.ZERO) { _, _ ->
+            goOn.await()
+            null
+        }
+        val test = RunnerUnderTest(
+            remote.sink,
+            dispatchers = {
+                val _ = made.incrementAndGet()
+                LateDispatcher(late = moment, fails = true)
+            },
+        )
+
+        test.log("1")
+        eventually { remote.sent.size == 1 }
+        test.log("2")
+
+        // The failed one runs meanwhile.
+        assertFalse(becomesTrue(timeout = moment * 4) { remote.sent.size > 1 }, "two sends at once")
+        val _ = goOn.complete(Unit)
+        eventually { remote.landed == listOf("1", "2") }
+        assertEquals(listOf(listOf("1"), listOf("2")), remote.sentMessages)
+        assertEquals(1, made.value)
+        assertEquals(1, test.health.failures)
+    }
+
+    @Test
+    fun `a removed sink may be added again though the time of an earlier send could not be had`() = runTest {
+        val goOn = CompletableDeferred<Unit>()
+        val remote = SendRecorder(batch = 1, gather = Duration.ZERO) { _, _ ->
+            withContext(NonCancellable) { goOn.await() }
+            null
+        }
+        val test = RunnerUnderTest(failures.losing(remote, 1, scope = 1), context = failures::failing)
+        test.log("1")
+        eventually { test.health.failures == 1L }
+        test.log("2")
+        eventually { remote.sent.size == 1 }
+
+        test.remove(moment)
+        eventually { test.runner.isDead }
+        assertFalse(test.runner.isOver)
+        val _ = goOn.complete(Unit)
+
+        eventually { test.runner.isOver }
         assertEquals(1, remote.closes)
     }
 
     @Test
     fun `entries that gather go out without a further call where the wait for more is lost`() = runTest {
         val remote = SendRecorder(gather = 20.milliseconds)
-        val test = RunnerUnderTest(remote.sink, context = ::failing)
+        val test = RunnerUnderTest(remote.sink, context = failures::failing)
         // The first is the worker itself.
-        failure.failAt(count = 2)
+        failures.failAt(count = 2)
 
         test.log("1")
 
@@ -220,10 +270,10 @@ class LostSendTest {
             gather = Duration.ZERO,
         ) { call, _ ->
             if (call > 1) return@SendRecorder null
-            failure.failAt(count = 1)
+            failures.failAt(count = 1)
             refused
         }
-        val test = RunnerUnderTest(remote.sink, context = ::failing)
+        val test = RunnerUnderTest(remote.sink, context = failures::failing)
 
         test.log("1")
 
@@ -256,7 +306,7 @@ class LostSendTest {
         )
 
         test.log("1")
-        isReached.await()
+        eventually { isReached.isCompleted }
         // Would have another worker take over if the one that sends were taken for lost.
         test.log("2")
 
@@ -267,9 +317,5 @@ class LostSendTest {
         assertEquals(listOf(listOf("1"), listOf("2")), remote.sentMessages)
         assertEquals(1, made.value)
         assertEquals(1, test.health.failures)
-    }
-
-    private companion object {
-        const val NO_MEMORY = "for a test"
     }
 }
