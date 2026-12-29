@@ -324,7 +324,11 @@ internal class SinkRunner(
     private fun follow(todo: Todo): Todo {
         val left = if (todo is Todo.Watch) todo.then else todo
         // Where it cannot begin it is owed. The worker must wake all the same, and does the most of it alone.
-        if (todo is Todo.Watch) orLater { watch() }
+        if (todo is Todo.Watch) {
+            // Here, as there may be no room to begin that call at all.
+            isWatchOwed = true
+            orLater { watch() }
+        }
         if (left == Todo.WakeWorker) wake()
         return left
     }
