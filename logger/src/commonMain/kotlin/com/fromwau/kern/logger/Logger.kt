@@ -41,10 +41,10 @@ private const val MAX_HELD = 1024
  * briefly for a lock while it queues the entry or during a hold. Each sink writes on its own worker, so a slow disk or
  * a failing network holds up nothing but that sink.
  *
- * Logging catches what your code throws, so a logger never ends an app and keeps logging up to a crash: a message
- * block, a sink's write or close, a field value's `toString()`, a throwable's message. Each throw is logged with its
- * stack trace, to standard error and to the other sinks: a sink's throw once until it writes again, a value's once per
- * field and kind of throw for each sink. [configure] is setup, and does not catch what its block throws.
+ * Logging catches what your code throws, so a throw there does not end your app, and logging goes on up to a crash: a
+ * message block, a sink's write or close, a field value's `toString()`, a throwable's message. Each throw is logged
+ * with its stack trace, to standard error and to the other sinks: a sink's throw once until it writes again, a value's
+ * once per field and kind of throw for each sink. [configure] is setup, and does not catch what its block throws.
  *
  * A log call that finds the stack or the memory full drops its entry and counts it for each sink that would have taken
  * it, as [DropCause.NO_ROOM]. The next write of such a sink begins with a warning saying how many it lost.

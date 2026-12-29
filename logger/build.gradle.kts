@@ -3,8 +3,9 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
 }
 
-description = "A Kotlin Multiplatform logger that never throws: every destination is a sink with its own queue " +
-    "and worker, so a log call never waits for the disk, and every failure is a typed error."
+description = "A Kotlin Multiplatform logger that throws nothing unless the stack or the memory is full: every " +
+    "destination is a sink with its own queue and worker, so a log call waits for the disk only where you ask for " +
+    "that, and every failure is a typed error."
 
 kotlin {
     compilerOptions {

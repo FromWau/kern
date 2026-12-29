@@ -2,8 +2,9 @@
 
 ## Quick start
 
-`logger` is a Kotlin Multiplatform logger that never throws and never makes your code wait for a sink. A log call
-queues the entry and returns, so a slow disk or a failing network holds up only that one destination.
+`logger` is a Kotlin Multiplatform logger that throws nothing at your code unless the stack or the memory is full, and
+never makes it wait for a sink unless you ask for that. A log call queues the entry and returns, so a slow disk or a
+failing network holds up only that one destination.
 
 **Targets:** JVM, Android, linuxX64, js, wasmJs. A release also has
 linuxArm64, mingwX64, macosArm64, and iOS, tvOS and watchOS with their simulators.
