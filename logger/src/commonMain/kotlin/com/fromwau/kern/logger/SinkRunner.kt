@@ -631,7 +631,12 @@ internal class SinkRunner(
     private fun stepHere(): Action? {
         if (isStepping) return null
         requireStackRoom()
-        return stepping { stepAlone() }
+        val wasLost = isWakeLost
+        // Ahead, as on Wasm a full stack in the sink ends this with no catch: the next call then has a new worker.
+        isWakeLost = true
+        val report = stepping { stepAlone() }
+        isWakeLost = wasLost
+        return report
     }
 
     private fun stepAlone(): Action? {
