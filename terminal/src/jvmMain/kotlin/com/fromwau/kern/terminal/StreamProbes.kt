@@ -40,6 +40,9 @@ internal fun isatty(descriptor: Int): Boolean? {
     } catch (_: ReflectiveOperationException) {
         // A native image knows only the methods it was built with.
         null
+    } catch (_: LinkageError) {
+        // How one built with --exact-reachability-metadata says so.
+        null
     }
 }
 
@@ -56,24 +59,14 @@ internal fun Module.mayCallNative(): Boolean =
  * the artifacts are built for JDK 17.
  */
 private fun isattyHandle(): MethodHandle {
-    val linkerType = foreign("Linker")
-    val layoutType = foreign("MemoryLayout")
-    val descriptorType = foreign("FunctionDescriptor")
-    val optionsType = foreign("Linker\$Option").arrayType()
+    val int = ForeignConstant.JAVA_INT.read()
+    val signature = ForeignMethod.DESCRIPTOR_OF.find().invoke(null, int, foreignArray("MemoryLayout", listOf(int)))
 
-    val int = foreign("ValueLayout").getField("JAVA_INT").get(null)
-    val parameters = java.lang.reflect.Array.newInstance(layoutType, 1)
-    java.lang.reflect.Array.set(parameters, 0, int)
-    val signature = descriptorType.getMethod("of", layoutType, layoutType.arrayType()).invoke(null, int, parameters)
-
-    val linker = linkerType.getMethod("nativeLinker").invoke(null)
-    val library = linkerType.getMethod("defaultLookup").invoke(linker)
-    val symbol = foreign("SymbolLookup").getMethod("find", String::class.java).invoke(library, "isatty") as Optional<*>
+    val linker = ForeignMethod.NATIVE_LINKER.find().invoke(null)
+    val library = ForeignMethod.DEFAULT_LOOKUP.find().invoke(linker)
+    val symbol = ForeignMethod.FIND.find().invoke(library, "isatty") as Optional<*>
     val address = symbol.orElse(null) ?: throw NoSuchMethodException("isatty")
 
-    val noOptions = java.lang.reflect.Array.newInstance(optionsType.componentType, 0)
-    return linkerType.getMethod("downcallHandle", foreign("MemorySegment"), descriptorType, optionsType)
-        .invoke(linker, address, signature, noOptions) as MethodHandle
+    val noOptions = foreignArray("Linker\$Option", emptyList())
+    return ForeignMethod.DOWNCALL_HANDLE.find().invoke(linker, address, signature, noOptions) as MethodHandle
 }
-
-private fun foreign(name: String): Class<*> = Class.forName("java.lang.foreign.$name")
