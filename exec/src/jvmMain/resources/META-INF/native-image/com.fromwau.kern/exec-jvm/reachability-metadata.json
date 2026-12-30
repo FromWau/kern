@@ -1,0 +1,25 @@
+{
+  "resources": [
+    {"glob": "kern/exec/linux-x86_64/spawn-helper"}
+  ],
+  "foreign": {
+    "downcalls": [
+      {"returnType": "jint", "parameterTypes": ["void*", "jint"], "options": {"captureCallState": true}},
+      {"returnType": "jint", "parameterTypes": ["void*", "jint", "jint"], "options": {"captureCallState": true, "firstVariadicArg": 2}},
+      {"returnType": "jint", "parameterTypes": ["jint", "jint", "jlong"], "options": {"captureCallState": true, "firstVariadicArg": 2}},
+      {"returnType": "jint", "parameterTypes": ["jint", "jint"], "options": {"captureCallState": true}},
+      {"returnType": "jint", "parameterTypes": ["jint"]},
+      {"returnType": "jlong", "parameterTypes": ["jint", "void*", "jlong"], "options": {"captureCallState": true}},
+      {"returnType": "jint", "parameterTypes": ["void*", "jlong", "jint"], "options": {"captureCallState": true}},
+      {"returnType": "jint", "parameterTypes": ["jint", "jlong", "void*"], "options": {"captureCallState": true, "firstVariadicArg": 2}},
+      {"returnType": "jint", "parameterTypes": ["jint", "jint", "void*", "jint"], "options": {"captureCallState": true}},
+      {"returnType": "jint", "parameterTypes": ["jint", "void*", "jint", "jint"], "options": {"captureCallState": true}},
+      {"returnType": "jint", "parameterTypes": ["jint", "jint", "jint", "void*"], "options": {"captureCallState": true}},
+      {"returnType": "jlong", "parameterTypes": ["jint", "void*", "jint"], "options": {"captureCallState": true}},
+      {"returnType": "jint", "parameterTypes": ["void*", "void*", "void*", "void*", "void*", "void*"]},
+      {"returnType": "jint", "parameterTypes": ["void*"]},
+      {"returnType": "jint", "parameterTypes": ["void*", "jint", "jint"]},
+      {"returnType": "jint", "parameterTypes": ["void*", "jint"]}
+    ]
+  }
+}

@@ -14,8 +14,6 @@ import com.fromwau.kern.ffm.OpenFlag
 import com.fromwau.kern.ffm.SocketMessage
 import com.fromwau.kern.ffm.SocketType
 import com.fromwau.kern.ffm.cString
-import com.fromwau.kern.ffm.libcHandle
-import com.fromwau.kern.ffm.libcHandleOrNull
 import com.fromwau.kern.host.Errno
 import com.fromwau.kern.host.SystemCause
 import com.fromwau.kern.path.OsString
@@ -27,7 +25,6 @@ import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.ResultError
 import com.fromwau.kern.text.encodeUtf8
 import java.lang.foreign.Arena
-import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout.ADDRESS
@@ -44,27 +41,13 @@ private const val FILE_ACTIONS_BYTES = 256L
 
 /** The libc calls a child needs, each capturing errno where its failure is reported. */
 internal object Libc {
-    private val errnoState = CapturedErrno.OPTION
-
     /** libc's `char **environ`. */
     val environ: MemorySegment =
         Linker.nativeLinker().defaultLookup().find("environ").orElseThrow().reinterpret(ADDRESS.byteSize())
 
-    private fun variadicFrom(index: Int) = Linker.Option.firstVariadicArg(index)
-
-    val pipe2 = libcHandle("pipe2", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT), errnoState)
-    val open = libcHandle(
-        "open",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT),
-        errnoState,
-        variadicFrom(2),
-    )
-    val fcntl = libcHandle(
-        "fcntl",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG),
-        errnoState,
-        variadicFrom(2),
-    )
+    val pipe2 = Downcall.PIPE2.bind()
+    val open = Downcall.OPEN.bind()
+    val fcntl = Downcall.FCNTL.bind()
 
     /** A copy of [fd] closed on exec, numbered [lowest] or the lowest free number above it, or -1. */
     fun duplicate(
@@ -73,55 +56,27 @@ internal object Libc {
         lowest: Long,
     ): Int = fcntl.invokeWithArguments(state, fd, FcntlCommand.DUPFD_CLOEXEC.code, lowest) as Int
 
-    val eventfd = libcHandle("eventfd", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
-    val close = libcHandle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
-    val read = libcHandle("read", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG), errnoState)
-    val write = libcHandle("write", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG), errnoState)
-    val poll = libcHandle("poll", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT), errnoState)
-    val ioctl = libcHandle(
-        "ioctl",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS),
-        errnoState,
-        variadicFrom(2),
-    )
-    val waitid = libcHandle(
-        "waitid",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT),
-        errnoState,
-    )
-    val kill = libcHandle("kill", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
-    val faccessat = libcHandle(
-        "faccessat",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT),
-        errnoState,
-    )
-    val socketpair = libcHandle(
-        "socketpair",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS),
-        errnoState,
-    )
-    val recvmsg = libcHandle("recvmsg", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_INT), errnoState)
+    val eventfd = Downcall.EVENTFD.bind()
+    val close = Downcall.CLOSE.bind()
+    val read = Downcall.READ.bind()
+    val write = Downcall.WRITE.bind()
+    val poll = Downcall.POLL.bind()
+    val ioctl = Downcall.IOCTL.bind()
+    val waitid = Downcall.WAITID.bind()
+    val kill = Downcall.KILL.bind()
+    val faccessat = Downcall.FACCESSAT.bind()
+    val socketpair = Downcall.SOCKETPAIR.bind()
+    val recvmsg = Downcall.RECVMSG.bind()
 
-    val posixSpawn = libcHandle(
-        "posix_spawn",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS),
-    )
+    val posixSpawn = Downcall.POSIX_SPAWN.bind()
+    val fileActionsInit = Downcall.FILE_ACTIONS_INIT.bind()
+    val fileActionsDestroy = Downcall.FILE_ACTIONS_DESTROY.bind()
+    val addDup2 = Downcall.FILE_ACTIONS_ADD_DUP2.bind()
 
-    val fileActionsInit = libcHandle("posix_spawn_file_actions_init", FunctionDescriptor.of(JAVA_INT, ADDRESS))
-    val fileActionsDestroy = libcHandle("posix_spawn_file_actions_destroy", FunctionDescriptor.of(JAVA_INT, ADDRESS))
-    val addDup2 = libcHandle(
-        "posix_spawn_file_actions_adddup2",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT),
-    )
+    val memfdCreate = Downcall.MEMFD_CREATE.bindOrNull()
 
-    // glibc 2.27 on.
-    val memfdCreate = libcHandleOrNull("memfd_create", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT), errnoState)
-
-    // glibc 2.34 on: without it a descriptor not close-on-exec stays open in the helper until it runs the program.
-    val addCloseFrom = libcHandleOrNull(
-        "posix_spawn_file_actions_addclosefrom_np",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT),
-    )
+    // Without it a descriptor not close-on-exec stays open in the helper until it runs the program.
+    val addCloseFrom = Downcall.FILE_ACTIONS_ADD_CLOSE_FROM.bindOrNull()
 }
 
 /** Loads every libc call, which throws when the JDK refuses this library native access. */
