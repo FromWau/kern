@@ -10,6 +10,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -698,6 +699,22 @@ class SinkRunnerTest {
         assertEquals(Err(SinkError.TimedOut(1)), test.close())
         assertEquals(SinkState.Done.Closed, test.runner.stateNow)
         assertEquals(1, sink.closes)
+    }
+
+    @Test
+    fun `a close of a removed sink is answered once the sink is closed for good`() {
+        val books = booksOf(EntryQueue(capacity = 10, DropPolicy.LeastSevere))
+        books.remove(within(never))
+        val close = assertIs<Todo.Close>(books.tell(Action.Ask))
+        val waiting = books.close(within(never)).wait
+
+        assertEquals(Todo.Ask, books.tell(Action.Returned(close.call, Ok(Unit), spread = 0.0)))
+        assertFalse(waiting.over.isCompleted)
+
+        assertEquals(Todo.End, books.tell(Action.Ask))
+        assertTrue(waiting.over.isCompleted)
+        assertEquals(SinkState.Done.Closed, books.stateNow)
+        assertEquals(Ok(Unit), books.end(waiting))
     }
 
     @Test

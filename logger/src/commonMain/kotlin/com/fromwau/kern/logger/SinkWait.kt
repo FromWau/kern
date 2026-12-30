@@ -84,7 +84,9 @@ internal fun closeWait(queue: EntryQueue, losses: Losses, target: Long): SinkWai
     return SinkWait(
         look = { said, core ->
             when (val phase = core.phase) {
-                is Phase.Between.Closed -> if (queue.isSettled(target)) orDropped(phase.result) else null
+                // A removed one is about to be closed for good, and only then has its last state.
+                is Phase.Between.Closed ->
+                    if (core.order !is Order.Remove && queue.isSettled(target)) orDropped(phase.result) else null
                 is Phase.Dead.Closed -> orDropped(phase.result)
                 is Phase.Dead.Unclosed -> orDropped(phase.result)
                 is Phase.Dead.LetGo -> Err(SinkError.TimedOut(dropped()))

@@ -9,6 +9,8 @@ import kotlinx.atomicfu.locks.ParkingSupport
 
 internal actual val hasThreads: Boolean = true
 
+internal actual fun afterThisTurn(check: () -> Unit): Unit = error("no caller makes calls into a sink here")
+
 internal actual fun currentParkableThread(): ParkableThread = HandleThread(ParkingSupport.currentThreadHandle())
 
 private class HandleThread(private val handle: ParkingHandle) : ParkableThread {

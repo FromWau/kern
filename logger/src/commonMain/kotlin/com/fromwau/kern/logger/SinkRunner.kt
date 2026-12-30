@@ -720,6 +720,8 @@ internal class SinkRunner(
      * a new worker take over, which first ends the call that one was in.
      */
     private inline fun <T> thenWake(steps: () -> T): T {
+        // Now rather than with the next log call, whose entry would come into the pause after the failure.
+        afterThisTurn(::endStepLeft)
         try {
             return orWithoutRoom(
                 call = steps,
@@ -732,6 +734,14 @@ internal class SinkRunner(
         } finally {
             orWithoutRoom(call = { wake() }, failed = { isWakeLost = true })
         }
+    }
+
+    /** Has a new worker end the call that a flush or close on the calling thread died in, if it did. */
+    private fun endStepLeft() {
+        // Not by isStepping, which may be set back all the same: this one stepHere sets ahead and takes back last.
+        if (!isWakeLost) return
+        isStepping = false
+        catchUp()
     }
 
     private fun tryAgainNow() {
