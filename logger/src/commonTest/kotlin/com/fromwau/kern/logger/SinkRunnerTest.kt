@@ -10,6 +10,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -229,6 +230,7 @@ class SinkRunnerTest {
         tellsGivenUp: Boolean = false,
         batch: Int = 1,
         gather: Duration = Duration.ZERO,
+        host: SinkHost = HostRecorder(),
     ) = SinkBooks(
         queue,
         onFailure = dropAtOnce,
@@ -236,7 +238,7 @@ class SinkRunnerTest {
         tellsGivenUp,
         sends = false,
         gather,
-        host = HostRecorder(),
+        host,
         NoRoomOfSink(IntArray(1)),
     )
 
@@ -715,6 +717,39 @@ class SinkRunnerTest {
         assertTrue(waiting.over.isCompleted)
         assertEquals(SinkState.Done.Closed, books.stateNow)
         assertEquals(Ok(Unit), books.end(waiting))
+    }
+
+    @Test
+    fun `what a full queue dropped is told of once`() {
+        val host = HostRecorder()
+        val queue = EntryQueue(capacity = 1, DropPolicy.LeastSevere)
+        val books = booksOf(queue, host = host)
+        repeat(2) { val _ = queue.offer(testEntry("$it")) }
+
+        val _ = books.tell(Action.Hurry)
+        assertEquals(1, host.timesDropped)
+        books.lostBySink(1, testTime, testTime)
+
+        assertEquals(mapOf(DropCause.QUEUE_FULL to 1L, DropCause.OTHER to 1L), books.health.value.droppedBy)
+        assertEquals(1, host.timesDropped)
+    }
+
+    @Test
+    fun `news that there was no room to tell of is told of by whoever comes next`() {
+        val recorder = HostRecorder()
+        var isFull = true
+        val host = object : SinkHost by recorder {
+            override fun <T> stepping(step: () -> T): T = if (isFull) throw Error(NO_MEMORY) else step()
+        }
+        val books = booksOf(EntryQueue(capacity = 10, DropPolicy.LeastSevere), host = host)
+        books.remove(within(never))
+
+        val _ = assertFailsWith<Error> { books.announce() }
+        assertEquals(SinkState.Active, books.state.value)
+        isFull = false
+        books.announce()
+
+        assertEquals(SinkState.Draining, books.state.value)
     }
 
     @Test

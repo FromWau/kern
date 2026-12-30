@@ -20,6 +20,11 @@ internal class HostRecorder(private val onInside: () -> Unit = {}) : SinkHost {
     private val told = atomic(emptyList<String>())
     private val depth = atomic(0)
     private val steps = atomic(0)
+    private val dropsTold = atomic(0)
+
+    /** How often it was told that the queue dropped entries. */
+    val timesDropped: Int
+        get() = dropsTold.value
 
     /** Everything told, in order, but for writes that went well. */
     val events: List<String>
@@ -61,7 +66,9 @@ internal class HostRecorder(private val onInside: () -> Unit = {}) : SinkHost {
 
     override fun lost(loss: LossReport) = tell("lost: ${loss.says}")
 
-    override fun dropped() = Unit
+    override fun dropped() {
+        val _ = dropsTold.incrementAndGet()
+    }
 
     override fun threw(message: String, thrown: Throwable) = tell("$message: ${thrown.message}")
 
