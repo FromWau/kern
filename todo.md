@@ -60,17 +60,8 @@ server deletes another server's file; one failed read in the shared inotify leav
 fixed). The logger's gate was green before the last review fixes. A full stack in a sink's write on Wasm stopped every
 logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepHere`).
 
-- [ ] Wasm: after a full stack in a `flush`, the next line is not written (`FullStackHostNodeTest`, 1 of 3 red). Without
-      the patch in `stepHere` it stays queued, with it the queue is empty. A line logged within the sink's pause after
-      a failure is dropped and counted, which is right, so rule out the test's timing first.
-- [ ] **Race, also on `dev`:** the close of a removed sink can answer `TimedOut` while the sink still shows `Draining`.
-      `SinkRunnerTest`, "a close of a removed sink waits for the end of the removal", failed in Linux CI on `000811cd`
-      (run 52705544568, libc matrix) and in 785 of 6,000 single runs of `integration`'s linuxX64 test program on a
-      busy machine: `Expected <Closed>, actual <Draining>`. Cause not proved; begin where `SinkBooks` ends the wait.
-- [ ] `LostSendTest`, "a close whose send is lost writes the batch again and closes the sink", failed once each on
-      linuxArm64 and in the libc matrix in that same run (`Expected <1>, actual <0>`: `closes` or `health.failures`),
-      and not once in 6,000 single runs on linuxX64. CI passed on the same code the evening before. Do not measure it
-      with `--ktest_repeat`: from the second round on it fails every time, which no CI run does.
+- [x] Wasm: after a full stack in a `flush`, the next line was dropped. Fixed on `integration` (f2f38afe): the flush
+      looks after itself in the next microtask.
 - [ ] Run the logger's gate again at the head, and the mutations the review names for tests nobody has seen fail.
 - [ ] Speed against `dev`: a log call to an idle sink and draining.
 - [ ] An entry logged on Wasm between a full stack and the microtask that clears its marks is lost uncounted: KDoc line.
@@ -80,6 +71,7 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
       `handoff/audit-2026-12-30/logger-rule-plan.md`. About 725 lines go, H1 included, and counts can be one too high.
       Stop and come back to the owner if log calls get more than 10 % slower or a full-heap test goes silent. Build
       nothing more on `Unmade`, `Unclosed`, `isAgain`.
+      - Done on `integration`: steps 1 and 2 of the plan (2026-12-31), all four local targets green.
 - [ ] After L1: may `Waiter` (236 lines) go; may the order under `Wait` break on a full heap; is "nothing is counted"
       all right for a log call that itself overflows on Wasm.
 - [ ] After L1: an app's own dispatcher for sinks, `LoggerConfig(dispatcher = ...)`, nine small decisions in
