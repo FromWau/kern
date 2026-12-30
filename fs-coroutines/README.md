@@ -59,6 +59,7 @@ The rest of this page covers what the module gives you, the build setup, the rul
 - Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
 - On the JVM, grant native access as [`fs`](../fs/README.md#add-to-your-build) says. A JDK that denies it watches
   through the `WatchService` instead.
+- In a GraalVM Native Image, the jar carries the metadata for the C functions the watch calls, as `fs` does for its own.
 
 ## Rules
 

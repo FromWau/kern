@@ -1,0 +1,14 @@
+{
+  "foreign": {
+    "downcalls": [
+      {"returnType": "jint", "parameterTypes": ["jint"], "options": {"captureCallState": true}},
+      {"returnType": "jint", "parameterTypes": ["jint", "jint"], "options": {"captureCallState": true}},
+      {"returnType": "jint", "parameterTypes": ["jint", "void*", "jint"], "options": {"captureCallState": true}},
+      {"returnType": "jint", "parameterTypes": ["jint", "jint"]},
+      {"returnType": "jlong", "parameterTypes": ["jint", "void*", "jlong"], "options": {"captureCallState": true}},
+      {"returnType": "jint", "parameterTypes": ["void*", "jlong", "jint"], "options": {"captureCallState": true}},
+      {"returnType": "jlong", "parameterTypes": ["jint", "void*", "jlong"]},
+      {"returnType": "jint", "parameterTypes": ["jint"]}
+    ]
+  }
+}
