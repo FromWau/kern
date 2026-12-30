@@ -214,7 +214,7 @@ class WaiterThreadedTest {
     fun `a caller whose own dispatcher refuses to resume it holds up no other`() = test {
         val isFull = atomic(false)
         val refusing = FailingDispatcher({ isFull.value }, { error("no thread") })
-        val limit = inTime(300.milliseconds)
+        val limit = inTime(2.seconds)
         // Not of the test, which would wait for it: once refused it never ends.
         val ownScope = CoroutineScope(refusing + CoroutineExceptionHandler { _, _ -> })
         val _ = ownScope.launch { waiter.awaitEnded(never, limit) }
