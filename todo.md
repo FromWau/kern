@@ -62,8 +62,11 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
 
 - [x] Wasm: after a full stack in a `flush`, the next line was dropped. Fixed on `integration` (f2f38afe): the flush
       looks after itself in the next microtask.
-- [ ] Run the logger's gate again at the head, and the mutations the review names for tests nobody has seen fail.
-- [ ] Speed against `dev`: a log call to an idle sink and draining.
+- [x] Merged into `dev` (8314d7a4, 2026-12-31): all modules green on the local targets (22,785 tests), Firefox green, the
+      Apple and Windows sources compile. Seven mutations, each turns a test red. The others of the review touch code
+      that steps 3 to 6 remove.
+- [x] Speed against `dev` before the merge: within 4 % for a call to an idle sink (0.73 us), a burst (0.14 us a call) and
+      draining (0.33 us an entry), less than runs differ. This is the base for the 10 % limit of L1.
 - [ ] An entry logged on Wasm between a full stack and the microtask that clears its marks is lost uncounted: KDoc line.
 - [ ] A send whose resume the dispatcher refused may still run beside the new worker (also before these branches).
       Option A of L1 ends it.
@@ -71,7 +74,7 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
       `handoff/audit-2026-12-30/logger-rule-plan.md`. About 725 lines go, H1 included, and counts can be one too high.
       Stop and come back to the owner if log calls get more than 10 % slower or a full-heap test goes silent. Build
       nothing more on `Unmade`, `Unclosed`, `isAgain`.
-      - Done on `integration`: steps 1 and 2 of the plan (2026-12-31), all four local targets green.
+      - Steps 1 and 2 of the plan are done and on `dev` (2026-12-31). Next: step 3, then step 4.
 - [ ] After L1: may `Waiter` (236 lines) go; may the order under `Wait` break on a full heap; is "nothing is counted"
       all right for a log call that itself overflows on Wasm.
 - [ ] After L1: an app's own dispatcher for sinks, `LoggerConfig(dispatcher = ...)`, nine small decisions in

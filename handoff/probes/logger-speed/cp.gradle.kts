@@ -1,0 +1,1 @@
+allprojects { if (path == ":logger") afterEvaluate { tasks.register("printBenchCp") { val f = configurations.getByName("jvmRuntimeClasspath"); doLast { println("CP=" + f.files.joinToString(":")) } } } }
