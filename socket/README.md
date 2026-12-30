@@ -224,6 +224,9 @@ The JVM side calls Linux's libc through the JDK's foreign function API, which is
   ALL-UNNAMED` in an executable jar's manifest. Without it the JDK prints a warning on first use, and a JDK that
   denies native access (`--illegal-native-access=deny`) answers every connect, listen and pair with
   `Unsupported(why = NativeAccessDenied)`.
+- **In a GraalVM Native Image**, GraalVM 25 or newer, it works without a list of your own: the jar carries the
+  metadata for the C functions `socket` calls. Pass `--enable-native-access=ALL-UNNAMED` to `native-image`, or the
+  image prints the same warning on first use.
 - **Only on x86_64 and aarch64 Linux.** A JVM on another system or CPU answers `Unsupported` with `why` `NotLinux`
   or `UnsupportedCpu`.
 
