@@ -24,6 +24,9 @@ fix sits on a local branch `audit/<name>`, cut from `01d0f6bb`. The plans are in
 - The branch `audit-gate` (4c5de34a) holds batch 1 and 2 with their fixes, `fs-windows` at f2d62dd6 (the head above is
   newer), and of `fs-web`, `fs-writes`, `fs-jvm`, `env-host` and `fs-mirror` the tests alone, so those tests fail there.
 
+The helper scripts the ledger names (`g.sh`, `red2.sh`, `full.sh` and others) were in `/tmp` and went with the reboot
+of 2026-12-30; the branches, the plans and the ledger are safe.
+
 To do, in this order:
 
 - [ ] Run the new tests of batch 3 at `audit-gate`, they must fail: `NodeWritesTest`, `WasiFilesTest`
@@ -60,6 +63,14 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
 - [ ] Wasm: after a full stack in a `flush`, the next line is not written (`FullStackHostNodeTest`, 1 of 3 red). Without
       the patch in `stepHere` it stays queued, with it the queue is empty. A line logged within the sink's pause after
       a failure is dropped and counted, which is right, so rule out the test's timing first.
+- [ ] **Race, also on `dev`:** the close of a removed sink can answer `TimedOut` while the sink still shows `Draining`.
+      `SinkRunnerTest`, "a close of a removed sink waits for the end of the removal", failed in Linux CI on `000811cd`
+      (run 52705544568, libc matrix) and in 785 of 6,000 single runs of `integration`'s linuxX64 test program on a
+      busy machine: `Expected <Closed>, actual <Draining>`. Cause not proved; begin where `SinkBooks` ends the wait.
+- [ ] `LostSendTest`, "a close whose send is lost writes the batch again and closes the sink", failed once each on
+      linuxArm64 and in the libc matrix in that same run (`Expected <1>, actual <0>`: `closes` or `health.failures`),
+      and not once in 6,000 single runs on linuxX64. CI passed on the same code the evening before. Do not measure it
+      with `--ktest_repeat`: from the second round on it fails every time, which no CI run does.
 - [ ] Run the logger's gate again at the head, and the mutations the review names for tests nobody has seen fail.
 - [ ] Speed against `dev`: a log call to an idle sink and draining.
 - [ ] An entry logged on Wasm between a full stack and the microtask that clears its marks is lost uncounted: KDoc line.
