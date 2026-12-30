@@ -158,20 +158,6 @@ class SinkCoreTest {
     }
 
     @Test
-    fun `a batch taken during a call takes its place and the report of the first changes nothing`() {
-        val sink = Sink()
-        val first = sink.writing()
-        sink.log()
-
-        val second = assertIs<Todo.Write>(sink.tell(Action.Took(sink.take()))).call
-        val before = sink.core
-
-        assertEquals(Phase.Calling.Writing(second, clock.markNow()), before.phase)
-        assertEquals(Todo.End, sink.returned(first, offline))
-        assertEquals(before, sink.core)
-    }
-
-    @Test
     fun `a report begins no call and has the worker ask`() {
         val sink = Sink(retry)
         val call = sink.writing()

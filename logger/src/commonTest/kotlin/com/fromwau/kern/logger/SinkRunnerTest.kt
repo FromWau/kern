@@ -223,19 +223,26 @@ class SinkRunnerTest {
         assertEquals("1", sink.givenUp.flatten().shown.first())
     }
 
+    private fun booksOf(
+        queue: EntryQueue,
+        tellsGivenUp: Boolean = false,
+        batch: Int = 1,
+        gather: Duration = Duration.ZERO,
+    ) = SinkBooks(
+        queue,
+        onFailure = dropAtOnce,
+        batch,
+        tellsGivenUp,
+        sends = false,
+        gather,
+        host = HostRecorder(),
+        NoRoomOfSink(IntArray(1)),
+    )
+
     /** What is kept of an entry that a sink failed on, for whoever tells the sink. */
     private fun keptOfAFailedWrite(tellsGivenUp: Boolean): List<LogEntry> {
         val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
-        val books = SinkBooks(
-            queue,
-            onFailure = dropAtOnce,
-            batch = 1,
-            tellsGivenUp,
-            sends = false,
-            gather = Duration.ZERO,
-            host = HostRecorder(),
-            NoRoomOfSink(IntArray(1)),
-        )
+        val books = booksOf(queue, tellsGivenUp)
         val _ = queue.offer(testEntry("1"), behindOwn = false, mayWait = false, sent = null)
         val write = assertIs<Todo.Write>(books.tell(Action.Ask))
         assertTrue(books.transformed(write.call, write.call.batch.entries, lost = emptyList()))
@@ -253,29 +260,42 @@ class SinkRunnerTest {
     }
 
     @Test
-    fun `a batch gathers its whole time though a close lost one that gathered before it`() {
+    fun `a batch gathers its whole time though a close lost one that gathered before it`() = runTest {
         val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
-        val books = SinkBooks(
-            queue,
-            onFailure = dropAtOnce,
-            batch = 10,
-            tellsGivenUp = false,
-            sends = true,
-            gather = never,
-            host = HostRecorder(),
-            NoRoomOfSink(IntArray(1)),
-        )
+        val books = booksOf(queue, batch = 10, gather = never)
         val _ = queue.offer(testEntry("1"))
         val first = assertIs<Todo.SleepUntil>(books.tell(Action.Ask)).mark
         val _ = books.close(within(Duration.ZERO))
         val close = assertIs<Todo.Close>(books.tell(Action.Ask)).call
         assertEquals(Todo.Ask, books.tell(Action.Returned(close, Ok(Unit), spread = 0.0)))
+        // More than the clock of a browser rounds away.
+        realDelay(5.milliseconds)
         val _ = queue.offer(testEntry("2"))
 
         val second = assertIs<Todo.SleepUntil>(books.tell(Action.Ask)).mark
 
         assertTrue(second > first, "the second batch gathers for what was left of the first")
         assertEquals(mapOf(DropCause.CLOSED to 1L), books.healthNow.droppedBy)
+    }
+
+    @Test
+    fun `a close asked for while another cannot be made waits for the entries before it and its own close`() {
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
+        val books = booksOf(queue)
+        val first = books.close(within(5.seconds)).wait
+        val unmade = assertIs<Todo.Close>(books.tell(Action.Ask)).call
+        val _ = queue.offer(testEntry("1"))
+        val second = books.close(within(5.seconds)).wait
+
+        assertEquals(Todo.Ask, books.tell(Action.Unmade(unmade, Err(refused))))
+
+        assertEquals(Err(refused), first.answer)
+        assertNull(second.answer)
+        val write = assertIs<Todo.Write>(books.tell(Action.Ask)).call
+        assertEquals(Todo.Ask, books.tell(Action.Returned(write, Ok(Unit), spread = 0.0)))
+        val close = assertIs<Todo.Close>(books.tell(Action.Ask)).call
+        assertEquals(Todo.Ask, books.tell(Action.Returned(close, Ok(Unit), spread = 0.0)))
+        assertEquals(Ok(Unit), second.answer)
     }
 
     // Transform

@@ -30,7 +30,8 @@ internal sealed interface FlushEnd {
 /**
  * Something that waits for a sink to get to a state. Its functions and [answer] are guarded by the sink's lock.
  *
- * @param look the answer once the state gives one, given what was just said of the sink and its core since; null until then.
+ * @param look the answer once the state gives one, given what was just said of the sink and its core since; null until
+ *   then.
  * @param soFar the answer where the time is over first.
  */
 internal class SinkWait<T : Any>(

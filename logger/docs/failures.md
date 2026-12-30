@@ -278,7 +278,7 @@ The `loss` of `EntriesLost` says why. `count` is a number of entries:
 | `QueueFull(capacity)` | the queue is full |
 | `CloseTimedOut(count)` | a close ran out of time |
 | `Removed(count)` | the sink was removed and is closed; `count` is all it lost since it was added |
-| `Abandoned(count)` | the sink was removed and the logger let go of it in a call that hangs; `count` as for `Removed` |
+| `Abandoned(count)` | the sink was removed and the logger let go of it in a call that hangs, or had no memory or stack to call its `close()`; `count` as for `Removed` |
 | `LostBySink(count)` | the sink lost entries it had taken, such as the lines of a deleted log file |
 | `NotWritten(error)` | Node.js took console lines and could not write them |
 

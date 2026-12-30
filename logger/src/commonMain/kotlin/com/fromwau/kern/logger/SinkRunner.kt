@@ -150,7 +150,7 @@ internal class SinkRunner(
 
     /** Whether no call into the sink runs any more and none will: only then may another runner have the same sink. */
     val isOver: Boolean
-        get() = books.isDead && !(books.isLetGo && place.load()?.worker?.isStopped == false)
+        get() = books.isDead && !(books.isLetGo && hasWorker)
 
     /** Has the calls from the next one on use the settings and the transform of [configured], for the same sink. */
     fun configure(configured: ConfiguredSink) = calls.configured.store(configured)
@@ -527,6 +527,10 @@ internal class SinkRunner(
     }
 
     private class Place(val worker: Worker, val isAsleep: Boolean)
+
+    // One that is broken counts, as a dispatcher may keep what it refused and run it later.
+    private val hasWorker: Boolean
+        get() = place.load()?.worker?.let { it.hasEnded || it.job.isCancelled } == false
 
     private fun wakeIfStopped(isReplay: Boolean = false) {
         if (isWakeLost || place.load()?.worker?.isStopped != false) wake(isReplay)

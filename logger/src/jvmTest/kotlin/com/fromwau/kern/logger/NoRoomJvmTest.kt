@@ -134,8 +134,11 @@ internal object NoRoomProgram {
 
 /** Logs from several full stacks at once and prints whether an entry went out twice or the logger fell silent. */
 internal object SeveralNoRoomProgram {
-    /** What one thread logs with, in fields as in [NoRoomProgram]. */
-    private class Caller(@JvmField val log: TaggedLogger) {
+    private const val ROUNDS = 10
+    private const val CALLS = 200
+
+    /** What thread [number] logs with, in fields as in [NoRoomProgram]. */
+    private class Caller(number: Int, @JvmField val log: TaggedLogger) {
         @JvmField
         var tries = 0
 
@@ -143,9 +146,13 @@ internal object SeveralNoRoomProgram {
         val overflows = Overflows()
 
         @JvmField
-        val message: () -> String = { "deep" }
+        val texts = Array(ROUNDS * CALLS + 1) { "deep $number $it" }
 
-        fun logDeep() = onFullStack(innermost = 200) {
+        /** Another one for each call, made before. */
+        @JvmField
+        val message: () -> String = { texts[tries] }
+
+        fun logDeep() = onFullStack(innermost = CALLS) {
             try {
                 tries++
                 log.i(message = message)
@@ -162,19 +169,20 @@ internal object SeveralNoRoomProgram {
         logger.configure { LoggerConfig(listOf(ConfiguredSink(sink))) }.assertSuccess()
         logger.tag("app").i { "loads the rest" }
         val _ = logger.flush()
-        val callers = List(4) { Caller(logger.tag("app")) }
-        callers.map { caller -> thread { repeat(10) { caller.logDeep() } } }.forEach { it.join() }
+        val callers = List(4) { Caller(it, logger.tag("app")) }
+        callers.map { caller -> thread { repeat(ROUNDS) { caller.logDeep() } } }.forEach { it.join() }
         logger.tag("app").i { "after" }
         val _ = logger.flush()
 
         val logged = callers.sumOf { it.tries - it.overflows.count }
-        val written = sink.messages.count { it == "deep" }
+        val written = sink.messages.filter { it.startsWith("deep") }
         val noRoom = logger.sinks.value.single().health.value.droppedBy[DropCause.NO_ROOM] ?: 0
         val leak = callers.firstNotNullOfOrNull { it.overflows.leak() }
         val wrong = when {
             noRoom == 0L -> "nothing had no room"
+            written.toSet().size < written.size -> "one went out twice"
             // No more than that, as two threads that count at the same moment may count as one.
-            written + noRoom > logged -> "$written written and $noRoom without room of $logged"
+            written.size + noRoom > logged -> "${written.size} written and $noRoom without room of $logged"
             "after" !in sink.messages -> "silent after it"
             else -> leak
         }
@@ -577,7 +585,7 @@ class NoRoomJvmTest {
         assertFine(NoRoomProgram::class.java.name)
 
     @Test
-    fun `entries logged on several full stacks at once go out once or are counted`() =
+    fun `no entry logged on several full stacks at once goes out twice and the logger goes on`() =
         assertFine(SeveralNoRoomProgram::class.java.name)
 
     @Test
