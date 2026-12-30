@@ -76,9 +76,10 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
 - [ ] An entry logged on Wasm between a full stack and the microtask that clears its marks is lost uncounted: KDoc line.
 - [ ] A send whose resume the dispatcher refused may still run beside the new worker (also before these branches).
       Option A of L1 ends it.
-- [ ] **L1, the owner decides:** how much recovery code goes (`handoff/audit-2026-12-30/logger-rule-plan.md`). A (pick):
-      the worker becomes a plain task, about 725 lines go, H1 included, counts can be one too high; B: only merge the
-      flags; C: nothing. H1 must never go without A. Build nothing more on `Unmade`, `Unclosed`, `isAgain` until then.
+- [ ] **L1 decided: A** (2026-12-30, the owner): the worker becomes a plain task, steps 1 to 7 of
+      `handoff/audit-2026-12-30/logger-rule-plan.md`. About 725 lines go, H1 included, and counts can be one too high.
+      Stop and come back to the owner if log calls get more than 10 % slower or a full-heap test goes silent. Build
+      nothing more on `Unmade`, `Unclosed`, `isAgain`.
 - [ ] After L1: may `Waiter` (236 lines) go; may the order under `Wait` break on a full heap; is "nothing is counted"
       all right for a log call that itself overflows on Wasm.
 - [ ] After L1: an app's own dispatcher for sinks, `LoggerConfig(dispatcher = ...)`, nine small decisions in
