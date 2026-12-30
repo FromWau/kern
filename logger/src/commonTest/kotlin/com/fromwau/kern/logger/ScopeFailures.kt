@@ -17,13 +17,13 @@ internal class ScopeFailures {
     private val left = atomic(0)
     private val begun = atomic(0)
 
-    /** Fails the scope number [count] from now on. */
+    /** Fails the scope number [count] from now on, of those made inside a coroutine. */
     fun failAt(count: Int) {
         left.value = count
     }
 
     /** [context] for a library that fails as this says. */
-    fun failing(context: CoroutineContext): CoroutineContext = FailingContext(context)
+    fun failing(context: CoroutineContext): CoroutineContext = FailingContext(context, context[Job])
 
     /**
      * [recorder]'s sink, whose sends with these [numbers] fail as the library makes the [scope] of that number: the
@@ -43,11 +43,14 @@ internal class ScopeFailures {
         }
     }
 
-    private inner class FailingContext(private val behind: CoroutineContext) : CoroutineContext by behind {
+    private inner class FailingContext(private val behind: CoroutineContext, private val outermost: Job?) :
+        CoroutineContext by behind {
         // A scope adds itself to its context right after it became a child.
         override fun plus(context: CoroutineContext): CoroutineContext {
-            if (context is Job && left.value > 0 && left.decrementAndGet() == 0) throw Error(NO_MEMORY)
-            return FailingContext(behind + context)
+            // Not a coroutine that another thread starts meanwhile, as the watch of a close.
+            val isInside = context is Job && behind[Job] !== outermost
+            if (isInside && left.value > 0 && left.decrementAndGet() == 0) throw Error(NO_MEMORY)
+            return FailingContext(behind + context, outermost)
         }
     }
 }
