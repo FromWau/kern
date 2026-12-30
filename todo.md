@@ -7,6 +7,209 @@ hidden by a skip.
 Gaps CI showed where a commonMain call does not answer the same on every target. Each stays failing in CI until it
 is closed; none is skipped.
 
+## Audit round of 2026-12-29 and 30 (22 areas, nothing merged into `dev` yet)
+
+Agents read each area, wrote tests and fixes on a branch of their own and built nothing; the coordinator builds. Every
+fix sits on a local branch `audit/<name>`, cut from `01d0f6bb`. The plans are in `handoff/audit-2026-12-30/`.
+
+### State of the branches
+
+- **Batch 1, proved:** every new test of these failed without its fix (JVM, linuxX64, jsNode, wasmJsNode) and all 11
+  together pass every module's tests there (105 tasks, 17,540 tests, 2026-12-30): `result` a5efe22d, `permissions`
+  f64e974b, `fs-locks` ee31089a, `fs-writer` 5f69b809, `fs-walk` 81f10b23, `fs-posix` 6b95a48f, `logger-family`
+  5aa07fd8, `path-text` 2aa491c6, `exec` e2f9a9f3, `time-dirs` 5aa9a9d9, `socket` 0365b820.
+- **Batch 2, tests seen failing, the fixes not built:** `fs-watch` d9f76db7, `process` ee951129, `terminal` a813f237.
+- **Batch 3, neither tests nor fixes built:** `fs-windows` e5835e42, `fs-web` f00b8d41, `fs-writes` bac0319d, `fs-jvm`
+  79e52f3d, `env-host` ba25979f, `fs-mirror` a06391f8, `build-ci` 4394b4be.
+- The branch `audit-gate` (4c5de34a) holds batch 1 and 2 with their fixes, `fs-windows` at f2d62dd6 (the head above is
+  newer), and of `fs-web`, `fs-writes`, `fs-jvm`, `env-host` and `fs-mirror` the tests alone, so those tests fail there.
+
+To do, in this order:
+
+- [ ] Run the new tests of batch 3 at `audit-gate`, they must fail: `NodeWritesTest`, `WasiFilesTest`
+      (`:fs:wasmWasiWasmtimeTest`), `UndoneModeTest`, `PlacedWriteTest`, `StreamedWritesTest`, `FileReadsTest`,
+      `FilesLinuxTest`, `ProcessIdJvmTest`, `MirrorMountsLinuxTest`, `WorkingDirectory*JvmTest`, `VariableLookupTest`.
+- [ ] Merge the heads of batch 3, run every module's tests, then WASI, `jvmTestOnTarget`,
+      `compileNativeMainKotlinMetadata` with `-Pkern.appleTargets=true`, `:terminal:compileTestKotlinMingwX64`, and the
+      Android device tests of `fs` (`InterruptedThreadAndroidTest`, `ModifiedTimeAndroidTest`).
+- [ ] In `fs/docs/locking.md` keep `fs-locks`' new sentence for Android only: `fs-web` fixed its half on Node on macOS.
+- [ ] `build-ci`: `./gradlew :logger:wasmJsNodeTest --tests NoSuchTest` must fail now (it passed with 0 tests), and the
+      same for `:text:linuxX64Test` and `:text:wasmWasiWasmtimeTest`.
+- [ ] Review findings of `fs-mirror`, `result`, `socket`, `permissions`, `process`, `exec` and the `fs` branches: see
+      "Reviews" below. `fs-mirror` deletes files, so it is not merged before its review is settled.
+- [ ] Merge into `dev`, push, read Windows and macOS CI: `fs-windows`, `NulMingwTest`, `ShutdownMingwTest`,
+      `FolderWakerMingwTest`, `NodeLocksTest`, `MirrorIgnoredCaseTest` and `ForceToDiskAppleTest` run only there.
+- [ ] Only a phone shows two fixes of `permissions`: open a dialog, kill the process, return, tap Allow, rotate.
+- [ ] Tick what the branches close: the `process` items on the native hang (fixed) and on the app's own C output (right
+      as it is), Q10 and Q11, `env`'s `ForeignGetcwd` items, `shellQuoted()`, the flags of `FileAppender` and
+      `forkRootScopes` (stay as they are), lines on a WASI writer that pins its root (it pins nothing).
+- [ ] Remove the worktrees `~/Projects/kern-audit/*`, `kern-audit-gate`, `kern-integration`, `kern-logger-split` and
+      `kern-logger-sink` and their branches once merged.
+
+The worst that was found, for the changelog: `mirrorTo` deletes the copy of an entry renamed by case alone where the
+destination ignores case; `result { }` throws `BindSignal` when two blocks on one thread unwind at once; a permission
+request on Android hangs for ever beside another dialog; an append on Node with a full disk throws; closing a socket
+server deletes another server's file; one failed read in the shared inotify leaves every watch deaf.
+
+### Logger: the open branch `integration`
+
+`dev` plus `logger-split` (Logger.kt split up) plus `logger-sink-state` (2d65bc62, edge cases, reviewed, findings
+fixed). The logger's gate was green before the last review fixes. A full stack in a sink's write on Wasm stopped every
+logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepHere`).
+
+- [ ] Wasm: after a full stack in a `flush`, the next line is not written (`FullStackHostNodeTest`, 1 of 3 red). Without
+      the patch in `stepHere` it stays queued, with it the queue is empty. A line logged within the sink's pause after
+      a failure is dropped and counted, which is right, so rule out the test's timing first.
+- [ ] Run the logger's gate again at the head, and the mutations the review names for tests nobody has seen fail.
+- [ ] Speed against `dev`: a log call to an idle sink and draining.
+- [ ] An entry logged on Wasm between a full stack and the microtask that clears its marks is lost uncounted: KDoc line.
+- [ ] A send whose resume the dispatcher refused may still run beside the new worker (also before these branches).
+      Option A of L1 ends it.
+- [ ] **L1, the owner decides:** how much recovery code goes (`handoff/audit-2026-12-30/logger-rule-plan.md`). A (pick):
+      the worker becomes a plain task, about 725 lines go, H1 included, counts can be one too high; B: only merge the
+      flags; C: nothing. H1 must never go without A. Build nothing more on `Unmade`, `Unclosed`, `isAgain` until then.
+- [ ] After L1: may `Waiter` (236 lines) go; may the order under `Wait` break on a full heap; is "nothing is counted"
+      all right for a log call that itself overflows on Wasm.
+- [ ] After L1: an app's own dispatcher for sinks, `LoggerConfig(dispatcher = ...)`, nine small decisions in
+      `handoff/audit-2026-12-30/dispatcher-design.md`. Its first step stands alone: a pool of the logger's own on
+      native.
+
+### Decisions for the owner, one at a time (the first answer is the pick)
+
+- [ ] `exec`: a job that ignores SIGTERM and redirected its output survives `run()`. SIGKILL right after; or later in
+      the background; or document.
+- [ ] `exec`: a child that reads the terminal is stopped, and `run` waits. Document `newSession`; or an option to stay
+      in the group; or an event.
+- [ ] `fs`, `/tmp`: systemd removes a run's claim file after 10 days, and the next `clearStaleTempRuns()` deletes the
+      folder of the live run. Make the file `1644`; or touch it; or document.
+- [ ] `fs`, Apple: a `Writer` opens every folder from `/` down for reading, so it fails below a `711` home and perhaps
+      on every real iPhone. One open with `O_NOFOLLOW_ANY`; or `searchOpen` above the root; or document. Try a real
+      iPhone.
+- [ ] `fs`, native Windows: a name ending in dots or spaces reaches another entry (`writeText("a.")` replaces `a`). Take
+      it literally behind `\\?\`, in walks and `deleteRecursively` too; or refuse; or document.
+- [ ] `fs`, Windows: a file moved in from a private folder may get the new folder's access rules at kern's first write.
+      Copy the descriptor as it is, after a probe; or document; or protect it.
+- [ ] `fs`, Windows: `moveTo` now replaces a read-only file. Keep; or refuse as before.
+- [ ] `mirrorTo`: a case-only rename keeps the old spelling. Keep it so; or rename; or copy again.
+- [ ] `mirrorTo`: skip the removals of a run in which a copy failed; or remove all the same. Read rsync's docs first.
+- [ ] `mirrorTo` on Android copies again each run, as times are set to the microsecond and read to the nanosecond.
+      Compare at the step the platform can set; or document.
+- [ ] `moveTo` between two hard links of one file does nothing. As POSIX; or remove the old name.
+- [ ] Walk: a folder removed between its open and its listing. `Gone` everywhere; or an empty folder; or leave it apart.
+- [ ] Walk: `openRead` from several threads. One KDoc line; or a lock.
+- [ ] Walk: excluding a file excludes its hard links too. Yes, which allows the simpler walk below; or no.
+- [ ] `fs-test`: `setModifiedAt` with nanoseconds by `utimensat`; or leave it.
+- [ ] Node on Windows: `info()` of an app execution alias as native does; or document.
+- [ ] Node: lock files are not guarded across worker threads. Document; or share the table.
+- [ ] Watch: the README says changes are not folded, but they are. Correct the text; or one answer for each event.
+- [ ] Watch on Apple: a file that may not be read is `WatchRefused`, as on Linux; or leave it silent.
+- [ ] `process` on Windows: `main` returning ends the program while a handler runs. Wait as elsewhere; or document.
+- [ ] `process` on the JVM: a handler's `exit` wins over `main`'s code, as natively; or leave the difference.
+- [ ] `socket`: `serve` ends at the descriptor limit. Wait and accept again; or keep; or a callback.
+- [ ] `socket`: `readToEnd` after an own close answers `Closed`; or the bytes so far, as now.
+- [ ] `dirs` on Node: `accountHome()` from the account database on POSIX; or `$HOME`, as now.
+- [ ] `env`: Native Image metadata adds 2.4 MB to every image. Keep; or try a condition; or macOS only.
+- [ ] `env`: a refusing `SecurityManager` is `Refused(Denied)`; or a throw, as now.
+- [ ] `terminal`: the Windows console mode is not put back at exit. Document; or restore.
+- [ ] `logger-file`: a torn last line of an earlier run swallows the first new entry. Document; or check; or lock.
+- [ ] `permissions`: Back pressed twice answers `OnlyInSettings`. Keep; or `Denied`.
+- [ ] `permissions-test`: the fake cannot play `Consent.Once`. Leave it; or new API.
+- [ ] `result`: `AllErrors(emptyList())` throws. Take `first` and `rest`; `parMapResult(concurrency = 0)` keeps
+      throwing.
+- [ ] `result`: an exception in cleanup while a `bind` unwinds is dropped. Document; or rethrow.
+- [ ] `result`: no `callsInPlace` contracts on the operators. Leave; or add.
+- [ ] CI: a push cancels the macOS run under way. Keep; or let it finish.
+- [ ] CI: `rerun-macos.yml` and its script to `master` ahead of the rest (it works only from there); or with a release.
+- [ ] CI: publish secrets into the `release` environment, `v*` tags only; or leave them.
+- [ ] CI: pin the actions of the publish job by commit hash; or all; or none.
+
+### Found and not built
+
+- [ ] `text`: one function for the letter at an index, for klap and nine places in kern that check surrogate pairs by
+      hand: `Cuts.kt:23`, `Utf8.kt:29, 47, 68, 98`, `Printable.kt:56`, `DisplayColumns.kt:27`, `ErrorPrints.kt:59`,
+      `Budget.kt:179`. Shape: `String.codePointAt(index)` and `codePointBefore(index)`. Tell klap once it is published,
+      and that `shellQuoted()` is faster, to measure again.
+- [ ] `fs`: `singleInstanceAttempt`, `claimRunTemp` and `makeStage` keep their lock after an `Error`.
+- [ ] `fs`: `WriterLeftovers.kt:114` cannot restore a file an in-place copy had made `0444`.
+- [ ] `fs`, WASI: `moveTo` in `HeldFiles.wasmWasi.kt` throws when the reopen after a rename fails (wasmtime on Windows).
+- [ ] `fs`, `PosixHeldFile.keepForReading` opens by name again without comparing the file key.
+- [ ] `fs`, native Linux: a lookup in a held folder takes a descriptor, so it fails with `EMFILE` where `statx` does
+      not.
+- [ ] `fs`, Android: held files through `android.system.Os` instead of `FileChannel`, which an interrupt closes.
+- [ ] `fs`, walk: tell what is excluded by file identity instead of spelling (675 lines shrink), and one way to reach
+      folders instead of three.
+- [ ] `fs`, mirror: two source names that differ in accent form are no clash; a source below the destination by a bind
+      mount is refused only when something would be removed; an unmounted source reads as empty (a line in
+      `walking.md`).
+- [ ] `fs`, in-place writes: an open that then fails can leave a new empty file; `createTemp`'s short name too.
+- [ ] `fs`, stale KDoc: `FilePermissions.kt:43`, `Appending.kt:224`, `FileInfo.kt` `setLastModified`, `FileLocks.kt` on
+      "a Windows host"; to check: `FileLocks.kt:517`, `FileError.kt:820`.
+- [ ] `fs-coroutines`: `TextChanges.kt:55` and `docs/watching.md:116` say sysfs reports size 0; it reports 4096.
+- [ ] `fs-coroutines`, Windows: a change told under an 8.3 short name is missed.
+- [ ] `logger-file`: `openAppendPrivately` should say whether it made the file, so a file logrotate made keeps its mode.
+- [ ] `kern.result` helpers written out by hand: `FileWrites.kt:292, 382`, `Writer.kt:1006` (`errorOrNull`,
+      `getOrNull`), `Rolling.kt:178` (`orIfNotFound`).
+- [ ] `exec`: a helper that may not run from a memfd never tries the cache folder; stdin's thread hangs with a
+      grandchild that never reads.
+- [ ] `socket`: a descriptor write waiting behind a full socket keeps its descriptor after `close()`.
+- [ ] `process`: a program that closes kern's pipe (`closefrom`, a daemonizing fork) swallows the first request.
+- [ ] `time`: `TZ` reaching a zone by another spelling (`./Europe/Vienna`) gives `OffsetOnly`.
+- [ ] `dirs`: `getpwuid_r` gives up on `EINTR`.
+- [ ] `permissions`: `NotGranted.Unsupported` and `NotDeclared`; a device test of `attach`.
+- [ ] CI: a table of test counts in each job's summary; delete `build-logic`'s unused wrapper; `distributionSha256Sum`;
+      name the deprecated Gradle feature of the newest-JDK job.
+
+### Reviews
+
+All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer` and `fs-walk` are ready to merge;
+`fs-locks`, `fs-posix` and `fs-jvm` have minor findings only. Not reviewed: `fs-windows`, `fs-web`, `fs-writes`,
+`fs-watch`, `env-host`, `terminal`, `path-text`, `time-dirs`, `logger-family`, `build-ci`, `native-image`.
+
+- [ ] **`fs-mirror` is not ready: 1d06f30a brings a new way to delete copies.** `dst` ignores case and holds `Docs/`;
+      the source has the folder `Docs` and a file or link `docs`. All of `Docs/*` in `dst` is removed as `InTheWay`,
+      which the default approves (`Mirror.kt:498, 523, 746`). Clear nothing where a twin in `kept` or `holds` is the
+      same entry, and fail that placement with `OutputClash`. Test first: `dst/Notes/x` in place, then a file and a link
+      `notes`, with `Notes` readable and refused. b5e41431, a06391f8 and 45937326 look fine by themselves.
+- [ ] `fs-mirror`: folders that are one in `dst` by more than case (`straße` and `strasse`, `é` as NFC and NFD) lose a
+      current copy every second run, with a clean report (older than the branch, `MirrorNames.kt:33`). Compare the file
+      key before a stale entry is removed.
+- [ ] `fs-mirror`: a failed `typeAt` or `list` counts as "not there", so the copy goes (`MirrorNames.kt:74, 93`). Let
+      the folder's unexplained entries stay and report the error.
+- [ ] `fs-mirror`, minor: a false `OutputClash` for `I.txt` beside `ı.txt` (`:62`); a listing for each entry with a twin
+      (`:51`, quadratic); a bind mount of a source's subfolder in `dst` (owner's choice); `walking.md` on a file that
+      clashes with a folder. The case tests pass as skipped where tmpfs has no casefold: check that CI's kernel has it.
+- [ ] `fs-locks`: an `Error` in `releaseQuietly` or while `LockBusy` is built still lets a lock go twice
+      (`FileLocks.kt:382, 393`); one between entering the file and the `try` keeps it (`PosixLocks.kt:30`).
+- [ ] `fs-posix`: `utimes`, `stat`, `chown` and `changeGroupAt` are not made again after `EINTR`, as `fs-jvm` does.
+- [ ] `fs-jvm`, Android: `withOwnerRead` puts the mode back on `Exception` only; `ModifiedTime` changes it by path, so a
+      file swapped in between gets the old mode.
+- [ ] `socket`: two servers starting at once can note each other's socket file as their own; a test for a descriptor
+      write refused while it waits behind a full socket.
+- [ ] `process`: kern's `exit` from another thread than the handler's own (`runBlocking(Dispatchers.Default)`) waits for
+      ever: say so in the README, `docs/while-a-request-is-handled.md` and the KDoc.
+- [ ] `permissions`: the KDoc of `attach` does not say that a request waiting in the background may wait without end.
+- [ ] `fs-walk`: watch the new test on excluded names in macOS CI, as `realpath` may answer a file with a trailing
+      slash.
+
+### Native Image (`audit/native-image` 77dc7d38, nothing built)
+
+- [ ] Compile and test the metadata of `exec`, `socket`, `fs-coroutines` and `terminal`: `*NativeImageMetadataJvmTest`,
+      then the full `jvmTest` of those modules and `fs`, as every C binding in three of them moved.
+- [ ] Write one small program for each module and run it as an image, with and without the metadata (commands
+      and cases at the end of `handoff/audit-2026-12-30/ledger.md`).
+- [ ] `env`: an image started in a deleted folder may throw a plain `java.lang.Error` from the first use of java.nio.
+- [ ] The owner: a function missing from the image's metadata is a case of its own, decided once in `host` (pick); or
+      `NativeAccessDenied`; or left, in which case `exec` and `socket` let a `LinkageError` escape.
+
+### Windows: a full stack ends the JVM
+
+Almost certainly the AMX state of newer Intel servers: Windows saves about 11 KB of registers on the thread's own stack
+at each exception, and HotSpot keeps only 7 or 8 shadow pages there against 20 on Linux. No code of kern can catch it.
+Sources and an unused CI probe are in `handoff/audit-2026-12-30/`.
+
+- [ ] The owner: give the child programs that fill their stack `-XX:StackShadowPages=20` on Windows (pick; the default
+      on Linux x64); or leave them red on such runners. Tell apps on Windows of the flag in `full-memory.md`.
+
 ## Handoff: `logger` (work in progress, 2026-12-23)
 
 For an agent that starts here with nothing but this repository.
