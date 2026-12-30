@@ -20,6 +20,9 @@ internal object TurnDispatcher : CoroutineDispatcher() {
     private val tasks = ArrayDeque<Runnable>()
     private var hasTurn = false
 
+    // Null once it has returned.
+    private var running: Runnable? = null
+
     override fun dispatch(context: CoroutineContext, block: Runnable) {
         // The turn first, as one with nothing to do does no harm, and a task without one waits for the next.
         if (!hasTurn) {
@@ -30,20 +33,30 @@ internal object TurnDispatcher : CoroutineDispatcher() {
     }
 
     private fun run() {
-        try {
-            repeat(TASKS_IN_A_ROW) { (tasks.removeFirstOrNull() ?: return).run() }
-        } finally {
-            hasTurn = false
-            if (tasks.isNotEmpty()) {
-                runLater(::run)
-                hasTurn = true
-            }
+        // Not in a finally, which on Wasm a full stack ends this without.
+        runSoon(::endTurn)
+        repeat(TASKS_IN_A_ROW) {
+            val task = tasks.removeFirstOrNull() ?: return
+            running = task
+            task.run()
+            running = null
         }
+    }
+
+    private fun endTurn() {
+        val died = running
+        running = null
+        hasTurn = false
+        if (tasks.isNotEmpty()) {
+            runLater(::run)
+            hasTurn = true
+        }
+        (died as? WatchedTask)?.died()
     }
 }
 
-/** Before any timer or input. */
-private fun runSoon(task: () -> Unit): Unit = js("queueMicrotask(() => task())")
+/** Before any timer or input, once nothing of the program runs any more. */
+internal fun runSoon(task: () -> Unit): Unit = js("queueMicrotask(() => task())")
 
 /** After whatever else is due. No timer on Node.js, where one takes a whole tick of the clock, 16 ms on Windows. */
 private fun runLater(task: () -> Unit): Unit = js(

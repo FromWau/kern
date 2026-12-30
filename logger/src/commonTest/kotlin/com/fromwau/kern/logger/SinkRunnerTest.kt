@@ -10,6 +10,8 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -223,19 +225,27 @@ class SinkRunnerTest {
         assertEquals("1", sink.givenUp.flatten().shown.first())
     }
 
+    private fun booksOf(
+        queue: EntryQueue,
+        tellsGivenUp: Boolean = false,
+        batch: Int = 1,
+        gather: Duration = Duration.ZERO,
+        host: SinkHost = HostRecorder(),
+    ) = SinkBooks(
+        queue,
+        onFailure = dropAtOnce,
+        batch,
+        tellsGivenUp,
+        sends = false,
+        gather,
+        host,
+        NoRoomOfSink(IntArray(1)),
+    )
+
     /** What is kept of an entry that a sink failed on, for whoever tells the sink. */
     private fun keptOfAFailedWrite(tellsGivenUp: Boolean): List<LogEntry> {
         val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
-        val books = SinkBooks(
-            queue,
-            onFailure = dropAtOnce,
-            batch = 1,
-            tellsGivenUp,
-            sends = false,
-            gather = Duration.ZERO,
-            host = HostRecorder(),
-            NoRoomOfSink(IntArray(1)),
-        )
+        val books = booksOf(queue, tellsGivenUp)
         val _ = queue.offer(testEntry("1"), behindOwn = false, mayWait = false, sent = null)
         val write = assertIs<Todo.Write>(books.tell(Action.Ask))
         assertTrue(books.transformed(write.call, write.call.batch.entries, lost = emptyList()))
@@ -250,6 +260,45 @@ class SinkRunnerTest {
     fun `a lost entry is kept only for a sink that is told of it`() {
         assertEquals(listOf("1"), keptOfAFailedWrite(tellsGivenUp = true).shown)
         assertEquals(emptyList(), keptOfAFailedWrite(tellsGivenUp = false))
+    }
+
+    @Test
+    fun `a batch gathers its whole time though a close lost one that gathered before it`() = runTest {
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
+        val books = booksOf(queue, batch = 10, gather = never)
+        val _ = queue.offer(testEntry("1"))
+        val first = assertIs<Todo.SleepUntil>(books.tell(Action.Ask)).mark
+        val _ = books.close(within(Duration.ZERO))
+        val close = assertIs<Todo.Close>(books.tell(Action.Ask)).call
+        assertEquals(Todo.Ask, books.tell(Action.Returned(close, Ok(Unit), spread = 0.0)))
+        // More than the clock of a browser rounds away.
+        realDelay(5.milliseconds)
+        val _ = queue.offer(testEntry("2"))
+
+        val second = assertIs<Todo.SleepUntil>(books.tell(Action.Ask)).mark
+
+        assertTrue(second > first, "the second batch gathers for what was left of the first")
+        assertEquals(mapOf(DropCause.CLOSED to 1L), books.healthNow.droppedBy)
+    }
+
+    @Test
+    fun `a close asked for while another cannot be made waits for the entries before it and its own close`() {
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
+        val books = booksOf(queue)
+        val first = books.close(within(5.seconds)).wait
+        val unmade = assertIs<Todo.Close>(books.tell(Action.Ask)).call
+        val _ = queue.offer(testEntry("1"))
+        val second = books.close(within(5.seconds)).wait
+
+        assertEquals(Todo.Ask, books.tell(Action.Unmade(unmade, Err(refused))))
+
+        assertEquals(Err(refused), first.answer)
+        assertNull(second.answer)
+        val write = assertIs<Todo.Write>(books.tell(Action.Ask)).call
+        assertEquals(Todo.Ask, books.tell(Action.Returned(write, Ok(Unit), spread = 0.0)))
+        val close = assertIs<Todo.Close>(books.tell(Action.Ask)).call
+        assertEquals(Todo.Ask, books.tell(Action.Returned(close, Ok(Unit), spread = 0.0)))
+        assertEquals(Ok(Unit), second.answer)
     }
 
     // Transform
@@ -652,6 +701,55 @@ class SinkRunnerTest {
         assertEquals(Err(SinkError.TimedOut(1)), test.close())
         assertEquals(SinkState.Done.Closed, test.runner.stateNow)
         assertEquals(1, sink.closes)
+    }
+
+    @Test
+    fun `a close of a removed sink is answered once the sink is closed for good`() {
+        val books = booksOf(EntryQueue(capacity = 10, DropPolicy.LeastSevere))
+        books.remove(within(never))
+        val close = assertIs<Todo.Close>(books.tell(Action.Ask))
+        val waiting = books.close(within(never)).wait
+
+        assertEquals(Todo.Ask, books.tell(Action.Returned(close.call, Ok(Unit), spread = 0.0)))
+        assertFalse(waiting.over.isCompleted)
+
+        assertEquals(Todo.End, books.tell(Action.Ask))
+        assertTrue(waiting.over.isCompleted)
+        assertEquals(SinkState.Done.Closed, books.stateNow)
+        assertEquals(Ok(Unit), books.end(waiting))
+    }
+
+    @Test
+    fun `what a full queue dropped is told of once`() {
+        val host = HostRecorder()
+        val queue = EntryQueue(capacity = 1, DropPolicy.LeastSevere)
+        val books = booksOf(queue, host = host)
+        repeat(2) { val _ = queue.offer(testEntry("$it")) }
+
+        val _ = books.tell(Action.Hurry)
+        assertEquals(1, host.timesDropped)
+        books.lostBySink(1, testTime, testTime)
+
+        assertEquals(mapOf(DropCause.QUEUE_FULL to 1L, DropCause.OTHER to 1L), books.health.value.droppedBy)
+        assertEquals(1, host.timesDropped)
+    }
+
+    @Test
+    fun `news that there was no room to tell of is told of by whoever comes next`() {
+        val recorder = HostRecorder()
+        var isFull = true
+        val host = object : SinkHost by recorder {
+            override fun <T> stepping(step: () -> T): T = if (isFull) throw Error(NO_MEMORY) else step()
+        }
+        val books = booksOf(EntryQueue(capacity = 10, DropPolicy.LeastSevere), host = host)
+        books.remove(within(never))
+
+        val _ = assertFailsWith<Error> { books.announce() }
+        assertEquals(SinkState.Active, books.state.value)
+        isFull = false
+        books.announce()
+
+        assertEquals(SinkState.Draining, books.state.value)
     }
 
     @Test

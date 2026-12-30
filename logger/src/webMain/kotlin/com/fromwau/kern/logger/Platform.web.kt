@@ -16,6 +16,8 @@ internal actual fun sinkDispatcher(): CoroutineDispatcher = TurnDispatcher
 
 internal actual val hasThreads: Boolean = false
 
+internal actual fun afterThisTurn(check: () -> Unit): Unit = runSoon(check)
+
 internal actual fun parkUntil(thread: ParkableThread, limit: TimeMark, isDone: () -> Boolean): Unit =
     error("no thread waits here")
 

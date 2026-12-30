@@ -34,6 +34,12 @@ internal interface WatchedTask : Runnable {
 internal expect val hasThreads: Boolean
 
 /**
+ * Runs [check] once whatever runs now has returned to the host, however it ended: on Wasm a full stack ends it with
+ * neither `catch` nor `finally`. Only where there are no threads.
+ */
+internal expect fun afterThisTurn(check: () -> Unit)
+
+/**
  * Blocks the calling thread until [isDone], which whoever makes it true follows with an unpark of [thread], or until
  * [limit]. An interrupt (JVM) does not end this and is set again after it.
  */

@@ -439,6 +439,18 @@ class SinkCoreTest {
     }
 
     @Test
+    fun `a close that is rejected closes the sink all the same and loses nothing`() {
+        listOf(drop, retry).forEach { onFailure ->
+            val sink = Sink(onFailure)
+            val rejected = Err(SinkError.Rejected(Offline))
+
+            sink.closed(rejected)
+
+            assertEquals(closed(rejected), sink.core)
+        }
+    }
+
+    @Test
     fun `a close that finds the sink closing shares that close`() {
         val sink = Sink()
         val _ = sink.closeWithin(5.seconds)
@@ -545,6 +557,22 @@ class SinkCoreTest {
 
         assertEquals(lost(write, DropCause.CLOSED, lost.then), lost)
         val _ = assertIs<Todo.Close>(lost.then)
+    }
+
+    @Test
+    fun `a write that fails after its close ran out of time is lost to the failure under Drop`() {
+        val sink = Sink(drop)
+        val write = sink.writing()
+        val _ = sink.closeWithin(1.seconds)
+        clock += 1.seconds
+        assertEquals(Todo.Done, sink.tell(Action.DeadlinePassed))
+
+        val lost = assertIs<Todo.Lose>(sink.returned(write, offline))
+
+        assertEquals(lost(write, DropCause.FAILED, lost.then), lost)
+        assertEquals(clock.markNow() + 1.seconds, sink.core.dropsUntil)
+        val close = assertIs<Todo.Close>(lost.then).call
+        assertEquals(Todo.Sleep, sink.returned(close, written))
     }
 
     @Test
@@ -896,6 +924,61 @@ class SinkCoreTest {
         assertEquals(Todo.Done, sink.closeWithin(Duration.ZERO))
         assertEquals(Todo.Done, sink.removeWithin(Duration.ZERO))
         assertEquals(before, sink.core)
+    }
+
+    // A close that could not be made
+
+    @Test
+    fun `a close that could not be made leaves the sink open and the next one tries again`() {
+        val sink = Sink()
+        val _ = sink.closeWithin(5.seconds)
+
+        assertEquals(Todo.Ask, sink.tell(Action.Unmade(sink.closing(), offline)))
+
+        assertEquals(SinkCore(), sink.core)
+        assertEquals(Todo.Sleep, sink.ask())
+        sink.closed()
+    }
+
+    @Test
+    fun `a removed sink whose close could not be made is dead and does not count as closed`() {
+        val sink = Sink()
+        val _ = sink.removeWithin(5.seconds)
+
+        assertEquals(Todo.End, sink.tell(Action.Unmade(sink.closing(), offline)))
+
+        assertEquals(Phase.Dead.Unclosed(offline), sink.core.phase)
+        assertEquals(Todo.End, sink.ask())
+        assertEquals(Todo.Done, sink.tell(Action.DeadlinePassed))
+    }
+
+    @Test
+    fun `entries behind a close that could not be made are written before the next try`() {
+        val sink = Sink()
+        val _ = sink.closeWithin(5.seconds)
+        val close = sink.closing()
+        sink.log()
+        val _ = sink.removeWithin(5.seconds)
+
+        assertEquals(Todo.Ask, sink.tell(Action.Unmade(close, offline)))
+
+        assertEquals(Todo.Take, sink.ask())
+        val write = assertIs<Todo.Write>(sink.tell(Action.Took(sink.take()))).call
+        val again = assertIs<Todo.Close>(sink.returned(write, written)).call
+        assertEquals(Todo.End, sink.returned(again, written))
+        assertEquals(Phase.Dead.Closed(written), sink.core.phase)
+    }
+
+    @Test
+    fun `a close that could not be made after the sink was let go of in it changes nothing`() {
+        val sink = Sink()
+        val _ = sink.removeWithin(5.seconds)
+        val close = sink.closing()
+        clock += 5.seconds
+        val _ = sink.tell(Action.DeadlinePassed)
+
+        assertEquals(Todo.End, sink.tell(Action.Unmade(close, offline)))
+        assertEquals(Phase.Dead.LetGo(close), sink.core.phase)
     }
 
     @Test

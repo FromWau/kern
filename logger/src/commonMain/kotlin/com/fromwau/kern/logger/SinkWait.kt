@@ -1,5 +1,8 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.result.EmptyResult
+import com.fromwau.kern.result.Err
+import com.fromwau.kern.result.errorOrNull
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -27,11 +30,12 @@ internal sealed interface FlushEnd {
 /**
  * Something that waits for a sink to get to a state. Its functions and [answer] are guarded by the sink's lock.
  *
- * @param look the answer once the state gives one, given what was just said of the sink; null until then.
+ * @param look the answer once the state gives one, given what was just said of the sink and its core since; null until
+ *   then.
  * @param soFar the answer where the time is over first.
  */
 internal class SinkWait<T : Any>(
-    val look: (said: Action?) -> T?,
+    val look: (said: Action?, core: SinkCore) -> T?,
     val soFar: () -> T,
 ) {
     /** Null until there is one, and never changed after. */
@@ -41,13 +45,58 @@ internal class SinkWait<T : Any>(
     /** Completed after the sink's lock is given back, once there is an [answer]. */
     val over: CompletableJob = Job()
 
-    /** Whether there is an [answer] now that [said] was said. */
-    fun isAnsweredBy(said: Action?): Boolean {
-        if (answer == null) answer = look(said)
+    /** Whether there is an [answer] now that [said] was said and led to [core]. */
+    fun isAnsweredBy(said: Action?, core: SinkCore): Boolean {
+        if (answer == null) answer = look(said, core)
         return answer != null
     }
 
     fun end(): T = answer ?: soFar().also { answer = it }
+}
+
+/** Waits for the entries up to [target], or for a write under Retry to fail that began after [running]. */
+internal fun flushWait(queue: EntryQueue, target: Long, running: Call?): SinkWait<FlushEnd> = SinkWait(
+    look = { said, core ->
+        val failed = (said as? Action.Returned)?.takeIf { core.phase is Phase.Retrying && it.call !== running }
+        when {
+            queue.isSettled(target) -> FlushEnd.Settled
+            failed != null -> queue.stillQueued(failed.result.errorOrNull())
+            else -> null
+        }
+    },
+    soFar = { queue.stillQueued(error = null) },
+)
+
+internal fun EntryQueue.stillQueued(error: SinkError?): FlushEnd {
+    val count = size
+    return FlushEnd.StillQueued(if (error == null) Pending.TimedOut(count) else Pending.GaveUp(count, error))
+}
+
+/** Waits for a close behind the entries up to [target], and tells of what closes give up on from now on. */
+internal fun closeWait(queue: EntryQueue, losses: Losses, target: Long): SinkWait<EmptyResult<SinkError>> {
+    val droppedBefore = losses[DropCause.CLOSED]
+
+    fun dropped() = (losses[DropCause.CLOSED] - droppedBefore).toInt()
+
+    fun orDropped(result: EmptyResult<SinkError>): EmptyResult<SinkError> =
+        if (dropped() > 0) Err(SinkError.TimedOut(dropped())) else result
+
+    return SinkWait(
+        look = { said, core ->
+            when (val phase = core.phase) {
+                // A removed one is about to be closed for good, and only then has its last state.
+                is Phase.Between.Closed ->
+                    if (core.order !is Order.Remove && queue.isSettled(target)) orDropped(phase.result) else null
+                is Phase.Dead.Closed -> orDropped(phase.result)
+                is Phase.Dead.Unclosed -> orDropped(phase.result)
+                is Phase.Dead.LetGo -> Err(SinkError.TimedOut(dropped()))
+                Phase.Between.Idle ->
+                    if (said is Action.Unmade && queue.isSettled(target)) orDropped(said.result) else null
+                is Phase.Calling, is Phase.Retrying -> null
+            }
+        },
+        soFar = { Err(SinkError.TimedOut(dropped() + queue.size)) },
+    )
 }
 
 /**
@@ -71,7 +120,7 @@ internal class Asked<T : Any>(
         try {
             if (!wait.over.isCompleted) {
                 if (hasThreads) {
-                    waiter.awaitEnded(listOf(wait.over), until)
+                    waiter.awaitEnded(wait.over, until)
                 } else {
                     // Not on the caller's dispatcher, whose clock may be another, as in a test.
                     withContext(sinkDispatcher()) { withTimeoutOrNull(-until.elapsedNow()) { wait.over.join() } }

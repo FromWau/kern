@@ -57,6 +57,9 @@ class EntryQueueJvmTest {
         return allocated
     }
 
+    /** The JVM allocates on a thread for itself too, as when it loads classes, so one measurement may show more. */
+    private fun leastOf(bytes: () -> Long): Long = List(20) { bytes() }.min()
+
     private fun bytesOf(block: () -> Any?): Long {
         val before = threads.currentThreadAllocatedBytes
         val result = block()
@@ -80,18 +83,14 @@ class EntryQueueJvmTest {
     @Test
     fun `taking what was dropped allocates nothing but the gap`() {
         val at = Instant.fromEpochSeconds(1)
-        repeat(5) { val _ = bytesOf { Gap(1, at, at) } + bytesToTakeDropped() }
 
-        assertEquals(bytesOf { Gap(1, at, at) }, bytesToTakeDropped())
+        assertEquals(leastOf { bytesOf { Gap(1, at, at) } }, leastOf { bytesToTakeDropped() })
     }
 
     // On a full heap it could fail there, with room free and the call still in line, so its thread's next went first.
     @Test
     fun `a call that waits is given its room without an allocation`() {
-        // The first of each load classes.
-        repeat(5) { val _ = listOf(true, false).map(::bytesToTake) }
-
-        assertEquals(bytesToTake(hasCaller = false), bytesToTake(hasCaller = true))
+        assertEquals(leastOf { bytesToTake(hasCaller = false) }, leastOf { bytesToTake(hasCaller = true) })
     }
 
     private companion object {
