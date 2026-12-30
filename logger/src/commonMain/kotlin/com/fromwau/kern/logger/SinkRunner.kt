@@ -572,7 +572,7 @@ internal class SinkRunner(
             next.job.cancel()
             books.startFailed(e)
             // The flush or close that follows a replay tells of it.
-            if (!isReplay) books.tellHealth()
+            if (!isReplay) books.announce()
         }
         last?.worker?.end()
     }
