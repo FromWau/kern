@@ -129,6 +129,8 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
       hand: `Cuts.kt:23`, `Utf8.kt:29, 47, 68, 98`, `Printable.kt:56`, `DisplayColumns.kt:27`, `ErrorPrints.kt:59`,
       `Budget.kt:179`. Shape: `String.codePointAt(index)` and `codePointBefore(index)`. Tell klap once it is published,
       and that `shellQuoted()` is faster, to measure again.
+- [ ] `terminal`: `displayColumns()` with a quick path for plain ASCII, asked for by klap, which checks `code < 0xA0`
+      ahead of it in two places (100,000 table rows). Measure first.
 - [ ] `fs`: `singleInstanceAttempt`, `claimRunTemp` and `makeStage` keep their lock after an `Error`.
 - [ ] `fs`: `WriterLeftovers.kt:114` cannot restore a file an in-place copy had made `0444`.
 - [ ] `fs`, WASI: `moveTo` in `HeldFiles.wasmWasi.kt` throws when the reopen after a rename fails (wasmtime on Windows).
@@ -197,6 +199,8 @@ All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer
       then the full `jvmTest` of those modules and `fs`, as every C binding in three of them moved.
 - [ ] Write one small program for each module and run it as an image, with and without the metadata (commands
       and cases at the end of `handoff/audit-2026-12-30/ledger.md`).
+- [ ] Read how klap checks images (`.superpowers/specs/2026-12-30-236-graalvm-for-kern.md` in klap's repository) before
+      writing the programs. Tell klap once a publish has the metadata in the `fs` jar: it then drops its stand-in.
 - [ ] `env`: an image started in a deleted folder may throw a plain `java.lang.Error` from the first use of java.nio.
 - [ ] The owner: a function missing from the image's metadata is a case of its own, decided once in `host` (pick); or
       `NativeAccessDenied`; or left, in which case `exec` and `socket` let a `LinkageError` escape.
