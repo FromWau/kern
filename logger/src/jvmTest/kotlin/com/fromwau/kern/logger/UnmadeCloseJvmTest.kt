@@ -41,7 +41,7 @@ class UnmadeCloseJvmTest {
     }
 
     @Test
-    fun `a removed sink whose warning is lost and whose close then finds no room was never closed`() = runTest {
+    fun `a removed sink whose warning is lost and whose close then finds no room once is closed`() = runTest {
         val failures = ScopeFailures()
         val remote = SendRecorder(gather = Duration.ZERO)
         val test = RunnerUnderTest(failures.losing(remote, 1), host = host, context = failures::failing)
@@ -51,8 +51,8 @@ class UnmadeCloseJvmTest {
         test.remove()
 
         eventually { test.runner.state.value is SinkState.Done }
-        assertEquals(0, remote.closes)
-        assertEquals(SinkState.Done.Abandoned, test.runner.state.value)
+        assertEquals(1, remote.closes)
+        assertEquals(SinkState.Done.Closed, test.runner.state.value)
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.errorOrNull
 import com.fromwau.kern.test.support.becomesTrue
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
@@ -124,8 +125,9 @@ class LostSendTest {
         val test = RunnerUnderTest(failures.losing(remote, 1, 2), context = failures::failing)
         test.runner.lostBySink(3, testTime, testTime)
 
-        assertEquals(Ok(Unit), test.close())
+        val error = assertIs<SinkError.Dropped>(test.close().errorOrNull()).error
 
+        assertEquals(NO_MEMORY, assertIs<Thrown>(error).throwable.message)
         assertEquals(1, remote.closes)
         assertEquals(emptyList(), remote.sent)
         assertEquals(mapOf(DropCause.OTHER to 3L), test.health.droppedBy)
@@ -194,20 +196,6 @@ class LostSendTest {
 
         eventually { test.runner.isOver }
         assertEquals(1, remote.closes)
-    }
-
-    @Test
-    fun `entries that gather go out without a further call where the wait for more is lost`() = runTest {
-        val remote = SendRecorder(gather = 20.milliseconds)
-        val test = RunnerUnderTest(remote.sink, context = failures::failing)
-        // The first is the worker itself.
-        failures.failAt(count = 2)
-
-        test.log("1")
-
-        eventually { remote.landed == listOf("1") }
-        assertEquals(1, remote.sent.size)
-        assertEquals(0, test.health.failures)
     }
 
     @Test

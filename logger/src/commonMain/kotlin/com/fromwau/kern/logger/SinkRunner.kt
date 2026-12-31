@@ -600,7 +600,8 @@ internal class SinkRunner(
             failed = { thrown ->
                 // Whoever comes next makes it again, as the sink knows nothing of it.
                 if (!isMade[0] && thrown.isNoRoom) throw thrown
-                diedHere(call, thrown).also { inHand = null }
+                // It stays in hand, for the next step to end it where this could not.
+                diedHere(call, thrown)
             },
         )
     }
