@@ -260,6 +260,9 @@ later. The helper then becomes your program, keeping its pid, and starts it exac
   ALL-UNNAMED` in an executable jar's manifest. Without it the JDK prints a warning the first time a child starts,
   and a JDK that denies native access (`--illegal-native-access=deny`) starts nothing: every `start` is
   `Unsupported.Platform(NativeAccessDenied)`.
+- **In a GraalVM Native Image**, GraalVM 25 or newer, it works without a list of your own: the jar carries the
+  metadata for the C functions `exec` calls and for its spawn helper. Pass `--enable-native-access=ALL-UNNAMED` to
+  `native-image`, or the image prints the same warning on first use.
 - **Only on x86_64 Linux.** A JVM on another system or CPU starts nothing: every `start` is
   `Unsupported.Platform(NotLinux)` or `Unsupported.Platform(UnsupportedCpu)`. It works on glibc and on musl
   (Alpine): the helper is one static program that needs no C library of the system's, and the constants and struct

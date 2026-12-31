@@ -9,6 +9,8 @@ at once. Not published (`kern.publish=false` in its `gradle.properties`): only k
 - On the JVM, `javaCommand(MainClass::class, args, jvmArgs)` builds the command line for a child JVM on the tests'
   own runtime and class path, and `runToEnd(command, timeout, environment)` runs a command to its end with its
   output merged, killing it at the timeout.
+- On the JVM, `nativeImageMetadataOrNull("fs-jvm")` is the GraalVM Native Image metadata a module's jar carries, and
+  `nativeImageMetadata` the text it should be for the C calls and the reflection the module makes.
 - On Linux, `runShell(script, limit)` runs a shell script under `timeout` and answers its exit code, or minus the
   signal that ended it, with its whole output decoded once. `withFileSizeLimit(bytes) { … }` makes every write past
   `bytes` fail with EFBIG, as a full disk does.

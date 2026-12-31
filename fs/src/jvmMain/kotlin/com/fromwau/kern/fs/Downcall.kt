@@ -1,9 +1,9 @@
 package com.fromwau.kern.fs
 
 import com.fromwau.kern.ffm.CapturedErrno
+import com.fromwau.kern.ffm.downcallOptions
 import com.fromwau.kern.ffm.libcHandle
 import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.Linker
 import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
@@ -98,13 +98,11 @@ internal enum class Downcall(
     ;
 
     /** The function's handle, throwing `NoSuchElementException` where this C library lacks it. */
-    fun bind(): MethodHandle {
-        val options = listOfNotNull(
-            if (capturesErrno) CapturedErrno.OPTION else null,
-            firstVariadicArg?.let { Linker.Option.firstVariadicArg(it) },
-        )
-        return libcHandle(if (takesWideInode) wideInode(symbol) else symbol, descriptor, *options.toTypedArray())
-    }
+    fun bind(): MethodHandle = libcHandle(
+        if (takesWideInode) wideInode(symbol) else symbol,
+        descriptor,
+        *downcallOptions(capturesErrno, firstVariadicArg),
+    )
 }
 
 /**

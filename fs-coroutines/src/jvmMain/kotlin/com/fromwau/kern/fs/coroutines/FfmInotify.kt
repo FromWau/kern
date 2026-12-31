@@ -5,13 +5,10 @@ import com.fromwau.kern.ffm.DescriptorFlag
 import com.fromwau.kern.ffm.POLLIN
 import com.fromwau.kern.ffm.PollFd
 import com.fromwau.kern.ffm.cString
-import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.path.encodedBytes
 import java.lang.foreign.Arena
-import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.MemorySegment
-import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
 import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.foreign.ValueLayout.JAVA_LONG
@@ -22,24 +19,14 @@ import java.lang.foreign.ValueLayout.JAVA_SHORT
  * access refuses it there, once.
  */
 internal class FfmInotifyCalls : InotifyCalls {
-    private val errnoState = CapturedErrno.OPTION
-
-    private val inotifyInit1 = libcHandle("inotify_init1", FunctionDescriptor.of(JAVA_INT, JAVA_INT), errnoState)
-    private val eventfdCall = libcHandle("eventfd", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT), errnoState)
-    private val inotifyAddWatch = libcHandle(
-        "inotify_add_watch",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT),
-        errnoState,
-    )
-    private val inotifyRmWatch = libcHandle("inotify_rm_watch", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT))
-    private val readCall = libcHandle(
-        "read",
-        FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG),
-        errnoState,
-    )
-    private val pollCall = libcHandle("poll", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT), errnoState)
-    private val writeCall = libcHandle("write", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
-    private val closeCall = libcHandle("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
+    private val inotifyInit1 = Downcall.INOTIFY_INIT1.bind()
+    private val eventfdCall = Downcall.EVENTFD.bind()
+    private val inotifyAddWatch = Downcall.INOTIFY_ADD_WATCH.bind()
+    private val inotifyRmWatch = Downcall.INOTIFY_RM_WATCH.bind()
+    private val readCall = Downcall.READ.bind()
+    private val pollCall = Downcall.POLL.bind()
+    private val writeCall = Downcall.WRITE.bind()
+    private val closeCall = Downcall.CLOSE.bind()
 
     private fun MemorySegment.errnoNumber(): Int = CapturedErrno.of(this)
 

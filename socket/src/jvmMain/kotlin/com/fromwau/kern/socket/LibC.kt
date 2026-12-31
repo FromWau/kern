@@ -7,19 +7,12 @@ import com.fromwau.kern.ffm.FcntlCommand
 import com.fromwau.kern.ffm.LINUX_MSG_CMSG_CLOEXEC
 import com.fromwau.kern.ffm.MessageFlag
 import com.fromwau.kern.ffm.SocketType
-import com.fromwau.kern.ffm.libcHandle
 import com.fromwau.kern.host.LinuxCpu
 import com.fromwau.kern.host.currentLinuxCpu
 import java.lang.foreign.Arena
-import java.lang.foreign.FunctionDescriptor
-import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
-import java.lang.foreign.ValueLayout.ADDRESS
 import java.lang.foreign.ValueLayout.JAVA_BYTE
-import java.lang.foreign.ValueLayout.JAVA_INT
-import java.lang.foreign.ValueLayout.JAVA_LONG
 import java.lang.foreign.ValueLayout.JAVA_SHORT
-import java.lang.invoke.MethodHandle
 
 /**
  * The libc socket, epoll and eventfd calls behind the JVM's [UnixSocket], which has to reach the descriptor itself:
@@ -28,37 +21,22 @@ import java.lang.invoke.MethodHandle
  * Each call that can fail takes a [Call], where the errno it set is kept.
  */
 internal object LibC {
-    private fun downcall(
-        name: String,
-        descriptor: FunctionDescriptor,
-        vararg options: Linker.Option = arrayOf(CapturedErrno.OPTION),
-    ): MethodHandle = libcHandle(name, descriptor, *options)
-
-    private val socket = downcall("socket", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT))
-    private val socketpair = downcall(
-        "socketpair",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS),
-    )
-    private val connect = downcall("connect", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT))
-    private val bind = downcall("bind", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT))
-    private val listen = downcall("listen", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT))
-    private val accept4 = downcall("accept4", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT))
-    private val recvmsg = downcall("recvmsg", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_INT))
-    private val sendmsg = downcall("sendmsg", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_INT))
-    private val shutdown = downcall("shutdown", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT))
-    private val fcntl = downcall(
-        "fcntl",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT),
-        Linker.Option.firstVariadicArg(2),
-        CapturedErrno.OPTION,
-    )
-    private val close = downcall("close", FunctionDescriptor.of(JAVA_INT, JAVA_INT), options = emptyArray())
-    private val write = downcall("write", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG))
-    private val eventfd = downcall("eventfd", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT))
-    private val epollCreate1 = downcall("epoll_create1", FunctionDescriptor.of(JAVA_INT, JAVA_INT))
-    private val epollCtl = downcall("epoll_ctl", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS))
-    private val epollWait =
-        downcall("epoll_wait", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT))
+    private val socket = Downcall.SOCKET.bind()
+    private val socketpair = Downcall.SOCKETPAIR.bind()
+    private val connect = Downcall.CONNECT.bind()
+    private val bind = Downcall.BIND.bind()
+    private val listen = Downcall.LISTEN.bind()
+    private val accept4 = Downcall.ACCEPT4.bind()
+    private val recvmsg = Downcall.RECVMSG.bind()
+    private val sendmsg = Downcall.SENDMSG.bind()
+    private val shutdown = Downcall.SHUTDOWN.bind()
+    private val fcntl = Downcall.FCNTL.bind()
+    private val close = Downcall.CLOSE.bind()
+    private val write = Downcall.WRITE.bind()
+    private val eventfd = Downcall.EVENTFD.bind()
+    private val epollCreate1 = Downcall.EPOLL_CREATE1.bind()
+    private val epollCtl = Downcall.EPOLL_CTL.bind()
+    private val epollWait = Downcall.EPOLL_WAIT.bind()
 
     /** Room for one call's errno, kept by whoever makes calls one at a time. */
     class Call(arena: Arena) {
