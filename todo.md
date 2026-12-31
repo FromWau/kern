@@ -74,7 +74,16 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
       `handoff/audit-2026-12-30/logger-rule-plan.md`. About 725 lines go, H1 included, and counts can be one too high.
       Stop and come back to the owner if log calls get more than 10 % slower or a full-heap test goes silent. Build
       nothing more on `Unmade`, `Unclosed`, `isAgain`.
-      - Steps 1 and 2 of the plan are done and on `dev` (2026-12-31). Next: step 3, then step 4.
+      - Steps 1 and 2 of the plan are done and on `dev` (2026-12-31).
+      - Step 3 is done on `integration` (2026-12-31), not merged, so that CI sees steps 1 and 2 alone first. All modules
+        green, the logger in Firefox too, 240 of 240 programs on a full stack end well. A burst call is 2.2 % slower
+        than before L1 (95 %: -5.3 to +6.8), all else less or within that.
+      - Two things differ from the plan. The room check up front is on JS and Wasm only: on the JVM a frame takes 96
+        bytes interpreted and 14 compiled, so a count of frames says nothing. So row 19 stays (`isUnlinking`,
+        `strandedBatch`, 40 lines), with its test.
+      - No test covers the outer note in `Logger.apply` (`behind.isAny` where `retire` cannot even begin): without it 80
+        of 80 programs still end well. Kept as it is one line.
+      - Next: step 4, the worker as a plain task.
 - [ ] After L1: may `Waiter` (236 lines) go; may the order under `Wait` break on a full heap; is "nothing is counted"
       all right for a log call that itself overflows on Wasm.
 - [ ] After L1: an app's own dispatcher for sinks, `LoggerConfig(dispatcher = ...)`, nine small decisions in
