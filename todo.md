@@ -175,12 +175,13 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
 
 ### Found and not built
 
-- [ ] `text`: one function for the letter at an index, for klap and nine places in kern that check surrogate pairs by
-      hand: `Cuts.kt:23`, `Utf8.kt:29, 47, 68, 98`, `Printable.kt:56`, `DisplayColumns.kt:27`, `ErrorPrints.kt:59`,
-      `Budget.kt:179`. Shape: `String.codePointAt(index)` and `codePointBefore(index)`. Tell klap once it is published,
-      and that `shellQuoted()` is faster, to measure again.
-- [ ] `terminal`: `displayColumns()` with a quick path for plain ASCII, asked for by klap, which checks `code < 0xA0`
-      ahead of it in two places (100,000 table rows). Measure first.
+- [ ] `text`: one function for the letter at an index, for the nine places in kern that check surrogate pairs by hand:
+      `Cuts.kt:23`, `Utf8.kt:29, 47, 68, 98`, `Printable.kt:56`, `DisplayColumns.kt:27`, `ErrorPrints.kt:59`,
+      `Budget.kt:179`. Shape: `String.codePointAt(index)` and `codePointBefore(index)`. klap no longer wants it
+      (2026-12-31), as it needs the letter as text; it relies on `hasUnpairedSurrogate()`, which stays.
+- [x] `terminal`: `displayColumns()` answers at once for a text whose characters are all below U+0300 (32fa4ddb): a table
+      cell of 40 letters takes 34 ns instead of 484 on the JVM, and 0.19 us instead of 12 in a Linux debug build. Text
+      with a wide character reads up to that character twice: 10.6 us instead of 10.4 there. Not published yet.
 - [ ] `fs`: `singleInstanceAttempt`, `claimRunTemp` and `makeStage` keep their lock after an `Error`.
 - [ ] `fs`: `WriterLeftovers.kt:114` cannot restore a file an in-place copy had made `0444`.
 - [ ] `fs`, WASI: `moveTo` in `HeldFiles.wasmWasi.kt` throws when the reopen after a rename fails (wasmtime on Windows).
@@ -243,12 +244,11 @@ All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer
 - [ ] `fs-walk`: watch the new test on excluded names in macOS CI, as `realpath` may answer a file with a trailing
       slash.
 
-### Native Image (`audit/native-image` 77dc7d38, nothing built)
+### Native Image (`audit/native-image` merged but for `terminal`)
 
-- [ ] Compile and test the metadata of `exec`, `socket`, `fs-coroutines` and `terminal`: `*NativeImageMetadataJvmTest`,
-      then the full `jvmTest` of those modules and `fs`, as every C binding in three of them moved.
-- [ ] Write one small program for each module and run it as an image, with and without the metadata (commands
-      and cases at the end of `handoff/audit-2026-12-30/ledger.md`).
+- [x] Compiled and tested (2026-12-31): 3,019 JVM tests of `exec`, `socket`, `fs-coroutines`, `terminal`, `fs` and `ffm`
+      green, then a review of every binding against `dev`, which found none changed.
+- [x] One small program for each module run as an image, with and without the metadata: see the item on GraalVM below.
 - [x] Read how klap checks images (`.superpowers/specs/2026-12-30-236-graalvm-for-kern.md` in klap's repository). Asked
       again on 2026-12-31: copy `example/graal-image` (image and JVM compared byte for byte), with one small program for
       each module that calls every C function, error paths too. The tracing agent alone is not enough: it records only
@@ -558,6 +558,18 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       once where that hits a later resumption (the start of a send is safe). `Dispatchers.Default` can do so where it
       cannot start a thread, so a contract alone does not do. Each refused send that runs all the same also reports
       a `CoroutinesInternalError` as "a task of the logger failed" (`SinkRunner.noting`).
+  - **CI of `08d23353`** (steps 6 and 7; Windows green, Linux and macOS red), three causes:
+    - [ ] `DroppedFrameJvmTest` on the ARM JVM: a line is written and counted as lost too. Not of ARM: 2 of 36 programs
+      with JDK 25 on x64, 0 of 12 with JDK 17. It is the "one too high" that L1 accepts, which this program does not
+      allow yet. To decide by the owner (L5): the test allows it, or each `LogEntry` gets fields that change.
+    - [x] `NoRoom*JsTest` in Chromium: 21 to 30 calls refused, at most 20 allowed, 12 to 18 before. V8 inlined the look at
+      the tag's level into `log.i`, whose frame grew from 640 to 904 bytes. It is in `buildAndSend` now.
+    - [x] `FullStackHostNodeTest` on Node: the test waited 20 ms, while tasks that other tests had left in the shared
+      dispatcher ran first. The line came late and was not lost (5 of 56 runs under load, 0 with a wait for it).
+    - [x] Found with it: a taken log call on JS took 864 ns instead of 507, as each call of a burst read the clock for a
+      wake that is overdue. Without threads every 16th looks now.
+    - [ ] `NoRoomEvenJsTest` "every entry given to the logger itself..." counted one too many (77 for 76) once each at the
+      Node stack sizes 616 and 856, not at the default. Not looked into; perhaps the accepted "one too high" again.
   - [ ] **`DroppedFrameJvmTest` past its 90 s on slow runners, fixed in the test (`dae96522`), to be seen in CI.**
     macOS (`aae7972d`) showed a slow runner and no hang: its wakes still rose, as each of 24,000 parks of 20
     microseconds took 5 to 11 ms. The program now waits for its worker without a timer, in 8 rounds, and ends a
@@ -1001,10 +1013,8 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
   before 1.0.
 - `time`'s Android device test (`./gradlew :time:atdApi30AndroidDeviceTest -PkmpDeviceTests=true`) runs by hand only;
   it proves the bundled table loads from an APK. Passed once on 2026-12-22.
-- [ ] `shellQuoted()` costs 2,500 to 5,000 instructions for a short plain word such as `auto` (klap's measurement on 0.7.0,
-  linuxX64 release, cold process; not repeated here). It makes a list of the code points and looks each up as printable
-  first. A way out at the top: not `always`, and every char in `SAFE`, returns the word itself. klap skips the call for
-  plain words until then and does not wait for it.
+- [x] `shellQuoted()` returns a plain word at once (32fa4ddb, asked for by klap): `src/main/App.kt` takes 6 ns instead of
+  64 on the JVM, 0.15 us instead of 2.3 in a Linux debug build. klap may drop its own way out once it is published.
 - [ ] **GraalVM Native Image:** a JVM app that uses kern should build and run as a native image (owner, 2026-12-27;
   kotoml would probably want it).
   - `env`, `exec`, `fs`, `fs-coroutines` and `socket` call C through `java.lang.foreign`. Native Image needs each call's
@@ -1054,8 +1064,16 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
       image with only this metadata ran `fs`'s write and link programs on Linux x64 (GraalVM CE 25.6.5.1); macOS and
       arm64 images not run. No `native-image.properties`: the flag is the app's to pass. klap and kotoml can drop
       their lists and keep the flag.
-    - [ ] The same for the other modules that bind C calls: `exec` 20 functions, `socket` 16, `fs-coroutines` 8,
-      `env` 2 and `terminal` 1; the last two bind by reflection and need `reflection` entries too. `fs` starts
+    - [x] `exec` 20 functions, `socket` 16 and `fs-coroutines` 8 (merged 4498b27a, 2026-12-31). A program over each gave
+      in an image what it gives on the JVM (Linux x64, GraalVM CE 25): `run` with output, a failure code, a missing
+      program and a timeout; listen, connect, write, read and `pair`; a watched text and a lock. Without the metadata
+      the first two end with `MissingForeignRegistrationError`, and the third answers `NativeAccessDenied`. arm64 and
+      static images not run. The programs are not in the repository.
+    - [ ] `terminal` 1 (`audit/native-image`, 77dc7d38): works in an image, `isatty` as on the JVM in a terminal and with
+      piped streams, but takes a small image from 6.4 to 13 MB. Without it `isatty` answers null, and Linux still
+      knows by `/proc`. To decide by the owner, once measured beside `fs`. Its README lacks the flag for an image, and
+      its test does not see a `Class.forName` outside the two enums.
+    - [ ] `env` 2, bound by reflection, need `reflection` entries too. `fs` starts
       relative paths from `env`'s working directory, so a macOS image of an `fs` user meets `env`'s gap (it falls
       back to `user.dir`; with `--exact-reachability-metadata` a missing entry may come as an uncaught `Error`).
     - An unregistered call throws `org.graalvm.nativeimage.MissingForeignRegistrationError`, a `LinkageError`; the
