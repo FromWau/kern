@@ -694,7 +694,6 @@ public class Logger {
         val current = inForce
         val severity = level.severity
         if (!isHeld && severity < current.lowest) return
-        if (!isHeld && severity < current.levelsOf(tag).lowest) return
         buildAndSend(tag, level, throwable, error, fields, copyFields, bound, at, message)
     }
 
@@ -710,6 +709,8 @@ public class Logger {
         at: Instant?,
         message: () -> String,
     ) {
+        // Here, as V8 inlines logEntry into the app's call, to which this look at the tag would give a larger frame.
+        if (!isHolding && level.severity < inForce.levelsOf(tag).lowest) return
         val writer = currentWriter
         val time = at ?: now()
         // Sent once the entry is built, so none of your code runs between their places in a queue.

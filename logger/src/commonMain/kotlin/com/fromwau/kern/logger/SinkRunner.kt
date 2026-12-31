@@ -32,6 +32,9 @@ import kotlinx.coroutines.launch
 // Worked out at each use, as a full heap can break an initializer for good.
 private inline val OVERDUE: Duration get() = 1.seconds
 
+/** How many log calls share one look at the clock where there are no threads. */
+private const val CALLS_PER_LOOK = 16
+
 /** Whether a worker runs, and whether it was asked to look once more meanwhile. */
 private const val IDLE = 0
 private const val RUNNING = 1
@@ -106,6 +109,9 @@ internal class SinkRunner(
     // worker that looks takes it back, so that one that never came is seen by a later log call.
     @Volatile
     private var alarmAt: ComparableTimeMark? = null
+
+    /** Counts the log calls that could look at [alarmAt], where there are no threads. */
+    private var callsSeen = 0
 
     // The fields below are of whoever has the claim.
 
@@ -423,14 +429,22 @@ internal class SinkRunner(
 
     /** Whether a worker is missing: its wake is known to be lost, or it did not come, or nobody goes on with a send. */
     private val isWakeDue: Boolean
+        get() = isWorkerLost || isAlarmOverdue
+
+    private val isWorkerLost: Boolean
+        get() = isWakeLost || sending?.isBroken == true
+
+    private val isAlarmOverdue: Boolean
         get() {
-            if (isWakeLost) return true
             val at = alarmAt
-            return at != null && at.elapsedNow() > OVERDUE || sending?.isBroken == true
+            return at != null && at.elapsedNow() > OVERDUE
         }
 
     private fun wakeIfDue(isReplay: Boolean) {
-        if (isWakeDue) wake(isReplay)
+        // Without threads a worker comes only after the caller is done, so each call of a burst would read the clock,
+        // which takes more than half as long as the call.
+        val looksAtClock = hasThreads || ++callsSeen % CALLS_PER_LOOK == 0
+        if (isWorkerLost || looksAtClock && isAlarmOverdue) wake(isReplay)
     }
 
     /** @param isReplay whether this runs under the logger's lock, as [offer] may. */

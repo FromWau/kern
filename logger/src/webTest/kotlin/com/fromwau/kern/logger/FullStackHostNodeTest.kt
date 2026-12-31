@@ -2,6 +2,7 @@
 
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.js
@@ -59,9 +60,11 @@ class FullStackHostNodeTest {
         val _ = other.addOrFail(sink)
 
         logger.log("app", LogLevel.INFO) { "first" }
+        // Other tests can have left tasks in the dispatcher that all loggers share, which run before this one.
+        eventually { !isFilling }
         realDelay(20.milliseconds)
         other.log("app", LogLevel.INFO) { "second" }
-        realDelay(20.milliseconds)
+        eventually { sink.messages.isNotEmpty() }
 
         assertEquals(listOf("second"), sink.messages)
     }
@@ -72,11 +75,13 @@ class FullStackHostNodeTest {
         val installed = logger.addOrFail(sink)
 
         logger.log("app", LogLevel.INFO) { "first" }
+        // Other tests can have left tasks in the dispatcher that all loggers share, which run before this one.
+        eventually { !isFilling }
         realDelay(20.milliseconds)
         // Again, as the overflow may outlast the first, and the sink drops what comes in its pause after it.
         realDelay(20.milliseconds)
         logger.log("app", LogLevel.INFO) { "second" }
-        realDelay(20.milliseconds)
+        eventually { "second" in sink.messages }
 
         assertEquals(0, installed.queued)
         assertEquals(1, sink.messages.count { it == "second" })
@@ -89,6 +94,7 @@ class FullStackHostNodeTest {
         val installed = logger.addOrFail(sink)
         // Its worker runs and sleeps, as one that starts later ends the broken call as it begins.
         logger.log("app", LogLevel.INFO) { "before" }
+        eventually { sink.messages.isNotEmpty() }
         realDelay(20.milliseconds)
         assertEquals(listOf("before"), sink.messages)
 
@@ -99,7 +105,7 @@ class FullStackHostNodeTest {
         // Again, as the overflow may outlast the first, and the sink drops what comes in its pause after it.
         realDelay(20.milliseconds)
         logger.log("app", LogLevel.INFO) { "second" }
-        realDelay(20.milliseconds)
+        eventually { "second" in sink.messages }
 
         assertEquals(0, installed.queued)
         assertEquals(1, sink.messages.count { it == "second" })
