@@ -246,7 +246,7 @@ class SinkRunnerTest {
     private fun keptOfAFailedWrite(tellsGivenUp: Boolean): List<LogEntry> {
         val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
         val books = booksOf(queue, tellsGivenUp)
-        val _ = queue.offer(testEntry("1"), behindOwn = false, mayWait = false, sent = null)
+        val _ = queue.offer(testEntry("1"), behindOwn = false, mayWait = false)
         val write = assertIs<Todo.Write>(books.tell(Action.Ask))
         assertTrue(books.transformed(write.call, write.call.batch.entries, lost = emptyList()))
 

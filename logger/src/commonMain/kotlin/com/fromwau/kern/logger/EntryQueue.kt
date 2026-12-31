@@ -199,16 +199,12 @@ internal class EntryQueue(
      * Queues [entry], or drops one as [drop] says when the queue is full. Never blocks: under [DropPolicy.Wait] it may
      * return [Offered.Waiting], for [awaitRoom]. An entry [behindOwn], with an earlier one of the same log call in
      * line, always gets in line behind it; any other may get in line only where this thread and the caller's [mayWait]
-     * allow it. The [Sent.next] of [sent] moves on once the entry is queued, in line or counted as dropped.
+     * allow it.
      */
-    fun offer(entry: LogEntry, behindOwn: Boolean = false, mayWait: Boolean = true, sent: Sent? = null): Offered {
+    fun offer(entry: LogEntry, behindOwn: Boolean = false, mayWait: Boolean = true): Offered {
         // Where this throws, for want of stack or memory, the entry is neither queued nor counted.
         val node = Node(entry)
-        return lock.withLock {
-            val offered = place(node, behindOwn, mayWait)
-            if (sent != null) sent.next++
-            offered
-        }
+        return lock.withLock { place(node, behindOwn, mayWait) }
     }
 
     /**
@@ -562,24 +558,23 @@ internal class WaitsForRoom {
 
     private val waits = mutableListOf<Wait>()
 
-    fun add(runner: SinkRunner, caller: Offered.Waiting, sent: Sent) {
+    fun add(runner: SinkRunner, caller: Offered.Waiting) {
         // Where there is no room, nobody would wait for it, nor let a later entry of its thread behind it.
-        orWithoutRoom(call = { waits += Wait(runner, caller) }, failed = { runner.leaveLine(caller, sent) })
+        orWithoutRoom(call = { waits += Wait(runner, caller) }, failed = { runner.leaveLine(caller) })
     }
 
     fun isWaitingFor(runner: SinkRunner): Boolean = waits.any { it.runner === runner }
 
-    /** Never throws. [sent] is of the call that waits, for whoever finds it ended while it woke a sink. */
-    fun await(sent: Sent) {
+    /** Never throws. */
+    fun await() {
         try {
             val start = TimeSource.Monotonic.markNow()
             // The shortest first, so none ends late behind a longer one. Those of one sink keep their order.
             waits.sortBy { it.caller.max }
-            waits.forEach { it.runner.awaitRoom(it.caller, start, sent) }
+            waits.forEach { it.runner.awaitRoom(it.caller, start) }
         } catch (_: Throwable) {
-            sent.noteLostWake()
             // By index, as an iterator is one more object on what may be a full heap.
-            for (index in waits.indices) waits[index].runner.leaveLine(waits[index].caller, sent)
+            for (index in waits.indices) waits[index].runner.leaveLine(waits[index].caller)
         }
     }
 }

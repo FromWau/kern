@@ -9,15 +9,12 @@ import kotlin.concurrent.Volatile
  *
  * Two threads that count at the same moment may count as one, which is accepted.
  *
- * @param leastSevere the levels the sinks take for any tag, for an entry nothing is known of but its level.
- * @param all every [SinkLevels] of the config, [leastSevere] included.
+ * @param leastSevere the least severe level each sink takes for any tag. An entry counts by that alone, so a sink that
+ *   takes the level for other tags only, or that logged the entry itself, counts one too many.
  */
-internal class NoRoomCounts(private val leastSevere: SinkLevels, private val all: List<SinkLevels>) {
-    /**
-     * How many there are in all, then how many of each level, from [noRoomCell] on, of entries nothing else is known
-     * of, and then those of each [SinkLevels.noRoomRow] by the place of the first sink that missed the entry.
-     */
-    val cells = IntArray(all.last().endOfRows)
+internal class NoRoomCounts(private val leastSevere: SinkLevels) {
+    /** How many there are in all, and from there on how many at each [noRoomCell]. */
+    val cells = IntArray(noRoomCell(Severity.VERBOSE, first = leastSevere.severities.size + 1))
 
     /** Whether no log call sends to this config any more. */
     @Volatile
@@ -26,32 +23,22 @@ internal class NoRoomCounts(private val leastSevere: SinkLevels, private val all
     /** How many entries the sink at [place] missed. */
     fun lostTo(place: Int): Int {
         var lost = 0
-        for (severity in 0..<Severity.OFF) {
-            if (severity >= leastSevere.severities[place]) lost += cells[noRoomCell(severity)]
-            for (levels in all) {
-                if (severity >= levels.severities[place]) lost += levels.lostTo(place, severity)
-            }
-        }
-        return lost
-    }
-
-    private fun SinkLevels.lostTo(place: Int, severity: Int): Int {
-        var lost = 0
-        for (writer in -1..severities.lastIndex) {
-            if (writer == place) continue
-            val row = noRoomRow(severity, writer)
-            for (first in 0..place) lost += cells[row + first]
+        for (severity in leastSevere.severities[place]..<Severity.OFF) {
+            for (first in 0..place) lost += cells[noRoomCell(severity, first)]
         }
         return lost
     }
 }
 
-/** Where [NoRoomCounts.cells] counts the entries of the level [severity] that nothing else is known of. */
+/** Where [NoRoomCounts.cells] counts the entries of the level [severity] that every sink missed. */
 @Suppress("NOTHING_TO_INLINE")
 internal inline fun noRoomCell(severity: Int): Int = 1 + severity
 
-/** The first of [NoRoomCounts.cells] behind those of [noRoomCell]. */
-internal const val NO_ROOM_ROWS = 1 + Severity.OFF + 1
+/**
+ * The same for entries that the sink at the place [first] and those after it missed, the place behind the last one
+ * included. To be asked for while there is room, as on JS a multiplication is a call.
+ */
+internal fun noRoomCell(severity: Int, first: Int): Int = noRoomCell(severity) + first * (Severity.OFF + 1)
 
 /** Counts an entry in [cell] of the [NoRoomCounts.cells], with no call. */
 // Written out, as ++ takes a variable more, which makes the frame of every log function larger.

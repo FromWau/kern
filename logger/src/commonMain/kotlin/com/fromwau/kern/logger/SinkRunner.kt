@@ -181,38 +181,32 @@ internal class SinkRunner(
         entry: LogEntry,
         behindOwn: Boolean = false,
         mayWait: Boolean = true,
-        sent: Sent = Sent(writer = null),
     ): Offered.Waiting? {
-        val before = sent.next
         val offered = orWithoutRoom(
-            call = { queue.offer(entry, behindOwn, mayWait, sent) },
+            call = { queue.offer(entry, behindOwn, mayWait) },
             failed = {
-                // Where next has moved on the queue has the entry, and only the wake is lost.
-                if (sent.next == before) noRoom[0] = noRoom[0] + 1 else isWakeLost = true
+                noRoom[0] = noRoom[0] + 1
+                // Where HotSpot ended the queue's own method on a full heap, that has the entry all the same.
+                isWakeLost = true
                 return null
             },
         )
-        sent.waking = this
         // The entry is in the books, and the next call wakes.
         orWithoutRoom(call = { follow(offered, isReplay = !mayWait) }, failed = { isWakeLost = true })
-        sent.waking = null
         return offered as? Offered.Waiting
     }
 
-    /**
-     * Says that an [offer] or a wait for room ended while it woke the worker, with no `catch` of its own run, as on a
-     * full JVM heap.
-     */
+    /** Says that an [offer] ended with no `catch` of its own run, as on a full JVM heap, maybe as it woke the worker. */
     fun wakeBrokeOff() {
         isWakeLost = true
     }
 
     /** Waits until [caller] has room, or its entry or another is dropped, for at most its whole time since [start]. */
-    fun awaitRoom(caller: Offered.Waiting, start: TimeMark, sent: Sent) =
-        leavingLine(caller, sent) { queue.awaitRoom(caller, start) }
+    fun awaitRoom(caller: Offered.Waiting, start: TimeMark) =
+        leavingLine(caller) { queue.awaitRoom(caller, start) }
 
     /** Has the entry of [caller], whose log call cannot wait, take the place of another one now. */
-    fun leaveLine(caller: Offered.Waiting, sent: Sent) = leavingLine(caller, sent) { queue.leaveLine(caller) }
+    fun leaveLine(caller: Offered.Waiting) = leavingLine(caller) { queue.leaveLine(caller) }
 
     /**
      * Has all that is queued written at once. The answer comes once it is written or lost, once a write that began
@@ -314,7 +308,7 @@ internal class SinkRunner(
     fun threw(source: ThrowSource, message: String, thrown: Throwable, key: String = "") =
         calls.threw(source, message, thrown, key)
 
-    private inline fun leavingLine(caller: Offered.Waiting, sent: Sent, leave: () -> Offered.Outcome?) {
+    private inline fun leavingLine(caller: Offered.Waiting, leave: () -> Offered.Outcome?) {
         // Where it breaks off, out of line now, so that no later entry of its thread passes it.
         val outcome = orWithoutRoom(call = leave, failed = { leaveLineOrNull(caller) })
         if (outcome == null) {
@@ -322,9 +316,7 @@ internal class SinkRunner(
             return
         }
         // As in offer.
-        sent.waking = this
         orWithoutRoom(call = { follow(outcome) }, failed = { isWakeLost = true })
-        sent.waking = null
     }
 
     /** Null also where there is no room: it is still in line then, and gets its place as soon as there is. */
@@ -392,7 +384,7 @@ internal class SinkRunner(
             } catch (e: Throwable) {
                 // The one catch around all that the worker does.
                 died()
-                orWithoutRoom(call = { toHandler(e) }, failed = {})
+                val _ = orWithoutRoom(call = { toHandler(e) }, failed = {})
             }
         }
 
@@ -467,7 +459,7 @@ internal class SinkRunner(
         val before = alarm
         alarm = null
         // One that goes off all the same only wakes once more.
-        orWithoutRoom(call = { before?.cancel() }, failed = {})
+        val _ = orWithoutRoom(call = { before?.cancel() }, failed = {})
         if (books.isStartFailing) books.started()
         var todo = takeUp()
         // Not for a close to be made again: where there is no room for that, the next call has to wake.

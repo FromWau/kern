@@ -314,7 +314,9 @@ internal class SinkCalls(
     fun sent(step: Step.Hand): SinkError? {
         val thrown = step.thrown
         // What is left of it where it broke off.
-        if (thrown != null) orWithoutRoom(call = { step.sending?.cancel() }, failed = {})
+        if (thrown != null) {
+            val _ = orWithoutRoom(call = { step.sending?.cancel() }, failed = {})
+        }
         val error = if (thrown == null) step.error else SinkError.Dropped(Thrown(thrown))
         return answered(step.call, step.entries, error, thrown)
     }

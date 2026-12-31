@@ -12,11 +12,11 @@ private const val MAX_HELD = 1024
  * hold is on is the logger's to know, as every log call looks at that.
  *
  * @param lock the logger's. It guards all of this, and [add] and [replayAll] are to be called under it.
- * @param offer offers a held entry to the sinks in force. Runs under [lock].
+ * @param offer offers a held entry to the sinks in force, and throws where none of them got it. Runs under [lock].
  */
 internal class HeldEntries(
     private val lock: Lock,
-    private val offer: (LogEntry, Sent) -> Unit,
+    private val offer: (LogEntry, writer: InstalledSink?) -> Unit,
 ) {
     // The entries held, oldest first. Linked by plain fields, so that one is in or out in one step: an ArrayDeque that
     // finds no room halfway is broken for good.
@@ -31,12 +31,12 @@ internal class HeldEntries(
     /** How many entries gave way in all holds, as [showDropped] last saw it. */
     val dropped: StateFlow<Long> = publishedDropped
 
-    /** Holds [entry] for every sink but the one that logged it. Returns whether the oldest gave way for it. */
-    fun add(entry: LogEntry, sent: Sent): Boolean {
+    /** Holds [entry] for every sink but [writer], which logged it. Returns whether the oldest gave way for it. */
+    fun add(entry: LogEntry, writer: InstalledSink?): Boolean {
         val isFull = heldCount == MAX_HELD
         val fromThisHold = droppedFromThisHold + (if (isFull) 1 else 0)
         val fromHolds = droppedFromHolds + (if (isFull) 1 else 0)
-        val added = Held(entry, sent.writer)
+        val added = Held(entry, writer)
         // Plain fields from here on, as nothing may fail once one of them has changed.
         val last = lastHeld
         if (last == null) firstHeld = added else last.next = added
@@ -44,7 +44,6 @@ internal class HeldEntries(
         if (isFull) firstHeld = firstHeld?.next else heldCount++
         droppedFromThisHold = fromThisHold
         droppedFromHolds = fromHolds
-        sent.next = SENT_TO_ALL
         return isFull
     }
 
@@ -57,23 +56,17 @@ internal class HeldEntries(
         val dropped = droppedFromThisHold
         if (dropped > none) {
             val message = "dropped the $dropped oldest held entries: more than $MAX_HELD were held"
-            replay(Held(internalEntry(LogLevel.WARN, message), writer = null))
+            offer(internalEntry(LogLevel.WARN, message), null)
             droppedFromThisHold = none
         }
         // One by one, so where this breaks off the next flush or close goes on from there.
         while (true) {
             val first = firstHeld ?: break
-            replay(first)
+            offer(first.entry, first.writer)
             firstHeld = first.next
             heldCount--
         }
         lastHeld = null
-    }
-
-    /** Offers one held entry, where no call waits for room. Throws where no sink got it. */
-    private fun replay(held: Held) {
-        val sent = Sent(held.writer)
-        sent.offerHeld { offer(held.entry, sent) }
     }
 
     private class Held(val entry: LogEntry, val writer: InstalledSink?) {
