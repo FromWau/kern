@@ -99,6 +99,13 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
       200 ms on that machine or there is a race: see whether it comes back with the new worker.
 - [ ] On a full heap the JVM breaks a class for good that it first loads then. `Offered.Outcome` is an enum for that, and
       `Logger` loads what a job ends with ahead. Others first used late, as `Todo.CloseAndEnd`, are not looked at yet.
+- [x] Red on macOS in CI (436f6dfa, JDK 17): a full heap ended a write and the sink went silent for good. Step 4 brought
+      it: 36 of 70 programs here on JDK 17, none on JDK 27, none on JDK 17 before step 4. HotSpot ended `wake()` without
+      its `catch`, and the `catch` around it in `died()` noted nothing. Now it notes the wake as lost: 0 of 140. The
+      gate of steps 4 to 7 runs `:logger:jvmTestOnTarget` and the full-heap programs on JDK 17 too.
+- [ ] Red once on Node.js on ARM in CI (436f6dfa, run 52960572002): `another logger writes after a full stack ended a
+      write on its worker` got no line of the other logger. Not reproduced: 285 stack sizes, 432 runs on starved cores,
+      48 runs of the whole suite, one with a stall forced into each wait. Cause open.
 - [ ] After L1: may `Waiter` (236 lines) go; may the order under `Wait` break on a full heap; is "nothing is counted"
       all right for a log call that itself overflows on Wasm.
 - [ ] After L1: an app's own dispatcher for sinks, `LoggerConfig(dispatcher = ...)`, nine small decisions in
@@ -242,6 +249,8 @@ Almost certainly the AMX state of newer Intel servers: Windows saves about 11 KB
 at each exception, and HotSpot keeps only 7 or 8 shadow pages there against 20 on Linux. No code of kern can catch it.
 Sources and an unused CI probe are in `handoff/audit-2026-12-30/`.
 
+- Again on 2026-12-31 (436f6dfa, run 52960571948, Intel Xeon 6973P-C): `ColdStackOverflowJvmTest` and the
+  `NewProcessJvmTest` of `logger-slf4j`, all 8 programs.
 - [ ] The owner: give the child programs that fill their stack `-XX:StackShadowPages=20` on Windows (pick; the default
       on Linux x64); or leave them red on such runners. Tell apps on Windows of the flag in `full-memory.md`.
 
