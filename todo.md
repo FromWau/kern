@@ -92,6 +92,8 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
 - [x] **L2 decided: A** (2026-12-31, the owner): 10 tests of the old worker go (7 of `Mailbox`, 3 of a send that fails
       to start), 2 are replaced (a removed sink whose close finds no room once is closed; a config that found no room as
       it ended notes that), and `close` returns the error of a lost warning though it closes the sink.
+- [x] **L3 decided: A** (2026-12-31, the owner): after the silent sink on JDK 17 steps 6 and 7 go on, with every full-heap
+      check on JDK 17 as well.
 - [x] Red on ARM in CI (1fab6079): 2 of 200 removed sinks stayed in memory. The old worker fails 8 of 460 programs on
       four cores, the new one 0 of 660.
 - [ ] Red on Windows in CI (1fab6079): `the end of its time and the removal of the sink wake nothing of a lost send` saw
