@@ -88,12 +88,21 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
       - Steps 4 and 5 are done and on `dev` (2026-12-31): 24,051 tests on the local targets green, 3,000 of 3,000
         programs log again after a full heap. Against the old worker: a call to an idle sink -15 %, a burst -10 %, a
         trip -4 %, draining +3 %.
-      - Next: step 6 (`call.result` for `isMade`, `thrown`, `answer`; `Unmade`, `Unclosed`, `isAgain` go), then step 7.
+      - Steps 6 and 7 are written on `integration` (2026-12-31, 6d7fd40e), not merged: their test changes need the
+        owner's yes (L4). A review found four regressions by reading. Three are fixed, each with a test seen failing: a
+        lost wake was forgotten, a removed sink that failed twice was never closed, a batch was lost under `Retry`.
+        1,912 of 1,912 programs end well on JDK 17 and 27. Against the old worker: idle -5 %, burst -5 %, trip -1 %,
+        draining +2 %, a disabled call +2 %.
 - [x] **L2 decided: A** (2026-12-31, the owner): 10 tests of the old worker go (7 of `Mailbox`, 3 of a send that fails
       to start), 2 are replaced (a removed sink whose close finds no room once is closed; a config that found no room as
       it ended notes that), and `close` returns the error of a lost warning though it closes the sink.
 - [x] **L3 decided: A** (2026-12-31, the owner): after the silent sink on JDK 17 steps 6 and 7 go on, with every full-heap
       check on JDK 17 as well.
+- [ ] A held entry can be written twice where HotSpot ends the offer to the first sink during a replay (found by reading,
+      new with step 7). Counting it instead loses entries that `HeldOfferJsTest` promises to keep. Asked with L4.
+- [ ] A log call threw at `checkNotNullParameter` in 1 of 50 `SeveralNoRoomProgram` runs on a full stack, also with the
+      code before step 4 (1 of 600), and in none of 1,200 later ones. The stack ended before any code of the call ran.
+- [x] Refuted: a send that succeeded is sent again when the library loses what comes after it. Does not happen here.
 - [x] Red on ARM in CI (1fab6079): 2 of 200 removed sinks stayed in memory. The old worker fails 8 of 460 programs on
       four cores, the new one 0 of 660.
 - [ ] Red on Windows in CI (1fab6079): `the end of its time and the removal of the sink wake nothing of a lost send` saw
