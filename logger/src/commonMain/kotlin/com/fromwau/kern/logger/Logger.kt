@@ -17,6 +17,7 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -122,6 +123,8 @@ public class Logger {
         // The JVM loads the class this looks for as it first looks, and a load that failed on a full stack fails for
         // ever.
         val _ = Throwable().isNoRoom
+        // And those the coroutine library ends a job with.
+        Job().cancel()
         // Not configure, whose NoRoom would leave a logger without a sink: one that cannot be made throws instead.
         val _ = configuring.withLock { change(LoggerConfig(), SinkTerms()) }
     }

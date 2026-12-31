@@ -18,6 +18,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -215,5 +217,26 @@ class LostSendTest {
         eventually { remote.landed == listOf("1") }
         assertEquals(2, remote.sent.size)
         assertEquals(1, test.health.failures)
+    }
+
+    @Test
+    fun `a sink goes on after a send that the library cancelled and never ends`() = runTest {
+        val isCancelled = atomic(false)
+        val remote = SendRecorder(batch = 1, gather = Duration.ZERO) { call, _ ->
+            if (call == 1) {
+                generateSequence(currentCoroutineContext()[Job]) { it.parent }.last().cancel()
+                isCancelled.value = true
+                withContext(NonCancellable) { awaitCancellation() }
+            }
+            null
+        }
+        val test = RunnerUnderTest(remote.sink)
+        test.log("1")
+        eventually { isCancelled.value }
+
+        test.log("2")
+
+        eventually { "2" in remote.landed }
+        assertEquals(mapOf(DropCause.FAILED to 1L), test.health.droppedBy)
     }
 }

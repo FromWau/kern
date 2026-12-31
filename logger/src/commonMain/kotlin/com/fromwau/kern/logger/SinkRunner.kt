@@ -113,6 +113,7 @@ internal class SinkRunner(
 
     // The call being made, until the books know what came of it, and what of it was sent last.
     private var inHand: Call? = null
+    @Volatile
     private var sending: Step.Hand? = null
 
     // Whether a worker died, maybe just as it was given a call that it did not get to put in hand.
@@ -277,7 +278,7 @@ internal class SinkRunner(
             isOwed = false
             orWithoutRoom(call = { settle() }, failed = { isOwed = true })
         }
-        orWithoutRoom(call = { if (isWakeLost) wake() }, failed = {})
+        orWithoutRoom(call = { if (isWakeLost || sending?.isBroken == true) wake() }, failed = {})
     }
 
     /** Has all that may be owed done. To do it again changes nothing, so nobody notes which part of it is. */
@@ -425,7 +426,8 @@ internal class SinkRunner(
 
     private fun wakeIfDue(isReplay: Boolean) {
         val at = alarmAt
-        if (isWakeLost || at != null && at.elapsedNow() > OVERDUE) wake(isReplay)
+        val isStuck = at != null && at.elapsedNow() > OVERDUE || sending?.isBroken == true
+        if (isWakeLost || isStuck) wake(isReplay)
     }
 
     /** @param isReplay whether this runs under the logger's lock, as [offer] may. */
@@ -457,8 +459,10 @@ internal class SinkRunner(
     /** Does all there is to do now. [goneOn] is called once the state took something. */
     private inline fun steps(goneOn: () -> Unit) {
         alarmAt = null
-        alarm?.cancel()
+        val before = alarm
         alarm = null
+        // One that goes off all the same only wakes once more.
+        orWithoutRoom(call = { before?.cancel() }, failed = {})
         if (books.isStartFailing) books.started()
         var todo = takeUp()
         if (todo != Todo.Ask) goneOn()
@@ -481,6 +485,7 @@ internal class SinkRunner(
     private fun takeUp(): Todo {
         val sent = sending
         if (sent != null) {
+            if (sent.isBroken) sent.end(IllegalStateException("the send stopped"))
             if (!sent.hasEnded) {
                 if (sent.isOut) return Todo.Ask
             } else {

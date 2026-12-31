@@ -441,6 +441,10 @@ internal sealed interface Step {
         /** The coroutine of the send; null for none. */
         var sending: Job? = null
 
+        /** Whether the library gave up on the rest of the send, as on a full heap. Nothing else cancels it. */
+        val isBroken: Boolean
+            get() = isOut && !hasEnded && sending?.isCancelled == true
+
         var error: SinkError? = null
             private set
 
