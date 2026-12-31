@@ -16,6 +16,8 @@ package com.fromwau.kern.terminal
  * ```
  */
 public fun String.displayColumns(): Int {
+    // Most text. Each of these takes one column, and none changes what the next one takes.
+    if (all { it.code < FIRST_OTHER_WIDTH }) return length
     var columns = 0
     var ahead = Ahead.Other
     var tagLetters = 0
@@ -146,6 +148,9 @@ private enum class Part(val code: Int) {
     BlackFlag(0x1F3F4),
     CancelTag(0xE007F),
 }
+
+/** The first character that takes no column or two, or joins others: the first in [ZERO_WIDTH]. */
+private const val FIRST_OTHER_WIDTH = 0x300
 
 private val REGIONAL_INDICATORS = 0x1F1E6..0x1F1FF
 private val EMOJI_MODIFIERS = 0x1F3FB..0x1F3FF

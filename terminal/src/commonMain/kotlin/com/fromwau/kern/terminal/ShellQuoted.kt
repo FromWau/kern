@@ -32,6 +32,8 @@ public fun String.shellQuoted(
     always: Boolean = false,
 ): String {
     if (isEmpty()) return "''"
+    // Most names, for which the list of code points and the lookup of each cost far more than the answer.
+    if (!always && all { it.isSafe() }) return this
     val points = codePointList()
     if (!always && points.indices.none { needsQuoting(points, it, forMessage) }) return this
     if ('\'' in this && points.indices.all { fitsDoubleQuotes(points, it) }) return "\"$this\""
@@ -69,7 +71,7 @@ private fun needsQuoting(
     return when {
         !point.isPrintable() -> true
         point >= 0x80 -> false
-        point.toChar() in SAFE -> false
+        point.toChar().isSafe() -> false
         point.toChar() == ':' -> forMessage
         point.toChar() in "#~" -> index == 0
         point.toChar() in "{}" -> points.size == 1
@@ -86,10 +88,14 @@ private fun fitsDoubleQuotes(
     return when {
         !point.isPrintable() -> false
         point >= 0x80 -> true
-        point.toChar() in SAFE || point.toChar() in ": '" -> true
+        point.toChar().isSafe() || point.toChar() in ": '" -> true
         point.toChar() in "#~" -> index == 0
         else -> false
     }
 }
 
-private const val SAFE = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789%+,-./@]_"
+/** Whether a name may hold this anywhere with no quotes. Ranges, as a search through a text of them all takes longer. */
+private fun Char.isSafe(): Boolean = when (this) {
+    in 'a'..'z', in 'A'..'Z', in '+'..'9', '@', ']', '_', '%' -> true
+    else -> false
+}
