@@ -72,7 +72,7 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
 - [ ] An entry logged on Wasm between a full stack and the microtask that clears its marks is lost uncounted: KDoc line.
 - [ ] A send whose resume the dispatcher refused may still run beside the new worker (also before these branches).
       Still so with step 4 (L2), only where an app's dispatcher throws and runs the task all the same.
-- [ ] **L1 decided: A** (2026-12-30, the owner): the worker becomes a plain task, steps 1 to 7 of
+- [x] **L1 decided: A** (2026-12-30, the owner): the worker becomes a plain task, steps 1 to 7 of
       `handoff/audit-2026-12-30/logger-rule-plan.md`. About 725 lines go, H1 included, and counts can be one too high.
       Stop and come back to the owner if log calls get more than 10 % slower or a full-heap test goes silent. Build
       nothing more on `Unmade`, `Unclosed`, `isAgain`.
@@ -88,18 +88,18 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
       - Steps 4 and 5 are done and on `dev` (2026-12-31): 24,051 tests on the local targets green, 3,000 of 3,000
         programs log again after a full heap. Against the old worker: a call to an idle sink -15 %, a burst -10 %, a
         trip -4 %, draining +3 %.
-      - Steps 6 and 7 are written on `integration` (2026-12-31, 6d7fd40e), not merged: their test changes need the
-        owner's yes (L4). A review found four regressions by reading. Three are fixed, each with a test seen failing: a
-        lost wake was forgotten, a removed sink that failed twice was never closed, a batch was lost under `Retry`.
-        1,912 of 1,912 programs end well on JDK 17 and 27. Against the old worker: idle -5 %, burst -5 %, trip -1 %,
-        draining +2 %, a disabled call +2 %.
+      - Steps 6 and 7 are done and on `dev` (2026-12-31): 23,980 tests on the local targets green, the logger on JDK 17
+        and in Firefox too, 1,912 of 1,912 programs end well on both JDKs. Against the old worker: idle -6 %, burst
+        -7 %, trip -5 %, draining +2 %, a disabled call +2 %. Two reviews found eight holes by reading: seven are fixed,
+        five of them with a test seen failing, and the eighth is the double line of L4.
 - [x] **L2 decided: A** (2026-12-31, the owner): 10 tests of the old worker go (7 of `Mailbox`, 3 of a send that fails
       to start), 2 are replaced (a removed sink whose close finds no room once is closed; a config that found no room as
       it ended notes that), and `close` returns the error of a lost warning though it closes the sink.
 - [x] **L3 decided: A** (2026-12-31, the owner): after the silent sink on JDK 17 steps 6 and 7 go on, with every full-heap
       check on JDK 17 as well.
-- [ ] A held entry can be written twice where HotSpot ends the offer to the first sink during a replay (found by reading,
-      new with step 7). Counting it instead loses entries that `HeldOfferJsTest` promises to keep. Asked with L4.
+- [x] **L4 decided: A** (2026-12-31, the owner): 12 tests of the exact tracking and the special close states go, 3 are
+      replaced. A count can be one too high, and a held entry can be written twice where HotSpot ends the offer to the
+      first sink during a replay (found by reading). Counting it instead would lose entries that `HeldOfferJsTest` keeps.
 - [ ] A log call threw at `checkNotNullParameter` in 1 of 50 `SeveralNoRoomProgram` runs on a full stack, also with the
       code before step 4 (1 of 600), and in none of 1,200 later ones. The stack ended before any code of the call ran.
 - [x] Refuted: a send that succeeded is sent again when the library loses what comes after it. Does not happen here.
