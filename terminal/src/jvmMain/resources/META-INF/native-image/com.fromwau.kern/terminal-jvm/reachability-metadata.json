@@ -1,0 +1,18 @@
+{
+  "reflection": [
+    {"type": "java.lang.foreign.FunctionDescriptor", "methods": [{"name": "of", "parameterTypes": ["java.lang.foreign.MemoryLayout", "java.lang.foreign.MemoryLayout[]"]}]},
+    {"type": "java.lang.foreign.Linker", "methods": [{"name": "defaultLookup", "parameterTypes": []}, {"name": "downcallHandle", "parameterTypes": ["java.lang.foreign.MemorySegment", "java.lang.foreign.FunctionDescriptor", "java.lang.foreign.Linker$Option[]"]}, {"name": "nativeLinker", "parameterTypes": []}]},
+    {"type": "java.lang.foreign.Linker$Option"},
+    {"type": "java.lang.foreign.Linker$Option[]"},
+    {"type": "java.lang.foreign.MemoryLayout"},
+    {"type": "java.lang.foreign.MemoryLayout[]"},
+    {"type": "java.lang.foreign.MemorySegment"},
+    {"type": "java.lang.foreign.SymbolLookup", "methods": [{"name": "find", "parameterTypes": ["java.lang.String"]}]},
+    {"type": "java.lang.foreign.ValueLayout", "fields": [{"name": "JAVA_INT"}]}
+  ],
+  "foreign": {
+    "downcalls": [
+      {"returnType": "jint", "parameterTypes": ["jint"]}
+    ]
+  }
+}
