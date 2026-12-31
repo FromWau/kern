@@ -65,6 +65,8 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
 - [x] Merged into `dev` (8314d7a4, 2026-12-31): all modules green on the local targets (22,785 tests), Firefox green, the
       Apple and Windows sources compile. Seven mutations, each turns a test red. The others of the review touch code
       that steps 3 to 6 remove.
+- [x] Red on Windows in CI (ecf669c3, 2026-12-31): two threads that tell of the end of a removed sink at once could say
+      "ended" before the last loss was reported. Now whoever takes the last loss tells of both.
 - [x] Speed against `dev` before the merge: within 4 % for a call to an idle sink (0.73 us), a burst (0.14 us a call) and
       draining (0.33 us an entry), less than runs differ. This is the base for the 10 % limit of L1.
 - [ ] An entry logged on Wasm between a full stack and the microtask that clears its marks is lost uncounted: KDoc line.

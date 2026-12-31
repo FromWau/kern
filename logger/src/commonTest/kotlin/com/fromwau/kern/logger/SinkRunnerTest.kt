@@ -735,6 +735,30 @@ class SinkRunnerTest {
     }
 
     @Test
+    fun `the end of a sink is told of after what it lost though another tells of news meanwhile`() {
+        val recorder = HostRecorder()
+        var tellMeanwhile = {}
+        val host = object : SinkHost by recorder {
+            override fun lost(loss: LossReport) {
+                // As another thread would, while this one is on its way to tell.
+                tellMeanwhile().also { tellMeanwhile = {} }
+                recorder.lost(loss)
+            }
+        }
+        val books = booksOf(EntryQueue(capacity = 10, DropPolicy.LeastSevere), host = host)
+        books.lostBySink(1, testTime, testTime)
+        tellMeanwhile = { books.lostBySink(1, testTime, testTime) }
+
+        books.remove(within(never))
+        val close = assertIs<Todo.Close>(books.tell(Action.Ask))
+        val _ = books.tell(Action.Returned(close.call, Ok(Unit), spread = 0.0))
+        val _ = books.tell(Action.Ask)
+
+        assertEquals("ended", recorder.events.last())
+        assertEquals(1, recorder.events.count { it == "ended" })
+    }
+
+    @Test
     fun `news that there was no room to tell of is told of by whoever comes next`() {
         val recorder = HostRecorder()
         var isFull = true

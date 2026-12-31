@@ -65,7 +65,6 @@ internal class SinkBooks(
     // Whether the end of the sink was reported, with all it lost. An entry of a log call that stood still for longer
     // than the removal took is lost after that, and shows in health alone.
     private var isEndReported = false
-    private var isEndTold = false
 
     // Made ahead, as every write looks for what the queue dropped.
     private val countDrops = object : CountDropped {
@@ -559,15 +558,31 @@ internal class SinkBooks(
             publishedState.update { lock.withLock { shown(core) } }
         }
         if (lock.withLock { hasNewDrops() }) host.dropped()
-        lock.withLock { lossToReport() }?.let(host::lost)
-        if (lock.withLock { core.phase is Phase.Dead && !isEndTold }) {
-            host.ended()
-            isEndTold = true
-        }
+        tellLoss()
         val answered = lock.withLock { waits.filter { it.answer != null } }
         if (answered.isEmpty()) return
         answered.forEach { val _ = it.over.complete() }
         lock.withLock { waits -= answered.toSet() }
+    }
+
+    /** Tells of the loss to report and after that of the end, both by whoever comes first once the sink is dead. */
+    private fun tellLoss() {
+        var isLast = false
+        orWithoutRoom(
+            call = {
+                val loss = lock.withLock {
+                    val wasReported = isEndReported
+                    lossToReport().also { isLast = isEndReported && !wasReported }
+                }
+                loss?.let(host::lost)
+                if (isLast) host.ended()
+            },
+            failed = { thrown ->
+                // For the next to tell of both.
+                if (isLast) isEndReported = false
+                throw thrown
+            },
+        )
     }
 
     private fun hasNewDrops(): Boolean {
