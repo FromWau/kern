@@ -260,7 +260,7 @@ internal class SinkRunner(
     fun remove(by: TimeSource.Monotonic.ValueTimeMark) {
         removeBy = by
         isOwed = true
-        orWithoutRoom(call = { catchUp() }, failed = {})
+        orWithoutRoom(call = { catchUp() }, failed = { isWakeLost = true })
     }
 
     /** Whether [remove] was called. */
@@ -278,7 +278,7 @@ internal class SinkRunner(
             isOwed = false
             orWithoutRoom(call = { settle() }, failed = { isOwed = true })
         }
-        orWithoutRoom(call = { if (isWakeLost || sending?.isBroken == true) wake() }, failed = {})
+        if (isWakeLost || sending?.isBroken == true) wakeOrNote()
     }
 
     /** Has all that may be owed done. To do it again changes nothing, so nobody notes which part of it is. */
@@ -404,7 +404,7 @@ internal class SinkRunner(
             claim.store(IDLE)
             // Once more: a call that saw this before may have woken a worker, which found the claim still taken.
             isWakeLost = true
-            if (hasGoneOn) orWithoutRoom(call = { wake() }, failed = {})
+            if (hasGoneOn) wakeOrNote()
         }
     }
 
@@ -445,6 +445,9 @@ internal class SinkRunner(
             },
         )
     }
+
+    /** Notes a wake that is lost here too, as on a full heap HotSpot can end [wake] with its `catch` not run. */
+    private fun wakeOrNote() = orWithoutRoom(call = { wake() }, failed = { isWakeLost = true })
 
     /** Tells once that no worker could be started, as every log call tries again where no thread can be had. */
     private fun startFailed(thrown: Throwable, isReplay: Boolean) {
@@ -531,7 +534,7 @@ internal class SinkRunner(
                 is Step.Report -> return now.action
                 is Step.Hand -> if (calls.isSuspending) {
                     sending = now
-                    calls.send(now, scope, dispatchers()) { wake() }
+                    calls.send(now, scope, dispatchers()) { wakeOrNote() }
                     if (!now.hasEnded) return null
                     sending = null
                     now.then(calls.sent(now))
@@ -677,7 +680,7 @@ internal class SinkRunner(
                 },
             )
         } finally {
-            orWithoutRoom(call = { wake() }, failed = { isWakeLost = true })
+            wakeOrNote()
         }
     }
 
