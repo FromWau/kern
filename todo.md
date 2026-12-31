@@ -60,19 +60,15 @@ server deletes another server's file; one failed read in the shared inotify leav
 fixed). The logger's gate was green before the last review fixes. A full stack in a sink's write on Wasm stopped every
 logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepHere`).
 
-- [ ] Wasm: after a full stack in a `flush`, the next line is not written (`FullStackHostNodeTest`, 1 of 3 red). Without
-      the patch in `stepHere` it stays queued, with it the queue is empty. A line logged within the sink's pause after
-      a failure is dropped and counted, which is right, so rule out the test's timing first.
-- [ ] **Race, also on `dev`:** the close of a removed sink can answer `TimedOut` while the sink still shows `Draining`.
-      `SinkRunnerTest`, "a close of a removed sink waits for the end of the removal", failed in Linux CI on `000811cd`
-      (run 52705544568, libc matrix) and in 785 of 6,000 single runs of `integration`'s linuxX64 test program on a
-      busy machine: `Expected <Closed>, actual <Draining>`. Cause not proved; begin where `SinkBooks` ends the wait.
-- [ ] `LostSendTest`, "a close whose send is lost writes the batch again and closes the sink", failed once each on
-      linuxArm64 and in the libc matrix in that same run (`Expected <1>, actual <0>`: `closes` or `health.failures`),
-      and not once in 6,000 single runs on linuxX64. CI passed on the same code the evening before. Do not measure it
-      with `--ktest_repeat`: from the second round on it fails every time, which no CI run does.
-- [ ] Run the logger's gate again at the head, and the mutations the review names for tests nobody has seen fail.
-- [ ] Speed against `dev`: a log call to an idle sink and draining.
+- [x] Wasm: after a full stack in a `flush`, the next line was dropped. Fixed on `integration` (f2f38afe): the flush
+      looks after itself in the next microtask.
+- [x] Merged into `dev` (8314d7a4, 2026-12-31): all modules green on the local targets (22,785 tests), Firefox green, the
+      Apple and Windows sources compile. Seven mutations, each turns a test red. The others of the review touch code
+      that steps 3 to 6 remove.
+- [x] Red on Windows in CI (ecf669c3, 2026-12-31): two threads that tell of the end of a removed sink at once could say
+      "ended" before the last loss was reported. Now whoever takes the last loss tells of both.
+- [x] Speed against `dev` before the merge: within 4 % for a call to an idle sink (0.73 us), a burst (0.14 us a call) and
+      draining (0.33 us an entry), less than runs differ. This is the base for the 10 % limit of L1.
 - [ ] An entry logged on Wasm between a full stack and the microtask that clears its marks is lost uncounted: KDoc line.
 - [ ] A send whose resume the dispatcher refused may still run beside the new worker (also before these branches).
       Option A of L1 ends it.
@@ -80,6 +76,16 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
       `handoff/audit-2026-12-30/logger-rule-plan.md`. About 725 lines go, H1 included, and counts can be one too high.
       Stop and come back to the owner if log calls get more than 10 % slower or a full-heap test goes silent. Build
       nothing more on `Unmade`, `Unclosed`, `isAgain`.
+      - Steps 1 and 2 of the plan are done and on `dev` (2026-12-31).
+      - Step 3 is done on `integration` (2026-12-31), not merged, so that CI sees steps 1 and 2 alone first. All modules
+        green, the logger in Firefox too, 240 of 240 programs on a full stack end well. A burst call is 2.2 % slower
+        than before L1 (95 %: -5.3 to +6.8), all else less or within that.
+      - Two things differ from the plan. The room check up front is on JS and Wasm only: on the JVM a frame takes 96
+        bytes interpreted and 14 compiled, so a count of frames says nothing. So row 19 stays (`isUnlinking`,
+        `strandedBatch`, 40 lines), with its test.
+      - No test covers the outer note in `Logger.apply` (`behind.isAny` where `retire` cannot even begin): without it 80
+        of 80 programs still end well. Kept as it is one line.
+      - Next: step 4, the worker as a plain task.
 - [ ] After L1: may `Waiter` (236 lines) go; may the order under `Wait` break on a full heap; is "nothing is counted"
       all right for a log call that itself overflows on Wasm.
 - [ ] After L1: an app's own dispatcher for sinks, `LoggerConfig(dispatcher = ...)`, nine small decisions in
