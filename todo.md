@@ -71,7 +71,7 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
       draining (0.33 us an entry), less than runs differ. This is the base for the 10 % limit of L1.
 - [ ] An entry logged on Wasm between a full stack and the microtask that clears its marks is lost uncounted: KDoc line.
 - [ ] A send whose resume the dispatcher refused may still run beside the new worker (also before these branches).
-      Option A of L1 ends it.
+      Still so with step 4 (L2), only where an app's dispatcher throws and runs the task all the same.
 - [ ] **L1 decided: A** (2026-12-30, the owner): the worker becomes a plain task, steps 1 to 7 of
       `handoff/audit-2026-12-30/logger-rule-plan.md`. About 725 lines go, H1 included, and counts can be one too high.
       Stop and come back to the owner if log calls get more than 10 % slower or a full-heap test goes silent. Build
@@ -85,7 +85,20 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
         `strandedBatch`, 40 lines), with its test.
       - No test covers the outer note in `Logger.apply` (`behind.isAny` where `retire` cannot even begin): without it 80
         of 80 programs still end well. Kept as it is one line.
-      - Next: step 4, the worker as a plain task.
+      - Steps 4 and 5 are done and on `dev` (2026-12-31): 24,051 tests on the local targets green, 3,000 of 3,000
+        programs log again after a full heap. Against the old worker: a call to an idle sink -15 %, a burst -10 %, a
+        trip -4 %, draining +3 %.
+      - Next: step 6 (`call.result` for `isMade`, `thrown`, `answer`; `Unmade`, `Unclosed`, `isAgain` go), then step 7.
+- [x] **L2 decided: A** (2026-12-31, the owner): 10 tests of the old worker go (7 of `Mailbox`, 3 of a send that fails
+      to start), 2 are replaced (a removed sink whose close finds no room once is closed; a config that found no room as
+      it ended notes that), and `close` returns the error of a lost warning though it closes the sink.
+- [x] Red on ARM in CI (1fab6079): 2 of 200 removed sinks stayed in memory. The old worker fails 8 of 460 programs on
+      four cores, the new one 0 of 660.
+- [ ] Red on Windows in CI (1fab6079): `the end of its time and the removal of the sink wake nothing of a lost send` saw
+      entry 7 sent twice. Not in 7,435 runs of the old worker here nor 6,956 of the new. Either the send truly took its
+      200 ms on that machine or there is a race: see whether it comes back with the new worker.
+- [ ] On a full heap the JVM breaks a class for good that it first loads then. `Offered.Outcome` is an enum for that, and
+      `Logger` loads what a job ends with ahead. Others first used late, as `Todo.CloseAndEnd`, are not looked at yet.
 - [ ] After L1: may `Waiter` (236 lines) go; may the order under `Wait` break on a full heap; is "nothing is counted"
       all right for a log call that itself overflows on Wasm.
 - [ ] After L1: an app's own dispatcher for sinks, `LoggerConfig(dispatcher = ...)`, nine small decisions in
