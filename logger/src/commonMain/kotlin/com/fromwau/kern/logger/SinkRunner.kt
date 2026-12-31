@@ -90,17 +90,13 @@ internal class SinkRunner(
     @Volatile
     private var isWakeLost = false
 
-    // Whether the deadline in force may lack a watch, without which a sink that hangs is never given up on.
+    // Whether a removal, a deadline or news may lack what follows from it, for want of room, until settle has done it.
     @Volatile
-    private var isWatchOwed = false
+    private var isOwed = false
 
-    // When the removal is over that the state could not be told of; null for none.
+    // When the removal that was asked for is over; null for none.
     @Volatile
-    private var owedRemoval: ComparableTimeMark? = null
-
-    // Whether the books may have something to tell of that no task could be started for.
-    @Volatile
-    private var isNewsOwed = false
+    private var removeBy: ComparableTimeMark? = null
 
     /**
      * Whether a step is under way, a suspended send included: from before it asks until what came of it is published,
@@ -215,7 +211,7 @@ internal class SinkRunner(
         },
         failed = {
             isWakeLost = true
-            isNewsOwed = true
+            isOwed = true
             null
         },
     )
@@ -236,9 +232,7 @@ internal class SinkRunner(
         },
         failed = {
             isWakeLost = true
-            isNewsOwed = true
-            // Of no effect where the close was not told of.
-            isWatchOwed = true
+            isOwed = true
             null
         },
     )
@@ -248,46 +242,44 @@ internal class SinkRunner(
      * is left is lost, and the sink let go of where a call into it still runs.
      */
     fun remove(by: TimeSource.Monotonic.ValueTimeMark) {
-        val mark: ComparableTimeMark = by
-        // Owed only once it failed, as any other thread that catches up would remove it at the same time.
-        orWithoutRoom(call = { removeNow(mark) }, failed = { owedRemoval = mark })
-        // What is left is owed, as isBehind says.
+        removeBy = by
+        isOwed = true
         orWithoutRoom(call = { catchUp() }, failed = {})
     }
 
-    /** Whether a removal, its watch, the word of it or a wake found no room, for [catchUp] to be called later. */
-    val isBehind: Boolean
-        get() = owedRemoval != null || isNewsOwed ||
-            !books.isDead && (isWakeLost || isWatchOwed || place.load()?.worker?.isStopped != false)
+    /** Whether [remove] was called. */
+    val isRemoved: Boolean
+        get() = removeBy != null
 
-    /** Does what is left of a removal and starts the worker or the watch that could not start before. */
+    /** Whether something of a removal, a deadline, news or a wake found no room, for [catchUp] to be called later. */
+    val isBehind: Boolean
+        get() = isOwed || !books.isDead && (isWakeLost || place.load()?.worker?.isStopped != false)
+
+    /** Does what found no room before, and starts the worker that could not start. */
     fun catchUp() {
-        orLater { owedRemoval?.let(::removeNow) }
-        orLater { if (isNewsOwed) tellLater() }
-        // Until the state knows of the removal, there is nothing to watch or for the worker to do.
-        if (owedRemoval != null) return
-        orLater { if (isWakeLost || place.load() != null) wakeIfStopped() }
-        orLater { if (isWatchOwed) watch() }
+        if (isOwed) {
+            // Before the work, so that what comes to be owed meanwhile is seen.
+            isOwed = false
+            orWithoutRoom(call = { settle() }, failed = { isOwed = true })
+        }
+        orWithoutRoom(call = { if (isWakeLost || place.load() != null) wakeIfStopped() }, failed = {})
     }
 
-    /** Runs [step], which the next call tries again where it finds no room. */
-    private inline fun orLater(step: () -> Unit) = orWithoutRoom(call = step, failed = {})
-
-    /** Has the state know of the removal. The watch and the wake that follow are owed until [catchUp] has done them. */
-    private fun removeNow(by: ComparableTimeMark) {
-        books.remove(by)
-        // After that, as another thread may do both at once, which is of no use before the state knows.
-        isWatchOwed = true
-        isWakeLost = true
-        isNewsOwed = true
-        owedRemoval = null
-        tellLater()
+    /** Has all that may be owed done. To do it again changes nothing, so nobody notes which part of it is. */
+    private fun settle() {
+        val by = removeBy
+        if (by != null) {
+            books.remove(by)
+            isWakeLost = true
+        }
+        if (books.hasNews) tellLater()
+        watch()
     }
 
     /** Tells of the news in a task, as a collector resumed in place must not hold up or undo a change of the config. */
     private fun tellLater() {
         val telling = scope.launch(dispatchers()) { books.announce() }
-        if (!telling.isCancelled) isNewsOwed = false
+        if (telling.isCancelled) isOwed = true
     }
 
     /** Counts [count] entries logged between [from] and [to] that the sink took and then lost by itself. */
@@ -341,39 +333,25 @@ internal class SinkRunner(
     /** Does what of [todo] is not the worker's, and returns what is. */
     private fun follow(todo: Todo): Todo {
         val left = if (todo is Todo.Watch) todo.then else todo
-        // Where it cannot begin it is owed. The worker must wake all the same, and does the most of it alone.
-        if (todo is Todo.Watch) {
-            // Here, as there may be no room to begin that call at all.
-            isWatchOwed = true
-            orLater { watch() }
-        }
+        // The worker must wake all the same, and does the most of it alone.
+        if (todo is Todo.Watch) orWithoutRoom(call = { watch() }, failed = { isOwed = true })
         if (left == Todo.WakeWorker) wake()
         return left
     }
 
     /** Has the state give up at the deadline in force, unless what it is to give up on is over before. */
     private fun watch() {
-        // Before the deadline is read, so that the watch of one set from here on is owed again.
-        isWatchOwed = false
-        orWithoutRoom(
-            call = {
-                val mark = books.deadline ?: return
-                val wait = books.watch(mark)
-                if (wait.over.isCompleted) return
-                val watching = scope.launch(dispatchers()) {
-                    waitInTask(wait.over, mark)
-                    books.end(wait)
-                    if (!wait.over.isCompleted) {
-                        val _ = tell(Action.DeadlinePassed)
-                    }
-                }
-                if (watching.isCancelled) isWatchOwed = true
-            },
-            failed = { thrown ->
-                isWatchOwed = true
-                throw thrown
-            },
-        )
+        val mark = books.deadline ?: return
+        val wait = books.watch(mark)
+        if (wait.over.isCompleted) return
+        val watching = scope.launch(dispatchers()) {
+            waitInTask(wait.over, mark)
+            books.end(wait)
+            if (!wait.over.isCompleted) {
+                val _ = tell(Action.DeadlinePassed)
+            }
+        }
+        if (watching.isCancelled) isOwed = true
     }
 
     // The worker.
@@ -727,7 +705,7 @@ internal class SinkRunner(
                 call = steps,
                 failed = { thrown ->
                     isWakeLost = true
-                    isNewsOwed = true
+                    isOwed = true
                     throw thrown
                 },
             )

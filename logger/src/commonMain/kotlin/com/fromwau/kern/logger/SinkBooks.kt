@@ -91,6 +91,10 @@ internal class SinkBooks(
 
     private class FailedStart(val error: SinkError, val since: Instant)
 
+    /** Whether there is something for [announce] to tell of. */
+    val hasNews: Boolean
+        get() = isUntold
+
     val state: StateFlow<SinkState> = publishedState
 
     /** Counts what a full queue dropped first, so that what is read is the latest, where there is room for that. */

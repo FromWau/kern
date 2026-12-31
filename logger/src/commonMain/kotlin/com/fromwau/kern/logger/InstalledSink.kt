@@ -143,7 +143,7 @@ public class InstalledSink internal constructor(
     public fun close(timeout: Duration): EmptyResult<CloseError> = orWithoutRoom(
         call = {
             owner.closing {
-                owner.catchUpIfBehind()
+                owner.prepareToAsk()
                 val result = if (isRemoved.load()) {
                     Err(SinkError.ClosedAlready)
                 } else {
