@@ -402,6 +402,8 @@ internal class SinkRunner(
             hasClaim = false
             hasDied = true
             claim.store(IDLE)
+            // Once more: a call that saw this before may have woken a worker, which found the claim still taken.
+            isWakeLost = true
             if (hasGoneOn) orWithoutRoom(call = { wake() }, failed = {})
         }
     }

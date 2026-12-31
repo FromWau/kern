@@ -16,7 +16,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 
 /** Records what a [SinkRunner] tells its logger. [onInside] runs as code of the app's is about to. */
-internal class HostRecorder(private val onInside: () -> Unit = {}) : SinkHost {
+internal class HostRecorder(
+    private val onStep: () -> Unit = {},
+    private val onInside: () -> Unit = {},
+) : SinkHost {
     private val told = atomic(emptyList<String>())
     private val depth = atomic(0)
     private val steps = atomic(0)
@@ -49,6 +52,7 @@ internal class HostRecorder(private val onInside: () -> Unit = {}) : SinkHost {
         get() = steps.value > 0
 
     override fun <T> stepping(step: () -> T): T {
+        onStep()
         val _ = steps.incrementAndGet()
         try {
             return step()
