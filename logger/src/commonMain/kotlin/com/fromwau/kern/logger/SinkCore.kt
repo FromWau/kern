@@ -2,6 +2,7 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.errorOrNull
+import kotlin.jvm.JvmField
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -75,22 +76,20 @@ internal sealed interface Phase {
 /** One call into the sink, known by its identity: a retry of the same batch is another call. */
 internal sealed class Call {
     /**
-     * One element: whether the call counts as failed where it breaks off, and is not made again. A write from when a
-     * worker begins to make it, or a flush or close on a full stack has handed the sink its batch. A close from when
-     * the sink's own close is called, and not only the write of a warning before it.
+     * What came of it, noted before anything that may find no room; null until the sink answered for the batch or was
+     * closed. Whoever ends a call that nobody makes any more goes by this. Of whoever makes the calls.
      */
-    val isMade: BooleanArray = BooleanArray(1)
-
-    /**
-     * One element: what the last thing asked of the sink for this threw, noted before anything that may find no room.
-     * Of any type, as code in JS can throw what is no [Throwable].
-     */
-    val thrown: Array<Any?> = arrayOfNulls(1)
+    @JvmField
+    var result: EmptyResult<SinkError>? = null
 
     /** @param failures how many tries of [batch] failed in a row before this one. */
     class Write(val batch: Batch, val failures: Int) : Call()
 
-    class Close : Call()
+    class Close : Call() {
+        /** Whether the sink's own close was called, and not only the write of a warning before it. */
+        @JvmField
+        var isReached: Boolean = false
+    }
 }
 
 /** What a sink was told to do beyond writing what is logged. */

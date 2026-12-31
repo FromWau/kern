@@ -110,7 +110,6 @@ internal class SinkCalls(
     private fun beginWrite(call: Call.Write): Step {
         val isKept = call.batch.isTransformed || transform(call)
         if (!isKept || call.batch.size == 0) return Step.Report(Action.Skipped(call))
-        call.batch.answer[0] = null
         val entries = call.batch.entries
         val isDue = warnedAt?.let { it.elapsedNow() >= WARNING_INTERVAL } != false
         val again = carried?.takeIf { it.batch === call.batch }?.warning
@@ -160,7 +159,8 @@ internal class SinkCalls(
         // What the close itself lost, such as lines a file sink could not put back.
         val hasLost = suspending == null && unwarned == null && books.lostInside > lostBefore && books.isCurrent(call)
         if (!hasLost) return closed(call, error)
-        // Closed again after any write, a failed one included, which may have opened something.
+        // Closed again after any write, a failed one included, which may have opened something. Until then not closed.
+        call.result = null
         return warningAtClose(call) { late ->
             val again = closeSink(call)
             closed(call, error ?: again ?: late)
@@ -213,51 +213,39 @@ internal class SinkCalls(
         val entries = step.entries
         if (!books.isCurrent(call)) return SinkError.ClosedAlready
         val config = configured.load().config
-        val answer = answerOf(call, entries)
-        val isMade = isMadeOf(call, entries)
-        val noted = call.thrown
-        noted[0] = null
+        val isOfCall = isOfCall(step)
+        // Of a warning too, which is not the call's result.
+        var returned: EmptyResult<SinkError>? = null
         var thrown: Throwable? = null
         val error = try {
-            noting(noted) {
-                host.inside {
-                    isMade[0] = true
-                    val result = if (batches == null) {
-                        sink.write(entries.single(), config)
-                    } else {
-                        batches.writeBatch(entries, config)
-                    }
-                    answer[0] = result
-                    result.errorOrNull().answerTo(entries)
+            host.inside {
+                val result = if (batches == null) {
+                    sink.write(entries.single(), config)
+                } else {
+                    batches.writeBatch(entries, config)
                 }
+                returned = result
+                if (isOfCall) call.result = result
+                result.errorOrNull().answerTo(entries)
             }
         } catch (e: Throwable) {
-            if (!isMade[0] && e.isNoRoom) throw e
-            val returned = answer[0]
-            if (returned != null) {
+            val result = returned
+            if (result != null) {
                 // It broke off after the sink returned, for want of stack or memory.
-                returned.errorOrNull().answerTo(entries)
+                result.errorOrNull().answerTo(entries)
             } else {
                 thrown = e
-                SinkError.Dropped(Thrown(e))
+                SinkError.Dropped(Thrown(e)).also { if (isOfCall) call.result = Err(it) }
             }
         }
         return answered(call, entries, error, thrown)
     }
 
-    /** Where to note what the sink returns: with the batch of [call], unless [entries] are only a warning. */
-    private fun answerOf(call: Call, entries: List<LogEntry>): Array<EmptyResult<SinkError>?> {
-        val batch = (call as? Call.Write)?.batch
-        return if (batch != null && entries.last() === batch.entries.last()) batch.answer else arrayOfNulls(1)
+    /** Whether what comes of [step] is the result of its call, and not of a warning alone. */
+    private fun isOfCall(step: Step.Hand): Boolean {
+        val call = step.call
+        return call is Call.Write && step.entries.last() === call.batch.entries.last()
     }
-
-    /** Where to note that the sink is handed [entries]: with [call], unless they are only a warning. */
-    private fun isMadeOf(call: Call, entries: List<LogEntry>): BooleanArray =
-        if (call is Call.Write && entries.last() === call.batch.entries.last()) {
-            call.isMade
-        } else {
-            booleanArrayOf(call.isMade[0])
-        }
 
     /**
      * Has the [SuspendingSink] send what [step] hands it: up to where that first suspends on this thread, and the rest
@@ -273,7 +261,7 @@ internal class SinkCalls(
         val sink = suspending!!
         if (!books.isCurrent(step.call)) return step.end(SinkError.ClosedAlready)
         val config = configured.load().config
-        val answer = answerOf(step.call, step.entries)
+        val isOfCall = isOfCall(step)
         host.inside {
             // With a job of its own, as that of all the logger's tasks would keep one that never ends in memory. On
             // this thread up to its first wait, so that no send is on its way to begin, which could get lost.
@@ -291,18 +279,20 @@ internal class SinkCalls(
             ) {
                 // Not what withTimeoutOrNull returns, which is null too for a call that ends by itself after that.
                 var error: SinkError? = SinkError.Dropped(SendTimedOut(sink.timeout))
+                var hasReturned = false
                 try {
                     withTimeoutOrNull(sink.timeout) {
                         around = coroutineContext[Job]
                         val result = sink.send(step.entries, config)
                         error = result.errorOrNull().answerTo(step.entries)
-                        answer[0] = result
+                        hasReturned = true
+                        if (isOfCall) step.call.result = result
                     }
                     step.end(error)
                 } catch (e: Throwable) {
                     // A CancellationException included, as only the logger cancels this and then has no use for it. One
                     // that comes after the sink's answer is of the library.
-                    if (answer[0] == null) step.end(e) else step.end(error)
+                    if (hasReturned) step.end(error) else step.end(e)
                 }
                 if (step.isOut) wake()
             }
@@ -355,31 +345,19 @@ internal class SinkCalls(
         return error
     }
 
-    /** Runs [ask] and has [noted] keep what it throws, in one step, as there may be no room for another. */
-    private inline fun <T> noting(noted: Array<Any?>, ask: () -> T): T = orWithoutRoom(
-        call = ask,
-        failed = { thrown ->
-            noted[0] = thrown
-            throw thrown
-        },
-    )
-
     private fun closeSink(call: Call.Close): SinkError? {
         var thrown: Throwable? = null
-        val isMade = call.isMade
-        val noted = call.thrown
-        noted[0] = null
         val error = try {
-            noting(noted) {
-                host.inside {
-                    isMade[0] = true
-                    sink.close().errorOrNull()
-                }
+            host.inside {
+                call.isReached = true
+                val result = sink.close()
+                call.result = result
+                result.errorOrNull()
             }
         } catch (e: Throwable) {
-            if (!isMade[0] && e.isNoRoom) throw e
+            if (!call.isReached && e.isNoRoom) throw e
             thrown = e
-            SinkError.Dropped(Thrown(e))
+            SinkError.Dropped(Thrown(e)).also { call.result = Err(it) }
         }
         if (error != null && books.answered(call, error, hasTaken = false)) host.inside { host.failed(error, thrown) }
         return error

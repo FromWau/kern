@@ -2,8 +2,6 @@
 
 package com.fromwau.kern.logger
 
-import com.fromwau.kern.result.EmptyResult
-import com.fromwau.kern.result.errorOrNull
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
@@ -28,25 +26,8 @@ internal class Batch(
     var isTransformed: Boolean = false
         private set
 
-    /**
-     * One element: what the sink's last call with these returned; null until it did. Noted at once, in an array looked
-     * up before, as whoever made the call may have no room left for another. If that breaks off there, only what the
-     * sink did not take is lost.
-     */
-    val answer = arrayOfNulls<EmptyResult<SinkError>>(1)
-
     val size: Int
         get() = entries.size
-
-    /** What is lost of them when nothing tries to write them again. */
-    fun notTaken(): List<LogEntry> {
-        val answer = answer[0] ?: return entries
-        return when (val error = answer.errorOrNull().answerTo(entries)) {
-            null -> emptyList()
-            is SinkError.Rejected -> error.entries ?: entries
-            else -> entries
-        }
-    }
 
     fun transformedTo(entries: List<LogEntry>) {
         current.store(entries)

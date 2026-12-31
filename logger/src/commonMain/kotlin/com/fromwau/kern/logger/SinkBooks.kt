@@ -1,6 +1,7 @@
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.EmptyResult
+import com.fromwau.kern.result.errorOrNull
 import kotlin.concurrent.Volatile
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration
@@ -332,11 +333,11 @@ internal class SinkBooks(
     }
 
     /**
-     * Ends a call that nobody makes any more, as whoever did died in it, as failed with what it threw, which the host
-     * then hears of, or with [known], or with a general error, but for the entries the sink had answered for. Returns
-     * what is left to do: [Todo.Ask] for no such call, and the call itself for a close that did not get to the sink's own,
-     * which is made again for as long as it has time. Only for whoever makes the calls, while making none: anyone else
-     * could end one that has just begun.
+     * Ends a call that nobody makes any more, as whoever did died in it, with its [Call.result], or as failed with
+     * [known] or a general error where there is none. The host hears of a failure it was not told of. Returns what is
+     * left to do: [Todo.Ask] for no such call, and the call itself for a close that did not get to the sink's own, which
+     * is made again for as long as it has time. Only for whoever makes the calls, while making none: anyone else could
+     * end one that has just begun.
      */
     // With no lambda, whose class would first be loaded here: one that a full heap has no room for stays broken.
     fun endBrokenCall(known: SinkError.Dropped? = null): Todo {
@@ -347,24 +348,31 @@ internal class SinkBooks(
                 is Phase.Between, is Phase.Retrying, is Phase.Dead.Closed -> null
             }
         } ?: return Todo.Ask
-        if (known == null && call is Call.Close && !call.isMade[0] && isCurrent(call)) return Todo.Close(call)
-        val thrown = if (known == null) call.thrown[0] as? Throwable else null
-        val broken = known
-            ?: SinkError.Dropped(Thrown(thrown ?: IllegalStateException("the sink's worker stopped during the call")))
-        val batch = (call as? Call.Write)?.batch
-        val notTaken = batch?.notTaken()
-        val failure = when {
-            notTaken == null || notTaken.size == batch.size -> broken
-            notTaken.isEmpty() -> null
-            // None that it took may go out again.
-            else -> SinkError.Rejected(broken.error, notTaken)
+        if (known == null && call is Call.Close && !call.isReached && isCurrent(call)) return Todo.Close(call)
+        val result = call.result
+        val failure = if (result == null) {
+            known ?: SinkError.Dropped(Thrown(IllegalStateException("the sink's worker stopped during the call")))
+        } else {
+            answerFor(call, result)
         }
-        val isNew = answered(call, failure, hasTaken = failure != broken)
-        if (isNew && failure != null && thrown != null) {
+        val hasTaken = failure == null || failure is SinkError.Rejected && failure.entries != null
+        val thrown = ((failure as? SinkError.Dropped)?.error as? Thrown)?.throwable
+        val isNew = answered(call, failure, hasTaken)
+        if (isNew && result != null && failure != null && thrown != null) {
             // What cannot be told is in the health all the same.
             orWithoutRoom(call = { host.inside { host.failed(failure, thrown) } }, failed = {})
         }
         return tell(Action.Returned(call, resultOf(failure), spread = 0.0))
+    }
+
+    /** The error in [result] as far as it is about the entries of [call]; null for none. */
+    private fun answerFor(call: Call, result: EmptyResult<SinkError>): SinkError? {
+        val error = result.errorOrNull()
+        if (call !is Call.Write) return error
+        val answer = error.answerTo(call.batch.entries)
+        // One that names nothing but the warning that went with them.
+        val isOfWarning = answer is SinkError.Rejected && answer.entries?.isEmpty() == true
+        return if (isOfWarning) null else answer
     }
 
     /** A wait that began, with what is left to do for it and the newest entry it is for. */

@@ -17,6 +17,6 @@ internal fun lossOfClose(dropped: Long): LossReport =
     LossReport(LoggerReport.Loss.CloseTimedOut(dropped), "dropped ${entries(dropped)}: a close ran out of time")
 
 private fun nameOf(call: Call, sends: Boolean): String = when (call) {
-    is Call.Close -> if (sends && !call.isMade[0]) "send" else "close"
+    is Call.Close -> if (sends && !call.isReached) "send" else "close"
     is Call.Write -> if (!call.batch.isTransformed) "transform" else if (sends) "send" else "write"
 }

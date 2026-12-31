@@ -510,8 +510,6 @@ internal class SinkRunner(
     /** Makes [call] and returns what is left to do; null where the worker is to end, as a send goes on without it. */
     private fun make(call: Call): Todo? {
         inHand = call
-        // A close only once the sink's own is called.
-        if (call is Call.Write) call.isMade[0] = true
         return goOn(calls.begin(call))
     }
 
@@ -592,7 +590,6 @@ internal class SinkRunner(
         val left = takeUp()
         calls.tellGivenUp()
         val call = callOf(left) ?: callOf(tell(Action.Ask)) ?: return null
-        val isMade = call.isMade
         inHand = call
         return orWithoutRoom(
             call = {
@@ -603,7 +600,7 @@ internal class SinkRunner(
             },
             failed = { thrown ->
                 // Whoever comes next makes it again, as the sink knows nothing of it.
-                if (!isMade[0] && thrown.isNoRoom) throw thrown
+                if (call is Call.Close && !call.isReached && thrown.isNoRoom) throw thrown
                 // It stays in hand, for the next step to end it where this could not.
                 diedHere(call, thrown)
             },
@@ -618,11 +615,11 @@ internal class SinkRunner(
 
     /** Ends [call], which [thrown] ended outside of all that is caught in it, as failed, and returns its report. */
     private fun diedHere(call: Call, thrown: Throwable): Action {
-        val cause = call.thrown[0] as? Throwable ?: thrown
-        val error = SinkError.Dropped(Thrown(cause))
+        val error = SinkError.Dropped(Thrown(thrown))
+        val result = call.result
         if (books.endBrokenCall(error) == Todo.CloseAndEnd) calls.closeLetGo()
-        host.inside { host.failed(error, cause) }
-        return Action.Returned(call, Err(error), spread = 0.0)
+        if (result == null) host.inside { host.failed(error, thrown) }
+        return Action.Returned(call, result ?: Err(error), spread = 0.0)
     }
 
     private fun flushHere(begun: SinkBooks.Begun<FlushEnd>, by: TimeMark): FlushEnd {
