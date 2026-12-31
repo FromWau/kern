@@ -88,11 +88,8 @@ internal fun closeWait(queue: EntryQueue, losses: Losses, target: Long): SinkWai
                 is Phase.Between.Closed ->
                     if (core.order !is Order.Remove && queue.isSettled(target)) orDropped(phase.result) else null
                 is Phase.Dead.Closed -> orDropped(phase.result)
-                is Phase.Dead.Unclosed -> orDropped(phase.result)
                 is Phase.Dead.LetGo -> Err(SinkError.TimedOut(dropped()))
-                Phase.Between.Idle ->
-                    if (said is Action.Unmade && queue.isSettled(target)) orDropped(said.result) else null
-                is Phase.Calling, is Phase.Retrying -> null
+                Phase.Between.Idle, is Phase.Calling, is Phase.Retrying -> null
             }
         },
         soFar = { Err(SinkError.TimedOut(dropped() + queue.size)) },

@@ -11,17 +11,17 @@ class NoRoomCountsTest {
 
     private fun NoRoomCounts.lost(sinks: Int): List<Int> = List(sinks) { lostTo(it) }
 
-    /** Counts an entry of [tag] at [level], logged in the write of [writer], that the sinks before [first] have. */
-    private fun TagLevels.count(tag: String, level: LogLevel, first: Int = 0, writer: Int = -1) =
-        countNoRoom(noRoom.cells, of(tag).noRoomRow(level.severity, writer) + first)
+    /** Counts an entry at [level] that the sinks before [first] have. */
+    private fun TagLevels.count(level: LogLevel, first: Int = 0) =
+        countNoRoom(noRoom.cells, noRoomCell(level.severity, first))
 
     @Test
     fun `an entry counts once for each sink that takes it from the first without it on`() {
         listOf(2, 9, 17).forEach { size ->
             val levels = TagLevels(List(size) { SinkConfig(if (it == 1) LogLevel.ERROR else LogLevel.INFO) })
 
-            levels.count("app", LogLevel.INFO)
-            levels.count("app", LogLevel.WTF, first = size - 1)
+            levels.count(LogLevel.INFO)
+            levels.count(LogLevel.WTF, first = size - 1)
 
             val expected = List(size) { (if (it == 1) 0 else 1) + (if (it == size - 1) 1 else 0) }
             assertEquals(expected, levels.noRoom.lost(size))
@@ -29,31 +29,11 @@ class NoRoomCountsTest {
     }
 
     @Test
-    fun `an entry does not count for the sink whose write logged it`() {
-        val levels = TagLevels(List(3) { SinkConfig(LogLevel.INFO) })
-
-        levels.count("app", LogLevel.INFO, writer = 1)
-
-        assertEquals(listOf(1, 0, 1), levels.noRoom.lost(3))
-    }
-
-    @Test
-    fun `an entry counts by the level each sink has for its tag`() {
+    fun `an entry counts for each sink that takes the level for some tag`() {
         val levels = TagLevels(listOf(debugForNet, SinkConfig(LogLevel.INFO)))
 
-        levels.count("net.http", LogLevel.DEBUG)
-        levels.count("db", LogLevel.INFO)
-        levels.count("db", LogLevel.ERROR)
-
-        assertEquals(listOf(2, 2), levels.noRoom.lost(2))
-    }
-
-    @Test
-    fun `an entry known by its level alone counts for each sink that takes the level for some tag`() {
-        val levels = TagLevels(listOf(debugForNet, SinkConfig(LogLevel.INFO)))
-
-        countNoRoom(levels.noRoom.cells, noRoomCell(LogLevel.DEBUG.severity))
-        countNoRoom(levels.noRoom.cells, noRoomCell(LogLevel.OFF.severity))
+        levels.count(LogLevel.DEBUG)
+        levels.count(LogLevel.OFF)
 
         assertEquals(listOf(1, 0), levels.noRoom.lost(2))
     }
@@ -62,8 +42,8 @@ class NoRoomCountsTest {
     fun `an entry of the level OFF counts for no sink`() {
         val levels = TagLevels(listOf(SinkConfig(LogLevel.OFF), SinkConfig(LogLevel.VERBOSE)))
 
-        countNoRoom(levels.noRoom.cells, noRoomCell(LogLevel.OFF.severity))
-        levels.count("app", LogLevel.WTF)
+        levels.count(LogLevel.OFF)
+        levels.count(LogLevel.WTF)
 
         assertEquals(listOf(0, 1), levels.noRoom.lost(2))
     }

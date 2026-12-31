@@ -62,14 +62,6 @@ internal class Delivery(
     /** The least severe level each sink takes for [tag]. */
     fun levelsOf(tag: String): SinkLevels = levels.of(tag)
 
-    /** The place of [sink] in [taking]; -1 for none, or where it is not in there. */
-    fun placeOf(sink: InstalledSink?): Int {
-        if (sink == null) return -1
-        var index = taking.size - 1
-        while (index >= 0 && taking[index] !== sink) index--
-        return index
-    }
-
     /** Runs [block] for every sink whose level in [levels] takes [severity], with its place in [taking]. */
     inline fun forEachTaking(
         severity: Int,

@@ -246,7 +246,7 @@ class SinkRunnerTest {
     private fun keptOfAFailedWrite(tellsGivenUp: Boolean): List<LogEntry> {
         val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
         val books = booksOf(queue, tellsGivenUp)
-        val _ = queue.offer(testEntry("1"), behindOwn = false, mayWait = false, sent = null)
+        val _ = queue.offer(testEntry("1"), behindOwn = false, mayWait = false)
         val write = assertIs<Todo.Write>(books.tell(Action.Ask))
         assertTrue(books.transformed(write.call, write.call.batch.entries, lost = emptyList()))
 
@@ -279,26 +279,6 @@ class SinkRunnerTest {
 
         assertTrue(second > first, "the second batch gathers for what was left of the first")
         assertEquals(mapOf(DropCause.CLOSED to 1L), books.healthNow.droppedBy)
-    }
-
-    @Test
-    fun `a close asked for while another cannot be made waits for the entries before it and its own close`() {
-        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
-        val books = booksOf(queue)
-        val first = books.close(within(5.seconds)).wait
-        val unmade = assertIs<Todo.Close>(books.tell(Action.Ask)).call
-        val _ = queue.offer(testEntry("1"))
-        val second = books.close(within(5.seconds)).wait
-
-        assertEquals(Todo.Ask, books.tell(Action.Unmade(unmade, Err(refused))))
-
-        assertEquals(Err(refused), first.answer)
-        assertNull(second.answer)
-        val write = assertIs<Todo.Write>(books.tell(Action.Ask)).call
-        assertEquals(Todo.Ask, books.tell(Action.Returned(write, Ok(Unit), spread = 0.0)))
-        val close = assertIs<Todo.Close>(books.tell(Action.Ask)).call
-        assertEquals(Todo.Ask, books.tell(Action.Returned(close, Ok(Unit), spread = 0.0)))
-        assertEquals(Ok(Unit), second.answer)
     }
 
     // Transform
@@ -949,5 +929,20 @@ class SinkRunnerTest {
         test.log("3")
         eventually { sink.messages == listOf("1", "2", "3") }
         assertEquals(SinkHealth(), test.health)
+    }
+
+    @Test
+    fun `a wake that nobody knows was lost is made good by a later log call`() = runTest {
+        val isLost = atomic(true)
+        val sink = Recorder(capacity = 1)
+        val test = RunnerUnderTest(sink, dispatchers = { FailingDispatcher({ isLost.getAndUpdate { false } }, {}) })
+
+        test.log("1")
+        assertFalse(isLost.value)
+
+        eventually {
+            test.log("2")
+            sink.messages.isNotEmpty()
+        }
     }
 }

@@ -24,7 +24,7 @@ class HeldStackOverflowJvmTest {
         }
         if (depth == above) {
             try {
-                val _ = logger.hold(entry, Sent(writer = null))
+                val _ = logger.hold(entry, writer = null)
             } catch (_: StackOverflowError) {
                 // As a log call catches it.
             }
@@ -39,7 +39,7 @@ class HeldStackOverflowJvmTest {
         repeat(400) { round ->
             logger.holdUntilConfigured()
             // As many as are held at most, so the next one makes the oldest give way. More would hide a broken buffer.
-            repeat(1_024) { val _ = logger.hold(entry, Sent(writer = null)) }
+            repeat(1_024) { val _ = logger.hold(entry, writer = null) }
             val deep = Thread(null, { val _ = holdNearTheTop(above = round % 40) }, "deep", 256_000L + round * 64)
             deep.start()
             deep.join()

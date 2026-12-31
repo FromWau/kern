@@ -102,7 +102,8 @@ internal class SinkRunner(
     @Volatile
     private var removeBy: ComparableTimeMark? = null
 
-    // When the worker is to look again by itself; null for not at all.
+    // When a worker is to look next, be it one that was just woken or by itself later; null for not at all. Only a
+    // worker that looks takes it back, so that one that never came is seen by a later log call.
     @Volatile
     private var alarmAt: ComparableTimeMark? = null
 
@@ -181,38 +182,32 @@ internal class SinkRunner(
         entry: LogEntry,
         behindOwn: Boolean = false,
         mayWait: Boolean = true,
-        sent: Sent = Sent(writer = null),
     ): Offered.Waiting? {
-        val before = sent.next
         val offered = orWithoutRoom(
-            call = { queue.offer(entry, behindOwn, mayWait, sent) },
+            call = { queue.offer(entry, behindOwn, mayWait) },
             failed = {
-                // Where next has moved on the queue has the entry, and only the wake is lost.
-                if (sent.next == before) noRoom[0] = noRoom[0] + 1 else isWakeLost = true
+                noRoom[0] = noRoom[0] + 1
+                // Where HotSpot ended the queue's own method on a full heap, that has the entry all the same.
+                isWakeLost = true
                 return null
             },
         )
-        sent.waking = this
         // The entry is in the books, and the next call wakes.
         orWithoutRoom(call = { follow(offered, isReplay = !mayWait) }, failed = { isWakeLost = true })
-        sent.waking = null
         return offered as? Offered.Waiting
     }
 
-    /**
-     * Says that an [offer] or a wait for room ended while it woke the worker, with no `catch` of its own run, as on a
-     * full JVM heap.
-     */
+    /** Says that an [offer] ended without a `catch` of its own, as on a full JVM heap, maybe as it woke the worker. */
     fun wakeBrokeOff() {
         isWakeLost = true
     }
 
     /** Waits until [caller] has room, or its entry or another is dropped, for at most its whole time since [start]. */
-    fun awaitRoom(caller: Offered.Waiting, start: TimeMark, sent: Sent) =
-        leavingLine(caller, sent) { queue.awaitRoom(caller, start) }
+    fun awaitRoom(caller: Offered.Waiting, start: TimeMark) =
+        leavingLine(caller) { queue.awaitRoom(caller, start) }
 
     /** Has the entry of [caller], whose log call cannot wait, take the place of another one now. */
-    fun leaveLine(caller: Offered.Waiting, sent: Sent) = leavingLine(caller, sent) { queue.leaveLine(caller) }
+    fun leaveLine(caller: Offered.Waiting) = leavingLine(caller) { queue.leaveLine(caller) }
 
     /**
      * Has all that is queued written at once. The answer comes once it is written or lost, once a write that began
@@ -269,7 +264,7 @@ internal class SinkRunner(
 
     /** Whether something of a removal, a deadline, news or a wake found no room, for [catchUp] to be called later. */
     val isBehind: Boolean
-        get() = isOwed || isWakeLost && !books.isDead
+        get() = isOwed || isWakeDue && !isOver
 
     /** Does what found no room before, and starts the worker that could not start. */
     fun catchUp() {
@@ -278,7 +273,7 @@ internal class SinkRunner(
             isOwed = false
             orWithoutRoom(call = { settle() }, failed = { isOwed = true })
         }
-        if (isWakeLost || sending?.isBroken == true) wakeOrNote()
+        if (isWakeDue) wakeOrNote()
     }
 
     /** Has all that may be owed done. To do it again changes nothing, so nobody notes which part of it is. */
@@ -314,7 +309,7 @@ internal class SinkRunner(
     fun threw(source: ThrowSource, message: String, thrown: Throwable, key: String = "") =
         calls.threw(source, message, thrown, key)
 
-    private inline fun leavingLine(caller: Offered.Waiting, sent: Sent, leave: () -> Offered.Outcome?) {
+    private inline fun leavingLine(caller: Offered.Waiting, leave: () -> Offered.Outcome?) {
         // Where it breaks off, out of line now, so that no later entry of its thread passes it.
         val outcome = orWithoutRoom(call = leave, failed = { leaveLineOrNull(caller) })
         if (outcome == null) {
@@ -322,9 +317,7 @@ internal class SinkRunner(
             return
         }
         // As in offer.
-        sent.waking = this
         orWithoutRoom(call = { follow(outcome) }, failed = { isWakeLost = true })
-        sent.waking = null
     }
 
     /** Null also where there is no room: it is still in line then, and gets its place as soon as there is. */
@@ -365,6 +358,8 @@ internal class SinkRunner(
             books.end(wait)
             if (!wait.over.isCompleted) {
                 val _ = tell(Action.DeadlinePassed)
+                // Of a worker that died in a call: no log call gets here to wake another for a removed sink.
+                if (isRemoved && isWakeLost) wakeOrNote()
             }
         }
         if (watching.isCancelled) isOwed = true
@@ -392,7 +387,7 @@ internal class SinkRunner(
             } catch (e: Throwable) {
                 // The one catch around all that the worker does.
                 died()
-                orWithoutRoom(call = { toHandler(e) }, failed = {})
+                val _ = orWithoutRoom(call = { toHandler(e) }, failed = {})
             }
         }
 
@@ -422,23 +417,34 @@ internal class SinkRunner(
         return false
     }
 
-    /** Whether a call into the sink may still run. */
+    /** Whether a call into the sink may still run, or one that broke off is still to be ended. */
     private val isInCall: Boolean
-        get() = claim.load() != IDLE || inHand != null
+        get() = claim.load() != IDLE || inHand != null || hasDied
+
+    /** Whether a worker is missing: its wake is known to be lost, or it did not come, or nobody goes on with a send. */
+    private val isWakeDue: Boolean
+        get() {
+            if (isWakeLost) return true
+            val at = alarmAt
+            return at != null && at.elapsedNow() > OVERDUE || sending?.isBroken == true
+        }
 
     private fun wakeIfDue(isReplay: Boolean) {
-        val at = alarmAt
-        val isStuck = at != null && at.elapsedNow() > OVERDUE || sending?.isBroken == true
-        if (isWakeLost || isStuck) wake(isReplay)
+        if (isWakeDue) wake(isReplay)
     }
 
     /** @param isReplay whether this runs under the logger's lock, as [offer] may. */
     private fun wake(isReplay: Boolean = false) {
-        // First, so that a wake lost from here on is seen.
-        isWakeLost = false
+        // Until the mark is set, as making one takes room too.
+        isWakeLost = true
         orWithoutRoom(
-            // On a dispatcher of its own, as one that a full stack left halfway may run nothing any more.
-            call = { dispatchers().dispatch(EmptyCoroutineContext, Work()) },
+            call = {
+                alarmAt = TimeSource.Monotonic.markNow()
+                // Before the task, so that a wake lost from here on is seen.
+                isWakeLost = false
+                // On a dispatcher of its own, as one that a full stack left halfway may run nothing any more.
+                dispatchers().dispatch(EmptyCoroutineContext, Work())
+            },
             failed = { thrown ->
                 isWakeLost = true
                 startFailed(thrown, isReplay)
@@ -455,7 +461,9 @@ internal class SinkRunner(
         books.startFailed(thrown)
         // The flush or close that follows a replay tells of it.
         if (isReplay) isOwed = true else books.announce()
-        if (isFirst) toHandler(thrown)
+        if (isFirst) {
+            val _ = toHandler(thrown)
+        }
     }
 
     private fun toHandler(thrown: Throwable) =
@@ -467,10 +475,11 @@ internal class SinkRunner(
         val before = alarm
         alarm = null
         // One that goes off all the same only wakes once more.
-        orWithoutRoom(call = { before?.cancel() }, failed = {})
+        val _ = orWithoutRoom(call = { before?.cancel() }, failed = {})
         if (books.isStartFailing) books.started()
         var todo = takeUp()
-        if (todo != Todo.Ask) goneOn()
+        // Not for a close to be made again: where there is no room for that, the next call has to wake.
+        if (todo != Todo.Ask && todo !is Todo.Close && todo != Todo.CloseAndEnd) goneOn()
         while (true) {
             calls.tellGivenUp()
             todo = when (val now = todo) {
@@ -509,8 +518,6 @@ internal class SinkRunner(
     /** Makes [call] and returns what is left to do; null where the worker is to end, as a send goes on without it. */
     private fun make(call: Call): Todo? {
         inHand = call
-        // A close only once the sink's own is called.
-        if (call is Call.Write) call.isMade[0] = true
         return goOn(calls.begin(call))
     }
 
@@ -591,7 +598,6 @@ internal class SinkRunner(
         val left = takeUp()
         calls.tellGivenUp()
         val call = callOf(left) ?: callOf(tell(Action.Ask)) ?: return null
-        val isMade = call.isMade
         inHand = call
         return orWithoutRoom(
             call = {
@@ -602,7 +608,7 @@ internal class SinkRunner(
             },
             failed = { thrown ->
                 // Whoever comes next makes it again, as the sink knows nothing of it.
-                if (!isMade[0] && thrown.isNoRoom) throw thrown
+                if (call is Call.Close && !call.isReached && thrown.isNoRoom) throw thrown
                 // It stays in hand, for the next step to end it where this could not.
                 diedHere(call, thrown)
             },
@@ -615,13 +621,16 @@ internal class SinkRunner(
         else -> null
     }
 
-    /** Ends [call], which [thrown] ended outside of all that is caught in it, as failed, and returns its report. */
+    /**
+     * Ends [call], which [thrown] ended outside of all that is caught in it, with what the sink answered, or as failed
+     * where it did not, and returns its report.
+     */
     private fun diedHere(call: Call, thrown: Throwable): Action {
-        val cause = call.thrown[0] as? Throwable ?: thrown
-        val error = SinkError.Dropped(Thrown(cause))
+        val error = SinkError.Dropped(Thrown(thrown))
+        val result = call.result
         if (books.endBrokenCall(error) == Todo.CloseAndEnd) calls.closeLetGo()
-        host.inside { host.failed(error, cause) }
-        return Action.Returned(call, Err(error), spread = 0.0)
+        if (result == null) host.inside { host.failed(error, thrown) }
+        return Action.Returned(call, result ?: Err(error), spread = 0.0)
     }
 
     private fun flushHere(begun: SinkBooks.Begun<FlushEnd>, by: TimeMark): FlushEnd {

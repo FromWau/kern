@@ -49,8 +49,8 @@ eleven seconds by default. A `close()` that begins only when that time is over m
 - A call into the sink that is still running then cannot be stopped. The logger lets go of the sink: its state is
   `Abandoned`, and the entries in that call count as lost too. [A write that hangs](your-own-sink.md#a-write-that-hangs)
   says what follows.
-- When there is no memory or stack to call its `close()`, the logger tries once more. If that fails too, the sink is
-  never closed, and its state is `Abandoned` as well.
+- When there is no memory or stack to call its `close()`, the logger tries again, at the latest when the time is over and
+  with each `flush` or `close` after that. A sink that is not closed in time is `Abandoned` as well.
 - When the sink lost entries, from when it was added, their number is reported once as it ends, in a line on standard
   error or to [`onReport`](failures.md#in-your-own-words). A sink that the logger let go of is reported in any case,
   also with 0 entries lost. No later `flush` or `close` tells of it again.
@@ -71,8 +71,8 @@ time. The object is free again:
   [console lines](shutdown.md#console-lines-on-nodejs) of it for a pipe then. In that case the object is free once Node
   has written them, or failed to.
 - once the call that hung has returned, for one that is `Abandoned`. When that was not its `close()`, the logger calls
-  `close()` next, and the object is free once that has returned too.
-- at once, for one that is `Abandoned` because its `close()` could not be called.
+  `close()` next, and the object is free once that has returned too. One whose `close()` could not be called in time,
+  for want of memory or stack, is closed as soon as there is room, at the latest by the next `flush` or `close`.
 
 A new object is never refused, also under the name of the removed one. So build your sinks anew on a reload.
 
