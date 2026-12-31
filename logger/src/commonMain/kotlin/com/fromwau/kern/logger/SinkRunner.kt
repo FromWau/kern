@@ -467,7 +467,8 @@ internal class SinkRunner(
         orWithoutRoom(call = { before?.cancel() }, failed = {})
         if (books.isStartFailing) books.started()
         var todo = takeUp()
-        if (todo != Todo.Ask) goneOn()
+        // Not for a close to be made again: where there is no room for that, the next call has to wake.
+        if (todo != Todo.Ask && todo !is Todo.Close) goneOn()
         while (true) {
             calls.tellGivenUp()
             todo = when (val now = todo) {

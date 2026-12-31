@@ -6,12 +6,11 @@ import com.fromwau.kern.test.support.eventually
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlinx.coroutines.test.runTest
 
-/** A sink whose own close cannot be called for want of memory, in the one further try as well. */
+/** A sink whose own close cannot be called for want of memory. */
 class UnmadeCloseJvmTest {
     private val refusalsLeft = AtomicInteger(0)
 
@@ -21,7 +20,7 @@ class UnmadeCloseJvmTest {
     )
 
     @Test
-    fun `a removed sink whose close finds no room twice was never closed and does not say so`() = runTest {
+    fun `a removed sink whose close finds no room twice is closed by the next call`() = runTest {
         val remote = SendRecorder(gather = Duration.ZERO)
         val test = RunnerUnderTest(remote.sink, host = host)
         test.log("1")
@@ -30,13 +29,12 @@ class UnmadeCloseJvmTest {
         refusalsLeft.set(2)
         test.remove()
 
-        eventually { "ended" in host.events }
+        eventually { refusalsLeft.get() == 0 && test.runner.isBehind }
         assertEquals(0, remote.closes)
-        assertEquals(SinkState.Done.Abandoned, test.runner.state.value)
-        assertEquals(
-            listOf("threw: $NO_MEMORY", "lost: was let go of as its close could not be called: 0 entries lost", "ended"),
-            host.events,
-        )
+        test.runner.catchUp()
+        eventually { "ended" in host.events }
+        assertEquals(1, remote.closes)
+        assertEquals(SinkState.Done.Closed, test.runner.state.value)
         assertTrue(test.runner.isOver)
     }
 
@@ -56,17 +54,15 @@ class UnmadeCloseJvmTest {
     }
 
     @Test
-    fun `a close that finds no room twice fails and the next one closes the sink`() = runTest {
+    fun `a close that finds no room twice ends at its time and the next one closes the sink`() = runTest {
         val remote = SendRecorder(gather = Duration.ZERO)
         val test = RunnerUnderTest(remote.sink, host = host)
         test.log("1")
         eventually { remote.landed.size == 1 }
 
         refusalsLeft.set(2)
-        val failed = test.close()
 
-        val error = assertIs<SinkError.Dropped>(assertIs<Err<SinkError>>(failed).error).error
-        assertEquals(NO_MEMORY, assertIs<Thrown>(error).throwable.message)
+        assertEquals(Err(SinkError.TimedOut(0)), test.close(moment))
         assertEquals(0, remote.closes)
         assertEquals(Ok(Unit), test.close())
         assertEquals(1, remote.closes)

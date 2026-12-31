@@ -281,26 +281,6 @@ class SinkRunnerTest {
         assertEquals(mapOf(DropCause.CLOSED to 1L), books.healthNow.droppedBy)
     }
 
-    @Test
-    fun `a close asked for while another cannot be made waits for the entries before it and its own close`() {
-        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
-        val books = booksOf(queue)
-        val first = books.close(within(5.seconds)).wait
-        val unmade = assertIs<Todo.Close>(books.tell(Action.Ask)).call
-        val _ = queue.offer(testEntry("1"))
-        val second = books.close(within(5.seconds)).wait
-
-        assertEquals(Todo.Ask, books.tell(Action.Unmade(unmade, Err(refused))))
-
-        assertEquals(Err(refused), first.answer)
-        assertNull(second.answer)
-        val write = assertIs<Todo.Write>(books.tell(Action.Ask)).call
-        assertEquals(Todo.Ask, books.tell(Action.Returned(write, Ok(Unit), spread = 0.0)))
-        val close = assertIs<Todo.Close>(books.tell(Action.Ask)).call
-        assertEquals(Todo.Ask, books.tell(Action.Returned(close, Ok(Unit), spread = 0.0)))
-        assertEquals(Ok(Unit), second.answer)
-    }
-
     // Transform
 
     @Test

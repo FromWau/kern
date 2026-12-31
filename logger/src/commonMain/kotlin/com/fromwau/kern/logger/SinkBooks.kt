@@ -273,12 +273,9 @@ internal class SinkBooks(
             isCurrent
         }
 
-    /**
-     * What the sink's next warning has to tell; null for nothing, or where [call] is not current any more. Null too for
-     * a close that is made again, as it may have broken off in its warning.
-     */
+    /** What the sink's next warning has to tell; null for nothing, or where [call] is not current any more. */
     fun toTell(call: Call): Gap? = lock.withLock {
-        if (runningPhase?.call !== call || call is Call.Close && call.isAgain) return null
+        if (runningPhase?.call !== call) return null
         countDropped()
         losses.toTell()
     }
@@ -337,8 +334,9 @@ internal class SinkBooks(
     /**
      * Ends a call that nobody makes any more, as whoever did died in it, as failed with what it threw, which the host
      * then hears of, or with [known], or with a general error, but for the entries the sink had answered for. Returns
-     * what is left to do, [Todo.Ask] for no such call, and once the call itself where it is not [Call.isMade]. Only for
-     * whoever makes the calls, while making none: anyone else could end one that has just begun.
+     * what is left to do: [Todo.Ask] for no such call, and the call itself for a close that did not get to the sink's own,
+     * which is made again for as long as it has time. Only for whoever makes the calls, while making none: anyone else
+     * could end one that has just begun.
      */
     // With no lambda, whose class would first be loaded here: one that a full heap has no room for stays broken.
     fun endBrokenCall(known: SinkError.Dropped? = null): Todo {
@@ -346,16 +344,10 @@ internal class SinkBooks(
             when (val phase = core.phase) {
                 is Phase.Calling -> phase.call
                 is Phase.Dead.LetGo -> phase.call
-                is Phase.Between, is Phase.Retrying, is Phase.Dead.Closed, is Phase.Dead.Unclosed -> null
+                is Phase.Between, is Phase.Retrying, is Phase.Dead.Closed -> null
             }
         } ?: return Todo.Ask
-        if (!call.isMade[0] && !call.isAgain && isCurrent(call)) {
-            call.isAgain = true
-            return when (call) {
-                is Call.Write -> Todo.Write(call)
-                is Call.Close -> Todo.Close(call)
-            }
-        }
+        if (known == null && call is Call.Close && !call.isMade[0] && isCurrent(call)) return Todo.Close(call)
         val thrown = if (known == null) call.thrown[0] as? Throwable else null
         val broken = known
             ?: SinkError.Dropped(Thrown(thrown ?: IllegalStateException("the sink's worker stopped during the call")))
@@ -372,9 +364,7 @@ internal class SinkBooks(
             // What cannot be told is in the health all the same.
             orWithoutRoom(call = { host.inside { host.failed(failure, thrown) } }, failed = {})
         }
-        val result = resultOf(failure)
-        val isUnmade = call is Call.Close && !call.isMade[0]
-        return tell(if (isUnmade) Action.Unmade(call, result) else Action.Returned(call, result, spread = 0.0))
+        return tell(Action.Returned(call, resultOf(failure), spread = 0.0))
     }
 
     /** A wait that began, with what is left to do for it and the newest entry it is for. */
@@ -606,7 +596,7 @@ private val SinkCore.batchInHand: Batch?
 
 private fun shown(core: SinkCore): SinkState = when (core.phase) {
     is Phase.Dead.Closed -> SinkState.Done.Closed
-    is Phase.Dead.LetGo, is Phase.Dead.Unclosed -> SinkState.Done.Abandoned
+    is Phase.Dead.LetGo -> SinkState.Done.Abandoned
     is Phase.Between, is Phase.Calling, is Phase.Retrying ->
         if (core.order is Order.Remove) SinkState.Draining else SinkState.Active
 }
