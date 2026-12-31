@@ -3,6 +3,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.eventually
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -80,6 +81,47 @@ class UnmadeCloseJvmTest {
 
         eventually { test.runner.isOver }
         assertEquals(1, remote.closes)
+    }
+
+    @Test
+    fun `a removed sink whose close finds no room at its time either is closed by the next call`() = runTest {
+        val remote = SendRecorder(gather = Duration.ZERO)
+        val test = RunnerUnderTest(remote.sink, host = host)
+        test.log("1")
+        eventually { remote.landed.size == 1 }
+
+        refusalsLeft.set(3)
+        test.remove(moment)
+        eventually { refusalsLeft.get() == 0 && test.runner.isDead }
+
+        eventually {
+            if (test.runner.isBehind) test.runner.catchUp()
+            remote.closes == 1
+        }
+        eventually { test.runner.isOver }
+        assertEquals(1, remote.closes)
+    }
+
+    @Test
+    fun `a removed sink whose worker died and has no other for a lost wake is closed by a later call`() = runTest {
+        val remote = SendRecorder(gather = Duration.ZERO)
+        val isArmed = AtomicBoolean(false)
+        val hasLost = AtomicBoolean(false)
+        val isLost = { isArmed.get() && refusalsLeft.get() == 0 && hasLost.compareAndSet(false, true) }
+        val test = RunnerUnderTest(remote.sink, host = host, dispatchers = { FailingDispatcher(isLost, {}) })
+        test.log("1")
+        eventually { remote.landed.size == 1 }
+
+        refusalsLeft.set(1)
+        isArmed.set(true)
+        test.remove(moment)
+        eventually { hasLost.get() && test.runner.isDead }
+
+        eventually {
+            if (test.runner.isBehind) test.runner.catchUp()
+            remote.closes == 1
+        }
+        eventually { test.runner.isOver }
     }
 
     @Test

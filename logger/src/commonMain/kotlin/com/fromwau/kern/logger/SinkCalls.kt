@@ -81,12 +81,22 @@ internal class SinkCalls(
         is Call.Close -> beginClose(call)
     }
 
-    /** Closes a sink that was let go of in a write that is over. It was reported then, so its result is of no use. */
+    // Whether the sink's close was called after the sink was let go of. Of whoever makes the calls.
+    private var isLetGoClosed = false
+
+    /**
+     * Closes a sink that was let go of, once. That was reported then, so what the close comes to is of no use. Throws
+     * where there is no room to call it, to be called again.
+     */
     fun closeLetGo() {
+        if (isLetGoClosed) return
         try {
-            val _ = host.inside { sink.close() }
-        } catch (_: Throwable) {
-            // As above.
+            host.inside {
+                isLetGoClosed = true
+                val _ = sink.close()
+            }
+        } catch (e: Throwable) {
+            if (!isLetGoClosed) throw e
         }
     }
 

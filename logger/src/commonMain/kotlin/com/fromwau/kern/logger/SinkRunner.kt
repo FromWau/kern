@@ -264,7 +264,7 @@ internal class SinkRunner(
 
     /** Whether something of a removal, a deadline, news or a wake found no room, for [catchUp] to be called later. */
     val isBehind: Boolean
-        get() = isOwed || isWakeLost && !isOver
+        get() = isOwed || isWakeDue && !isOver
 
     /** Does what found no room before, and starts the worker that could not start. */
     fun catchUp() {
@@ -273,7 +273,7 @@ internal class SinkRunner(
             isOwed = false
             orWithoutRoom(call = { settle() }, failed = { isOwed = true })
         }
-        if (isWakeLost || sending?.isBroken == true) wakeOrNote()
+        if (isWakeDue) wakeOrNote()
     }
 
     /** Has all that may be owed done. To do it again changes nothing, so nobody notes which part of it is. */
@@ -417,14 +417,20 @@ internal class SinkRunner(
         return false
     }
 
-    /** Whether a call into the sink may still run. */
+    /** Whether a call into the sink may still run, or one that broke off is still to be ended. */
     private val isInCall: Boolean
-        get() = claim.load() != IDLE || inHand != null
+        get() = claim.load() != IDLE || inHand != null || hasDied
+
+    /** Whether a worker is missing: its wake is known to be lost, or it did not come, or nobody goes on with a send. */
+    private val isWakeDue: Boolean
+        get() {
+            if (isWakeLost) return true
+            val at = alarmAt
+            return at != null && at.elapsedNow() > OVERDUE || sending?.isBroken == true
+        }
 
     private fun wakeIfDue(isReplay: Boolean) {
-        val at = alarmAt
-        val isStuck = at != null && at.elapsedNow() > OVERDUE || sending?.isBroken == true
-        if (isWakeLost || isStuck) wake(isReplay)
+        if (isWakeDue) wake(isReplay)
     }
 
     /** @param isReplay whether this runs under the logger's lock, as [offer] may. */
@@ -473,7 +479,7 @@ internal class SinkRunner(
         if (books.isStartFailing) books.started()
         var todo = takeUp()
         // Not for a close to be made again: where there is no room for that, the next call has to wake.
-        if (todo != Todo.Ask && todo !is Todo.Close) goneOn()
+        if (todo != Todo.Ask && todo !is Todo.Close && todo != Todo.CloseAndEnd) goneOn()
         while (true) {
             calls.tellGivenUp()
             todo = when (val now = todo) {

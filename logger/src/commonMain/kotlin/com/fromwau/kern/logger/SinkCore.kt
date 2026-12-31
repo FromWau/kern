@@ -194,7 +194,7 @@ internal sealed interface Todo {
     /** End the worker: the sink is dead, or the report is of a call the state has left. */
     data object End : Todo
 
-    /** Close the sink, whatever comes of it, and end the worker: the sink was let go of in a write that is now over. */
+    /** Close the sink, whatever comes of it, and end the worker: the sink was let go of in a call that is now over. */
     data object CloseAndEnd : Todo
 }
 
