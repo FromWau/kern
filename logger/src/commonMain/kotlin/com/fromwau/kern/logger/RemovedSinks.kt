@@ -29,6 +29,10 @@ internal class RemovedSinks(
     val all: List<InstalledSink>
         get() = lock.withLock { retiring }
 
+    /** Whether one of them found no room for something, such as a worker that died and that no log call wakes again. */
+    val isAnyBehind: Boolean
+        get() = all.any { it.runner.isBehind }
+
     /** Takes in [change], for [retire] to be called next. Changes nothing where it throws. */
     fun add(change: Change) = lock.withLock {
         val following = changes.filterNot { it.isDone } + change

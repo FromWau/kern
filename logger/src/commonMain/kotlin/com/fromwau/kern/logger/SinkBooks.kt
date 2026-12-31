@@ -334,10 +334,11 @@ internal class SinkBooks(
 
     /**
      * Ends a call that nobody makes any more, as whoever did died in it, with its [Call.result], or as failed with
-     * [known] or a general error where there is none. The host hears of a failure it was not told of. Returns what is
-     * left to do: [Todo.Ask] for no such call, and the call itself for a close that did not get to the sink's own, which
-     * is made again for as long as it has time. Only for whoever makes the calls, while making none: anyone else could
-     * end one that has just begun.
+     * [known] or a general error where there is none. The host hears of what the sink threw, maybe a second time, as
+     * nobody knows whether it broke off before or after that was told. Returns what is left to do: [Todo.Ask] for no
+     * such call. A close that did not get to the sink's own is made again for as long as it has time, and once the sink
+     * was let go of too. Only for whoever makes the calls, while making none: anyone else could end one that has just
+     * begun.
      */
     // With no lambda, whose class would first be loaded here: one that a full heap has no room for stays broken.
     fun endBrokenCall(known: SinkError.Dropped? = null): Todo {
@@ -362,7 +363,9 @@ internal class SinkBooks(
             // What cannot be told is in the health all the same.
             orWithoutRoom(call = { host.inside { host.failed(failure, thrown) } }, failed = {})
         }
-        return tell(Action.Returned(call, resultOf(failure), spread = 0.0))
+        val left = tell(Action.Returned(call, resultOf(failure), spread = 0.0))
+        // Let go of before its close got to the sink's own, which nobody else calls any more.
+        return if (call is Call.Close && !call.isReached && isLetGo) Todo.CloseAndEnd else left
     }
 
     /** The error in [result] as far as it is about the entries of [call]; null for none. */

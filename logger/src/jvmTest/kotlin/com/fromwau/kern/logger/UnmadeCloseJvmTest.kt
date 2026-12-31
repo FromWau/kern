@@ -67,4 +67,39 @@ class UnmadeCloseJvmTest {
         assertEquals(Ok(Unit), test.close())
         assertEquals(1, remote.closes)
     }
+
+    @Test
+    fun `a removed sink whose close finds no room twice is closed at its time though nobody calls`() = runTest {
+        val remote = SendRecorder(gather = Duration.ZERO)
+        val test = RunnerUnderTest(remote.sink, host = host)
+        test.log("1")
+        eventually { remote.landed.size == 1 }
+
+        refusalsLeft.set(2)
+        test.remove(moment)
+
+        eventually { test.runner.isOver }
+        assertEquals(1, remote.closes)
+    }
+
+    @Test
+    fun `a batch whose second try alone finds no room is retried though the warning before it was refused`() = runTest {
+        val remote = SendRecorder(
+            onFailure = SinkFailure.Retry(moment),
+            gather = Duration.ZERO,
+        ) { call, _ ->
+            // The report of the refusal, and the send of the batch alone.
+            if (call == 1) refusalsLeft.set(2)
+            if (call == 1) SinkError.Rejected(NotTaken) else null
+        }
+        val test = RunnerUnderTest(remote.sink, host = host)
+        test.runner.lostBySink(3, testTime, testTime)
+
+        test.log("1")
+        eventually { refusalsLeft.get() == 0 && test.runner.queued == 0 }
+
+        test.log("2")
+        eventually { "2" in remote.landed }
+        assertTrue("1" in remote.landed, "sent: ${remote.sentMessages}, lost: ${test.health.droppedBy}")
+    }
 }

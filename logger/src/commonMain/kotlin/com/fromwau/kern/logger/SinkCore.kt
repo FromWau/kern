@@ -77,7 +77,8 @@ internal sealed interface Phase {
 internal sealed class Call {
     /**
      * What came of it, noted before anything that may find no room; null until the sink answered for the batch or was
-     * closed. Whoever ends a call that nobody makes any more goes by this. Of whoever makes the calls.
+     * closed, and again while it is asked once more. Whoever ends a call that nobody makes any more goes by this. Of
+     * whoever makes the calls.
      */
     @JvmField
     var result: EmptyResult<SinkError>? = null

@@ -71,8 +71,8 @@ time. The object is free again:
   [console lines](shutdown.md#console-lines-on-nodejs) of it for a pipe then. In that case the object is free once Node
   has written them, or failed to.
 - once the call that hung has returned, for one that is `Abandoned`. When that was not its `close()`, the logger calls
-  `close()` next, and the object is free once that has returned too.
-- at once, for one that is `Abandoned` because its `close()` could not be called.
+  `close()` next, and the object is free once that has returned too. One whose `close()` could not be called in time,
+  for want of memory or stack, is closed as soon as there is room, at the latest by the next `flush` or `close`.
 
 A new object is never refused, also under the name of the removed one. So build your sinks anew on a reload.
 

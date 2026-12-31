@@ -930,4 +930,19 @@ class SinkRunnerTest {
         eventually { sink.messages == listOf("1", "2", "3") }
         assertEquals(SinkHealth(), test.health)
     }
+
+    @Test
+    fun `a wake that nobody knows was lost is made good by a later log call`() = runTest {
+        val isLost = atomic(true)
+        val sink = Recorder(capacity = 1)
+        val test = RunnerUnderTest(sink, dispatchers = { FailingDispatcher({ isLost.getAndUpdate { false } }, {}) })
+
+        test.log("1")
+        assertFalse(isLost.value)
+
+        eventually {
+            test.log("2")
+            sink.messages.isNotEmpty()
+        }
+    }
 }

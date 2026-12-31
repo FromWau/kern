@@ -315,7 +315,7 @@ public class Logger {
     /** Makes sure of room for a flush or a close, and does first what found none before. */
     internal fun prepareToAsk() {
         requireStackRoom()
-        if (behind.isAny) settle()
+        if (behind.isAny || removedSinks.isAnyBehind) settle()
     }
 
     /** Lets go of the removed sinks that are over, and of what was reported under names no sink has any more. */

@@ -128,7 +128,11 @@ internal class SinkCalls(
             when {
                 !goesOn -> returned(call, error)
                 books.isOutOfTime -> Step.Report(Action.Skipped(call))
-                else -> handBatch(call)
+                else -> {
+                    // What the sink said of both together is not its answer to the batch alone.
+                    call.result = null
+                    handBatch(call)
+                }
             }
         }
     }

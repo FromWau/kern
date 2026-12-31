@@ -102,7 +102,8 @@ internal class SinkRunner(
     @Volatile
     private var removeBy: ComparableTimeMark? = null
 
-    // When the worker is to look again by itself; null for not at all.
+    // When a worker is to look next, be it one that was just woken or by itself later; null for not at all. Only a
+    // worker that looks takes it back, so that one that never came is seen by a later log call.
     @Volatile
     private var alarmAt: ComparableTimeMark? = null
 
@@ -196,7 +197,7 @@ internal class SinkRunner(
         return offered as? Offered.Waiting
     }
 
-    /** Says that an [offer] ended with no `catch` of its own run, as on a full JVM heap, maybe as it woke the worker. */
+    /** Says that an [offer] ended without a `catch` of its own, as on a full JVM heap, maybe as it woke the worker. */
     fun wakeBrokeOff() {
         isWakeLost = true
     }
@@ -263,7 +264,7 @@ internal class SinkRunner(
 
     /** Whether something of a removal, a deadline, news or a wake found no room, for [catchUp] to be called later. */
     val isBehind: Boolean
-        get() = isOwed || isWakeLost && !books.isDead
+        get() = isOwed || isWakeLost && !isOver
 
     /** Does what found no room before, and starts the worker that could not start. */
     fun catchUp() {
@@ -357,6 +358,8 @@ internal class SinkRunner(
             books.end(wait)
             if (!wait.over.isCompleted) {
                 val _ = tell(Action.DeadlinePassed)
+                // Of a worker that died in a call: no log call gets here to wake another for a removed sink.
+                if (isRemoved && isWakeLost) wakeOrNote()
             }
         }
         if (watching.isCancelled) isOwed = true
@@ -426,11 +429,16 @@ internal class SinkRunner(
 
     /** @param isReplay whether this runs under the logger's lock, as [offer] may. */
     private fun wake(isReplay: Boolean = false) {
-        // First, so that a wake lost from here on is seen.
-        isWakeLost = false
+        // Until the mark is set, as making one takes room too.
+        isWakeLost = true
         orWithoutRoom(
-            // On a dispatcher of its own, as one that a full stack left halfway may run nothing any more.
-            call = { dispatchers().dispatch(EmptyCoroutineContext, Work()) },
+            call = {
+                alarmAt = TimeSource.Monotonic.markNow()
+                // Before the task, so that a wake lost from here on is seen.
+                isWakeLost = false
+                // On a dispatcher of its own, as one that a full stack left halfway may run nothing any more.
+                dispatchers().dispatch(EmptyCoroutineContext, Work())
+            },
             failed = { thrown ->
                 isWakeLost = true
                 startFailed(thrown, isReplay)
@@ -447,7 +455,9 @@ internal class SinkRunner(
         books.startFailed(thrown)
         // The flush or close that follows a replay tells of it.
         if (isReplay) isOwed = true else books.announce()
-        if (isFirst) toHandler(thrown)
+        if (isFirst) {
+            val _ = toHandler(thrown)
+        }
     }
 
     private fun toHandler(thrown: Throwable) =
@@ -605,7 +615,10 @@ internal class SinkRunner(
         else -> null
     }
 
-    /** Ends [call], which [thrown] ended outside of all that is caught in it, as failed, and returns its report. */
+    /**
+     * Ends [call], which [thrown] ended outside of all that is caught in it, with what the sink answered, or as failed
+     * where it did not, and returns its report.
+     */
     private fun diedHere(call: Call, thrown: Throwable): Action {
         val error = SinkError.Dropped(Thrown(thrown))
         val result = call.result
