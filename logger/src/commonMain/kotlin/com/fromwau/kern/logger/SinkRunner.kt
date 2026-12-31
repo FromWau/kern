@@ -553,16 +553,9 @@ internal class SinkRunner(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                wakeWithoutTimer(mark)
+                // For the next log call or flush to wake.
+                isWakeLost = true
             }
-        }
-    }
-
-    /** Has a thread wait for [mark] where the coroutine library has no room for that. */
-    private fun wakeWithoutTimer(mark: ComparableTimeMark) {
-        dispatchers().dispatch(EmptyCoroutineContext) {
-            if (hasThreads) parkUntil(currentParkableThread(), mark) { false }
-            wake()
         }
     }
 
