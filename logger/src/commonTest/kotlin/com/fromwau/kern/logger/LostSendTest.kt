@@ -201,6 +201,19 @@ class LostSendTest {
     }
 
     @Test
+    fun `entries that gather go out without a further call where the wait for more is lost`() = runTest {
+        val remote = SendRecorder(gather = 20.milliseconds)
+        val test = RunnerUnderTest(remote.sink, context = failures::failing)
+        failures.failAt(count = 1)
+
+        test.log("1")
+
+        eventually { remote.landed == listOf("1") }
+        assertEquals(1, remote.sent.size)
+        assertEquals(0, test.health.failures)
+    }
+
+    @Test
     fun `a failed batch is written again without a further call where the pause before is lost`() = runTest {
         val remote = SendRecorder(
             onFailure = SinkFailure.Retry(20.milliseconds),
