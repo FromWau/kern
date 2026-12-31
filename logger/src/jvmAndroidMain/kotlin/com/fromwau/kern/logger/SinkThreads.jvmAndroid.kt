@@ -81,7 +81,9 @@ private class SinkDispatcher : CoroutineDispatcher() {
             try {
                 task.block.run()
             } catch (_: Throwable) {
-                // The coroutine library's own failure, as on a full heap, which must not take the rest with it.
+                // The coroutine library's own failure, as on a full heap, which must not take the rest with it. Or that
+                // of a watched task whose own catch HotSpot skipped.
+                (task.block as? WatchedTask)?.died()
             }
             running = null
         }
@@ -94,8 +96,19 @@ private class SinkDispatcher : CoroutineDispatcher() {
         try {
             SinkThread.run(this)
         } catch (e: Throwable) {
+            // Nobody may bring this another task, so whoever waits for one of these has to know.
+            tellDied(left)
+            tellDied(waiting.get())
             hasThread = NO
             throw e
+        }
+    }
+
+    private fun tellDied(tasks: Task?) {
+        var task = tasks
+        while (task != null) {
+            (task.block as? WatchedTask)?.died()
+            task = task.next
         }
     }
 

@@ -163,9 +163,9 @@ internal class EntryQueue(
     // find the stack full.
     private var isUnlinking = false
 
-    // How many must wait for an offer to wake the worker: one once it found none, a batch while it gathers one,
-    // twice as many each time it was asked to wake and has taken none, and zero while it runs.
-    private var wakesAt = 0
+    // How many must wait for an offer to wake the worker: one before it first runs and once it found none, a batch
+    // while it gathers one, twice as many each time it was asked to wake and has taken none, and zero while it runs.
+    private var wakesAt = 1
     private var isEnded = false
 
     // Log calls waiting for room under DropPolicy.Wait. Room is handed to the first of them as it appears, so while

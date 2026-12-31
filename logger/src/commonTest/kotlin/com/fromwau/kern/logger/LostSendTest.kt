@@ -4,8 +4,6 @@ import com.fromwau.kern.result.Ok
 import com.fromwau.kern.test.support.becomesTrue
 import com.fromwau.kern.test.support.eventually
 import com.fromwau.kern.test.support.realDelay
-import kotlin.coroutines.ContinuationInterceptor
-import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -16,11 +14,9 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -28,26 +24,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** A send that the coroutine library loses before the sink's code runs, as it can on a full heap. */
 class LostSendTest {
-    /**
-     * Runs the first piece of the first send only after [late], and where it [fails] throws as it is given that, as a
-     * dispatcher may that queues a task and then finds no thread for it.
-     */
-    private class LateDispatcher(private val late: Duration, private val fails: Boolean = false) :
-        CoroutineDispatcher() {
-        private val behind = sinkDispatcher()
-        private val isLate = atomic(true)
-
-        override fun dispatch(context: CoroutineContext, block: Runnable) {
-            val isSend = context[ContinuationInterceptor] is InsideSink
-            if (!isSend || !isLate.compareAndSet(expect = true, update = false)) return behind.dispatch(context, block)
-            val _ = CoroutineScope(Job()).launch {
-                realDelay(late)
-                behind.dispatch(context, block)
-            }
-            if (fails) throw Error(NO_MEMORY)
-        }
-    }
-
     private val failures = ScopeFailures()
 
     @Test
@@ -199,35 +175,6 @@ class LostSendTest {
     }
 
     @Test
-    fun `a send whose dispatch failed and that runs all the same leaves the worker its place`() = runTest {
-        val made = atomic(0)
-        val goOn = CompletableDeferred<Unit>()
-        val remote = SendRecorder(onFailure = SinkFailure.Retry(1.milliseconds), gather = Duration.ZERO) { _, _ ->
-            goOn.await()
-            null
-        }
-        val test = RunnerUnderTest(
-            remote.sink,
-            dispatchers = {
-                val _ = made.incrementAndGet()
-                LateDispatcher(late = moment, fails = true)
-            },
-        )
-
-        test.log("1")
-        eventually { remote.sent.size == 1 }
-        test.log("2")
-
-        // The failed one runs meanwhile.
-        assertFalse(becomesTrue(timeout = moment * 4) { remote.sent.size > 1 }, "two sends at once")
-        val _ = goOn.complete(Unit)
-        eventually { remote.landed == listOf("1", "2") }
-        assertEquals(listOf(listOf("1"), listOf("2")), remote.sentMessages)
-        assertEquals(1, made.value)
-        assertEquals(1, test.health.failures)
-    }
-
-    @Test
     fun `a removed sink may be added again though the time of an earlier send could not be had`() = runTest {
         val goOn = CompletableDeferred<Unit>()
         val remote = SendRecorder(batch = 1, gather = Duration.ZERO) { _, _ ->
@@ -279,43 +226,6 @@ class LostSendTest {
 
         eventually { remote.landed == listOf("1") }
         assertEquals(2, remote.sent.size)
-        assertEquals(1, test.health.failures)
-    }
-
-    @Test
-    fun `a send whose time ends before it begins leaves the worker its place`() = runTest {
-        val timeout = 20.milliseconds
-        val made = atomic(0)
-        val isReached = CompletableDeferred<Unit>()
-        val goOn = CompletableDeferred<Unit>()
-        val remote = SendRecorder(
-            onFailure = SinkFailure.Retry(1.milliseconds),
-            gather = Duration.ZERO,
-            timeout = timeout,
-        ) { _, _ ->
-            val _ = isReached.complete(Unit)
-            withContext(NonCancellable) { goOn.await() }
-            null
-        }
-        val test = RunnerUnderTest(
-            remote.sink,
-            dispatchers = {
-                val _ = made.incrementAndGet()
-                LateDispatcher(late = timeout * 5)
-            },
-        )
-
-        test.log("1")
-        eventually { isReached.isCompleted }
-        // Would have another worker take over if the one that sends were taken for lost.
-        test.log("2")
-
-        assertFalse(becomesTrue(timeout = moment) { remote.sent.size > 1 }, "two sends at once")
-        assertEquals(SinkError.Dropped(SendTimedOut(timeout)), test.health.lastError)
-        val _ = goOn.complete(Unit)
-        eventually { remote.landed == listOf("1", "2") }
-        assertEquals(listOf(listOf("1"), listOf("2")), remote.sentMessages)
-        assertEquals(1, made.value)
         assertEquals(1, test.health.failures)
     }
 }
