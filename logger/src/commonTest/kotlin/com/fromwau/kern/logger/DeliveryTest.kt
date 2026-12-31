@@ -47,15 +47,13 @@ class DeliveryTest {
     }
 
     @Test
-    fun `what a config found no room for as it ended is done later and once`() {
-        val delivery = delivery()
-        var tries = 0
+    fun `a config that found no room for something as it ended has ended and notes that`() {
+        val behind = Behind()
+        val delivery = Delivery(LoggerConfig(emptyList()), emptyList(), behind)
 
-        delivery.retire(TimeSource.Monotonic.markNow()) { if (++tries == 1) error("no room") }
+        delivery.retire(later) { error("no room") }
 
-        assertEquals(true to true, delivery.ended.isCompleted to delivery.isUnfinished)
-        repeat(2) { delivery.finish() }
-        assertEquals(2 to false, tries to delivery.isUnfinished)
+        assertEquals(true to true, delivery.ended.isCompleted to behind.isAny)
     }
 
     @Test

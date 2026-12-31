@@ -14,16 +14,10 @@ internal expect inline val Throwable.isNoRoom: Boolean
 /** Whether this is a [Result.Error], found without a call: on JS `is` makes one. */
 internal expect inline val Result<*, *>.isErrorWithoutCall: Boolean
 
-// Measured, as an engine compiles this to far smaller frames than what it makes room for: 100 were too few in Firefox,
-// and 600 in Node.js for a write that runs out of stack halfway before the engine has compiled what notes that.
-private const val STEP_FRAMES = 800
-
 /**
- * Throws the engine's error where the stack has too little room for a call into a sink and what the logger notes of it.
- * To be called before such a call begins, as nothing tells afterwards whether the sink got to do any of it.
+ * Throws the engine's error on JS and Wasm where the stack has too little room for a call into a sink and what the
+ * logger notes of it. To be called before anything changes, as on Wasm a full stack runs no `catch`, and nothing tells
+ * afterwards how far a call got. Does nothing on the other platforms: a native program ends on a full stack, and on the
+ * JVM the size of a frame differs too much between interpreted and compiled code for a check to say anything.
  */
-internal fun requireStackRoom() {
-    val _ = descend(STEP_FRAMES)
-}
-
-private fun descend(frames: Int): Int = if (frames == 0) 0 else descend(frames - 1) + 1
+internal expect fun requireStackRoom()

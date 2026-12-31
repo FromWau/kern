@@ -1,6 +1,7 @@
 package com.fromwau.kern.logger
 
 import kotlin.concurrent.Volatile
+import kotlin.jvm.JvmField
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
@@ -11,22 +12,29 @@ import kotlinx.coroutines.launch
  * gets the entries of the log calls still under way and then ends.
  *
  * @param lock the logger's. It guards the list, and no code of the app's runs under it.
- * @param noteBehind is told that one of them lacks a task that could not be started, for [catchUp] to be called.
+ * @param behind notes that something found no room, for [catchUp] to be called.
  */
 internal class RemovedSinks(
     private val lock: Lock,
     private val scope: CoroutineScope,
-    private val noteBehind: () -> Unit,
+    private val behind: Behind,
 ) {
     // Removed sinks that may still call their sink, or hold lines at Node.js, oldest removal first.
     private var retiring = emptyList<InstalledSink>()
+
+    // The changes whose removed sinks were not all told of it yet, as a log call may still send to them, oldest first.
+    private var changes = emptyList<Change>()
 
     /** Those that may still call their sink, oldest removal first, and any that is over since [forgetOver]. */
     val all: List<InstalledSink>
         get() = lock.withLock { retiring }
 
-    /** Takes in [removed]. Changes nothing where it throws. */
-    fun add(removed: List<InstalledSink>) = lock.withLock { retiring = retiring.filterNot { it.isOver } + removed }
+    /** Takes in [change], for [retire] to be called next. Changes nothing where it throws. */
+    fun add(change: Change) = lock.withLock {
+        val following = changes.filterNot { it.isDone } + change
+        retiring = retiring.filterNot { it.isOver } + change.removed
+        changes = following
+    }
 
     /** Whether a handle removed before may still call [sink], which allows only one call at a time. */
     fun isInUse(sink: LogSink): Boolean = lock.withLock { retiring.any { it.sink === sink && !it.isOver } }
@@ -34,32 +42,38 @@ internal class RemovedSinks(
     /** Lets go of those that are over. */
     fun forgetOver() = lock.withLock { retiring = retiring.filterNot { it.isOver } }
 
-    /** Starts the tasks there was no room for. Returns whether one still lacks its own. */
-    fun catchUp(): Boolean {
-        val behind = all.filter { it.runner.isBehind }
-        behind.forEach { it.runner.catchUp() }
-        return behind.any { it.runner.isBehind }
+    /** Does all again that may have found no room. */
+    fun catchUp() {
+        lock.withLock { changes.filterNot { it.isDone }.also { changes = it } }.forEach(::retire)
+        all.forEach { sink ->
+            if (sink.runner.isBehind) {
+                sink.runner.catchUp()
+                if (sink.runner.isBehind) behind.isAny = true
+            }
+        }
     }
 
-    /** Has the config that [change] replaced end, and its removed sinks with it. False where there is no room. */
-    fun retire(change: Change): Boolean {
-        if (change.isRetired) return true
-        orWithoutRoom(
-            call = {
-                val replaced = change.replaced
-                change.removed.forEach { it.markRemoved() }
-                replaced.retire(change.endBy) {
-                    change.removed.forEach { it.remove(change.removedAt) }
-                    if (change.removed.any { it.runner.isBehind }) noteBehind()
-                }
-                replaced.finish()
-                if (replaced.isFirstOfWaiting || replaced.isUnfinished) endLater(replaced)
-                change.isRetired = !replaced.isUnfinished
-            },
-            failed = {},
-        )
-        return change.isRetired
-    }
+    /** Has the config that [change] replaced end, and its removed sinks with it. To do it again changes nothing. */
+    fun retire(change: Change) = orWithoutRoom(
+        call = {
+            val replaced = change.replaced
+            change.removed.forEach { it.markRemoved() }
+            // One that has ended runs this no more, and may have had no room for it then.
+            if (replaced.ended.isCompleted) endSinksOf(change) else replaced.retire(change.endBy) { endSinksOf(change) }
+            if (replaced.isFirstOfWaiting) endLater(replaced)
+        },
+        failed = { behind.isAny = true },
+    )
+
+    private fun endSinksOf(change: Change) = orWithoutRoom(
+        call = {
+            change.removed.forEach {
+                it.remove(change.removedAt)
+                if (it.runner.isBehind) behind.isAny = true
+            }
+        },
+        failed = { behind.isAny = true },
+    )
 
     /** That a config took the place of [replaced], and [removed] are the sinks it does not have. */
     class Change(
@@ -70,9 +84,9 @@ internal class RemovedSinks(
         val removedAt = TimeSource.Monotonic.markNow()
         val endBy = removedAt + (removed.minOfOrNull { it.terms.retireTimeout } ?: retireTimeout)
 
-        /** Whether the end of [replaced] is certain. */
-        @Volatile
-        var isRetired = false
+        /** Whether [replaced] has ended and each of [removed] knows of its removal. */
+        val isDone: Boolean
+            get() = replaced.ended.isCompleted && removed.all { it.runner.isRemoved }
     }
 
     /**
@@ -88,7 +102,6 @@ internal class RemovedSinks(
                     val by = list.endBy ?: return@launch
                     waitInTask(list.ended, by)
                     list.end()
-                    list.finish()
                     list = list.next
                 }
             }
@@ -96,4 +109,14 @@ internal class RemovedSinks(
             first.end()
         }
     }
+}
+
+/**
+ * Whether something that a change of a logger's config or the removal of a sink asks for may have found no room, until
+ * all of it is done again. A field that others write directly, as there may be no room for a call.
+ */
+internal class Behind {
+    @JvmField
+    @Volatile
+    var isAny = false
 }

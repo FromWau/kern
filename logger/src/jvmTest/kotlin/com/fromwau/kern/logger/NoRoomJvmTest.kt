@@ -461,14 +461,16 @@ internal object RemovalNoRoomProgram {
 internal object ConfigureNoRoomProgram {
     private const val LOGGERS = 200
 
-    private val noSinks = LoggerConfig(emptyList())
+    // Stays, as only a sink that takes a log call has that call make up for what found no room.
+    private val kept = LogSink("kept") { _, _ -> Ok(Unit) }
+    private val onlyKept = LoggerConfig(listOf(ConfiguredSink(kept)))
 
     @JvmField
-    val removeAll: (LoggerConfig) -> LoggerConfig = { noSinks }
+    val removeOther: (LoggerConfig) -> LoggerConfig = { onlyKept }
 
     @JvmField
     val all = Array(LOGGERS + 1) {
-        Logger().also { it.configure { LoggerConfig(listOf(ConfiguredSink(Recorder()))) }.assertSuccess() }
+        Logger().also { it.configure { LoggerConfig(listOf(ConfiguredSink(Recorder()), ConfiguredSink(kept))) }.assertSuccess() }
     }
 
     @JvmField
@@ -482,24 +484,24 @@ internal object ConfigureNoRoomProgram {
 
     @JvmStatic
     fun main(args: Array<String>) {
-        val handles = all.map { it.sinks.value.single() }
+        val handles = all.map { it.sinks.value.first() }
         // Loads what the full stack would break for good.
-        all.last().configure(removeAll).assertSuccess()
+        all.last().configure(removeOther).assertSuccess()
         onFullStack(innermost = LOGGERS) {
             if (next == LOGGERS) return@onFullStack
             val index = next++
             try {
-                answers[index] = all[index].configure(removeAll)
+                answers[index] = all[index].configure(removeOther)
             } catch (e: StackOverflowError) {
                 overflows.all[overflows.count++] = e
             }
         }
-        val applied = (0..<next).filter { all[it].inForce.sinks.isEmpty() }
+        val applied = (0..<next).filter { all[it].inForce.sinks.size == 1 }
         val told = (0..<next).filter { answers[it] == Ok(Unit) }
         val refused = answers.count { it == Err(ConfigError.NoRoom) }
-        applied.forEach { val _ = all[it].flush(5.seconds) }
+        applied.forEach { if (it % 2 == 0) all[it].flush(5.seconds) else all[it].tag("app").i { "after" } }
         val end = System.nanoTime() + 10.seconds.inWholeNanoseconds
-        fun stuck() = applied.count { handles[it].state.value !is SinkState.Done || all[it].sinks.value.isNotEmpty() }
+        fun stuck() = applied.count { handles[it].state.value !is SinkState.Done || all[it].sinks.value.size != 1 }
         while (System.nanoTime() < end && stuck() > 0) Thread.sleep(10)
         val wrong = when {
             applied != told -> "${applied.size} applied, ${told.size} said so"

@@ -27,9 +27,9 @@ internal class ScopeFailures {
 
     /**
      * [recorder]'s sink, whose sends with these [numbers] fail as the library makes the [scope] of that number: the
-     * first is that of the send's time, and the second, that of the sink's code, loses the send.
+     * first is that of the send's time.
      */
-    fun losing(recorder: SendRecorder, vararg numbers: Int, scope: Int = 2): LogSink {
+    fun losing(recorder: SendRecorder, vararg numbers: Int, scope: Int = 1): LogSink {
         val sink = recorder.sink as SuspendingSink
         return object : SuspendingSink by sink {
             private var reads = 0

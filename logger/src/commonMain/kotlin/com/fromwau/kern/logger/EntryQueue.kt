@@ -76,20 +76,21 @@ internal fun SinkError?.answerTo(entries: List<LogEntry>): SinkError? {
 
 /** What became of a log call's offer. */
 internal sealed interface Offered {
-    sealed interface Outcome : Offered {
-        data object Queued : Outcome
+    /** An enum, so that all of these are loaded by the first log call: one first needed on a full heap stays broken. */
+    enum class Outcome : Offered {
+        Queued,
 
         /** Queued, and the worker waits for this one or for as many as there are now, so it must be woken. */
-        data object ForIdleWorker : Outcome
+        ForIdleWorker,
 
         /** An entry was dropped: this one, or one that made room for it. */
-        data object Dropped : Outcome
+        Dropped,
 
         /** [Dropped] for want of room, the first since [EntryQueue.takeDropped]. */
-        data object DroppedFirst : Outcome
+        DroppedFirst,
 
         /** This entry was dropped because the queue has ended. */
-        data object DroppedAtEnd : Outcome
+        DroppedAtEnd,
     }
 
     /** In line for room, which [EntryQueue.awaitRoom] waits for. */
@@ -163,9 +164,9 @@ internal class EntryQueue(
     // find the stack full.
     private var isUnlinking = false
 
-    // How many must wait for an offer to wake the worker: one once it found none, a batch while it gathers one,
-    // twice as many each time it was asked to wake and has taken none, and zero while it runs.
-    private var wakesAt = 0
+    // How many must wait for an offer to wake the worker: one before it first runs and once it found none, a batch
+    // while it gathers one, twice as many each time it was asked to wake and has taken none, and zero while it runs.
+    private var wakesAt = 1
     private var isEnded = false
 
     // Log calls waiting for room under DropPolicy.Wait. Room is handed to the first of them as it appears, so while

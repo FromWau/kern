@@ -13,6 +13,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
@@ -282,5 +283,31 @@ class SinkRunnerThreadedTest {
         assertEquals(mapOf(DropCause.CLOSED to 1L), test.health.droppedBy)
         assertEquals(Err(SinkError.TimedOut(2)), close?.await())
         release.open()
+    }
+
+    @Test
+    fun `a log call that comes as a worker dies before it got anywhere is not forgotten`() = runBlocking {
+        repeat(50) {
+            val isFull = atomic(true)
+            val host = HostRecorder(onStep = { if (isFull.value) error("died") })
+            // A write that fails is news, and to tell of that is what the next worker dies in as it begins.
+            val sink = Recorder(
+                onFailure = SinkFailure.Drop(Duration.ZERO),
+                capacity = 100_000,
+                onWrite = { if (isFull.value) error("full") },
+            )
+            val test = RunnerUnderTest(sink, host = host)
+            val loggers = List(4) { launch(Dispatchers.IO) { repeat(5_000) { test.log("meanwhile") } } }
+            loggers.joinAll()
+            isFull.value = false
+
+            test.log("last")
+
+            // A worker that dies only after that leaves the entry to the next call.
+            eventually {
+                test.log("later")
+                "last" in sink.messages
+            }
+        }
     }
 }

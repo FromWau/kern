@@ -25,7 +25,7 @@ internal fun reportToStandardErrorOrDrop(message: String) {
  */
 internal expect fun sinkDispatcher(): CoroutineDispatcher
 
-/** A task that a [sinkDispatcher] tells when the thread running it ended, with none of its `catch` blocks run. */
+/** A task that a [sinkDispatcher] tells when it ended with none of its `catch` blocks run, or may never run. */
 internal interface WatchedTask : Runnable {
     fun died()
 }

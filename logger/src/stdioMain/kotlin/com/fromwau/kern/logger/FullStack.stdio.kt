@@ -10,3 +10,5 @@ internal actual inline fun <T> orWithoutRoom(call: () -> T, failed: (Throwable) 
 
 internal actual inline val Result<*, *>.isErrorWithoutCall: Boolean
     get() = this is Result.Error
+
+internal actual fun requireStackRoom() = Unit
