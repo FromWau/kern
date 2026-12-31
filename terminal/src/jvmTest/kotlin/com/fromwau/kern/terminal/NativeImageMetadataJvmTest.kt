@@ -2,6 +2,7 @@ package com.fromwau.kern.terminal
 
 import com.fromwau.kern.test.support.DowncallEntry
 import com.fromwau.kern.test.support.ReflectedMember
+import com.fromwau.kern.test.support.classesHolding
 import com.fromwau.kern.test.support.nativeImageMetadata
 import com.fromwau.kern.test.support.nativeImageMetadataOrNull
 import com.fromwau.kern.test.support.reflectionEntries
@@ -21,5 +22,12 @@ class NativeImageMetadataJvmTest {
         val text = assertNotNull(nativeImageMetadataOrNull("terminal-jvm"), "terminal ships no native image metadata")
 
         assertEquals(nativeImageMetadata(listOf(isatty), reflection = reflectionEntries(members)), text)
+    }
+
+    @Test
+    fun `only the two enums and their helpers look up a class by name`() {
+        val looking = classesHolding("forName", known = ForeignMethod::class.java)
+
+        assertEquals(listOf("ForeignNamesKt.class"), looking, "a class looked up elsewhere is missing from the metadata")
     }
 }

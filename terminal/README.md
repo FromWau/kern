@@ -62,6 +62,9 @@ dependencies {
 - Everything is in the package `com.fromwau.kern.terminal`. The snippets below start from
   `import com.fromwau.kern.terminal.*`.
 - Needs what [every kern module needs](../README.md#requirements).
+- On a Mac the JVM asks the C library whether a stream is a terminal, which needs JDK 22 or newer and
+  `--enable-native-access=ALL-UNNAMED`. In a GraalVM Native Image, GraalVM 25 or newer, pass that flag to `native-image`;
+  the jar carries the metadata for the call. Linux needs neither, as `/proc` answers.
 
 ## Writing
 
