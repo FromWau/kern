@@ -157,7 +157,8 @@ logger for good; the fix is committed there (`TurnDispatcher`, `SinkRunner.stepH
 - [ ] `socket`: `serve` ends at the descriptor limit. Wait and accept again; or keep; or a callback.
 - [ ] `socket`: `readToEnd` after an own close answers `Closed`; or the bytes so far, as now.
 - [ ] `dirs` on Node: `accountHome()` from the account database on POSIX; or `$HOME`, as now.
-- [ ] `env`: Native Image metadata adds 2.4 MB to every image. Keep; or try a condition; or macOS only.
+- [ ] `env`: Native Image metadata adds 2.4 MB to every image (klap: 12.1 to 14.5). Keep; or try a `typeReached`
+      condition (not tried); or macOS only.
 - [ ] `env`: a refusing `SecurityManager` is `Refused(Denied)`; or a throw, as now.
 - [ ] `terminal`: the Windows console mode is not put back at exit. Document; or restore.
 - [ ] `logger-file`: a torn last line of an earlier run swallows the first new entry. Document; or check; or lock.
@@ -248,9 +249,16 @@ All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer
       then the full `jvmTest` of those modules and `fs`, as every C binding in three of them moved.
 - [ ] Write one small program for each module and run it as an image, with and without the metadata (commands
       and cases at the end of `handoff/audit-2026-12-30/ledger.md`).
-- [ ] Read how klap checks images (`.superpowers/specs/2026-12-30-236-graalvm-for-kern.md` in klap's repository) before
-      writing the programs. Tell klap once a publish has the metadata in the `fs` jar: it then drops its stand-in.
-- [ ] `env`: an image started in a deleted folder may throw a plain `java.lang.Error` from the first use of java.nio.
+- [x] Read how klap checks images (`.superpowers/specs/2026-12-30-236-graalvm-for-kern.md` in klap's repository). Asked
+      again on 2026-12-31: copy `example/graal-image` (image and JVM compared byte for byte), with one small program for
+      each module that calls every C function, error paths too. The tracing agent alone is not enough: it records only
+      what ran. klap has no plan for `exec` or `socket`, so their programs are kern's own to write.
+- [ ] Tell klap once a publish has the metadata in the `fs` jar: it then drops its stand-in and runs its check on kern's.
+      It keeps `--enable-native-access=ALL-UNNAMED`, which stays the app's to pass.
+- [ ] `env`: without metadata an image in a deleted folder throws `java.lang.Error: Properties init` uncaught, with it
+      the answer is `Deleted` (klap ran both). A call that is not registered is a `LinkageError` since GraalVM 25, which
+      the `catch (_: ReflectiveOperationException)` in `ForeignGetcwd.kt:21` misses. On macOS this is the main path; no
+      image was run there.
 - [ ] The owner: a function missing from the image's metadata is a case of its own, decided once in `host` (pick); or
       `NativeAccessDenied`; or left, in which case `exec` and `socket` let a `LinkageError` escape.
 
@@ -1008,12 +1016,12 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
     Kotlin/Native already, so this is for JVM apps that use its library.
   - `env` and `terminal` first, as every klap app depends on them (klap's todo item 236). `env` calls `getcwd` only
     where `/proc` does not answer, and by reflection (`ForeignGetcwd.kt`), so it needs `reflection` entries too.
-    `terminal` calls no C on the JVM yet (step 7 adds it) but looks up `Console.isTerminal` by reflection. By reading:
-    where an image lacks that entry, a redirected stream could count as a terminal (`Platform.jvm.kt`). `host` does
-    neither.
+    `terminal` needs no entry for `Console.isTerminal`: its arguments are constant, so the image finds it as it is built
+    (klap, 8 cases in a pty equal to the JVM, 0.7.0). Its `isatty` fallback came later and looks classes up by computed
+    names (`StreamProbes.kt`), which does fail in an image, so it needs its entries. `host` does neither.
   - **klap tried it** (2026-12-28, kern 0.7.0, Linux x64, GraalVM CE 25.6.5.1; not rerun here). Report in the klap
-    repository: `.superpowers/specs/2026-12-28-236-graalvm-native-image.md`; metadata to start from on its local branch
-    `graal/236`, `example/graal-probe/metadata/`.
+    repository: `.superpowers/specs/2026-12-28-236-graalvm-native-image.md`; the probe and its metadata (`env` complete, `fs`
+    outdated) in `.superpowers/specs/2026-12-28-graal-probe-metadata/example/graal-probe/` there.
     - [ ] `fs`: every call fails in an image, since its C calls are not registered. With `foreign.downcalls` in a
       `reachability-metadata.json` in the jar a file read works, and its `errno` errors too. That took 14 descriptors; the
       other calls are not recorded.
