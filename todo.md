@@ -244,7 +244,7 @@ All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer
 - [ ] `fs-walk`: watch the new test on excluded names in macOS CI, as `realpath` may answer a file with a trailing
       slash.
 
-### Native Image (`audit/native-image` merged but for `terminal`)
+### Native Image (`audit/native-image` merged)
 
 - [x] Compiled and tested (2026-12-31): 3,019 JVM tests of `exec`, `socket`, `fs-coroutines`, `terminal`, `fs` and `ffm`
       green, then a review of every binding against `dev`, which found none changed.
@@ -1069,10 +1069,9 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
       program and a timeout; listen, connect, write, read and `pair`; a watched text and a lock. Without the metadata
       the first two end with `MissingForeignRegistrationError`, and the third answers `NativeAccessDenied`. arm64 and
       static images not run. The programs are not in the repository.
-    - [ ] `terminal` 1 (`audit/native-image`, 77dc7d38): works in an image, `isatty` as on the JVM in a terminal and with
-      piped streams, but takes a small image from 6.4 to 13 MB. Without it `isatty` answers null, and Linux still
-      knows by `/proc`. To decide by the owner, once measured beside `fs`. Its README lacks the flag for an image, and
-      its test does not see a `Class.forName` outside the two enums.
+    - [x] `terminal` 1 (merged 2026-12-31): in an image `isatty` answers as on the JVM, in a terminal and with piped streams;
+      without it null, and Linux still knows by `/proc`. An image of `terminal` alone grows from 6.7 to 12.7 MB, one that
+      uses `fs` too not at all (14.0 MB). A Mac image, where it matters, is not run.
     - [ ] `env` 2, bound by reflection, need `reflection` entries too. `fs` starts
       relative paths from `env`'s working directory, so a macOS image of an `fs` user meets `env`'s gap (it falls
       back to `user.dir`; with `--exact-reachability-metadata` a missing entry may come as an uncaught `Error`).
