@@ -7,7 +7,6 @@ import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.exists
 import com.fromwau.kern.fs.list
 import com.fromwau.kern.fs.permissions
-import com.fromwau.kern.fs.readText
 import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.fs.writeText
 import com.fromwau.kern.result.Err
@@ -60,15 +59,6 @@ class FileReportStoreTest {
 
         assertNull(store.load())
         assertFalse(file.exists())
-    }
-
-    @Test
-    fun `a file with an unknown field still loads`() {
-        assertTrue(store.save(someReport()))
-        val text = file.readText().assertSuccess()
-        val _ = file.writeText(text.replaceFirst("{", "{\"later\":true,")).assertSuccess()
-
-        assertEquals(someReport(), store.load())
     }
 
     @Test

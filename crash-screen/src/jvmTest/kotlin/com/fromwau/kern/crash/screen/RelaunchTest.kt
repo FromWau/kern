@@ -137,39 +137,42 @@ class RelaunchTest {
 
     @Test
     fun `waiting ends when the replaced process does`() {
-        val child = ProcessBuilder(sleepCommand("1000")).start()
-        try {
+        withSleepingChild("1000") { child ->
             val text = ReplacedProcess.of(child.toHandle()).toText()
             val waited = measureTime { awaitReplacedProcess(text, limit = 30.seconds) }
             // Not child.isAlive, which Java clears a moment after the system has let go of the process.
             assertFalse(ProcessHandle.of(child.pid()).isPresent, "still there after $waited")
             assertTrue(waited < 25.seconds, "waited $waited")
-        } finally {
-            val _ = child.destroyForcibly()
         }
     }
 
     @Test
     fun `waiting gives up on a process that stays`() {
-        val child = ProcessBuilder(sleepCommand("60000")).start()
-        try {
+        withSleepingChild("60000") { child ->
             val text = ReplacedProcess.of(child.toHandle()).toText()
             val waited = measureTime { awaitReplacedProcess(text, limit = 300.milliseconds) }
             assertTrue(child.isAlive)
             assertTrue(waited >= 300.milliseconds, "waited only $waited")
-        } finally {
-            val _ = child.destroyForcibly()
         }
     }
 
     @Test
     fun `a process that got the same number later is not waited for`() {
-        val child = ProcessBuilder(sleepCommand("60000")).start()
-        try {
+        withSleepingChild("60000") { child ->
             val own = ReplacedProcess.of(child.toHandle())
             val earlier = own.copy(startedAt = checkNotNull(own.startedAt) - 3_600_000)
             val waited = measureTime { awaitReplacedProcess(earlier.toText(), limit = 30.seconds) }
             assertTrue(waited < 15.seconds, "waited $waited")
+        }
+    }
+
+    private fun withSleepingChild(
+        millis: String,
+        block: (Process) -> Unit,
+    ) {
+        val child = ProcessBuilder(sleepCommand(millis)).start()
+        try {
+            block(child)
         } finally {
             val _ = child.destroyForcibly()
         }

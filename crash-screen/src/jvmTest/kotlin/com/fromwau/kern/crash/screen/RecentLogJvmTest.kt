@@ -1,15 +1,10 @@
 package com.fromwau.kern.crash.screen
 
-import com.fromwau.kern.logger.LogEntry
-import com.fromwau.kern.logger.LogLevel
-import com.fromwau.kern.logger.SinkConfig
-import com.fromwau.kern.result.assertSuccess
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
-import kotlin.time.Instant
 
 class RecentLogJvmTest {
     @Test
@@ -42,10 +37,7 @@ class RecentLogJvmTest {
 
     private fun RecentLog.writers(): List<Thread> = List(WRITERS) { writer ->
         thread {
-            repeat(LINES) { line ->
-                val entry = LogEntry(Instant.fromEpochSeconds(0), "app", LogLevel.INFO, "$writer.$line")
-                write(entry, SinkConfig()).assertSuccess()
-            }
+            repeat(LINES) { line -> log(infoEntry("$writer.$line")) }
         }
     }
 

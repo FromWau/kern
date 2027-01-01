@@ -2,7 +2,6 @@ package com.fromwau.kern.crash.screen
 
 import com.fromwau.kern.fs.deleteRecursively
 import com.fromwau.kern.fs.test.scratchDir
-import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.Log
 import com.fromwau.kern.logger.LogSink
 import com.fromwau.kern.path.Path
@@ -76,16 +75,12 @@ class RecordCrashJvmTest {
             recorded.set(someApp().recordCrash(store, thrown))
             Ok(Unit)
         }
-        Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(crashing)) }.assertSuccess()
-        try {
+        withSink(crashing) {
             Log.tag("test").e { "crash" }
             val _ = Log.flush(JOIN_MILLIS.milliseconds)
 
             assertTrue(assertNotNull(recorded.get()).isSaved)
             assertEquals("no track", store.load()?.message)
-        } finally {
-            Log.configure { config -> config.copy(sinks = config.sinks.filter { it.sink !== crashing }) }
-                .assertSuccess()
         }
     }
 
@@ -109,19 +104,18 @@ class RecordCrashJvmTest {
             release.await()
             Ok(Unit)
         }
-        Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(hanging)) }.assertSuccess()
-        try {
-            Log.tag("test").e { "stuck" }
-            assertTrue(writing.await(JOIN_MILLIS, TimeUnit.MILLISECONDS))
+        withSink(hanging) {
+            try {
+                Log.tag("test").e { "stuck" }
+                assertTrue(writing.await(JOIN_MILLIS, TimeUnit.MILLISECONDS))
 
-            val took = measureTime { assertTrue(someApp().recordCrash(store, thrown).isSaved) }
+                val took = measureTime { assertTrue(someApp().recordCrash(store, thrown).isSaved) }
 
-            assertTrue(took < 3.seconds, "took $took")
-            assertEquals("no track", store.load()?.message)
-        } finally {
-            release.countDown()
-            Log.configure { config -> config.copy(sinks = config.sinks.filter { it.sink !== hanging }) }
-                .assertSuccess()
+                assertTrue(took < 3.seconds, "took $took")
+                assertEquals("no track", store.load()?.message)
+            } finally {
+                release.countDown()
+            }
         }
     }
 
