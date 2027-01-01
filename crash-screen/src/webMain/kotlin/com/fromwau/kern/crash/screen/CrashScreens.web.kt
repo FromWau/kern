@@ -53,13 +53,15 @@ internal class PageCrashes(
         val app = app ?: return
         // A second load could loop, and what follows a crash is often only its consequence, so the first report stays.
         if (store.load() != null) return
-        val report = app.reportOf(
-            type = textOrNull(error, "name")?.removePrefix("kotlin.") ?: "Error",
-            message = textOrNull(error, "message"),
-            where = null,
-            trace = textOrNull(error, "stack").orEmpty(),
-        )
-        if (recordCrash(store, report)) reload()
+        val crash = recordCrash(store) {
+            app.reportOf(
+                type = textOrNull(error, "name")?.removePrefix("kotlin.") ?: "Error",
+                message = textOrNull(error, "message"),
+                where = null,
+                trace = textOrNull(error, "stack").orEmpty(),
+            )
+        }
+        if (crash.isSaved) reload()
     }
 }
 
