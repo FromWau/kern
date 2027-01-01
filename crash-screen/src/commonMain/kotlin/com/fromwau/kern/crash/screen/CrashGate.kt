@@ -32,13 +32,13 @@ public fun CrashGate(content: @Composable () -> Unit) {
         if (report == null) {
             content()
         } else {
-            WhileShowingReport {
+            WhileShowingReport { onDone ->
                 SavedReportScreen(
                     report = report,
                     onContinue = {
                         store?.clear()
                         // Before the app composes, whose crash is one to save again.
-                        Installed.isShowingReport = false
+                        onDone()
                         waiting = null
                     },
                 )
@@ -47,24 +47,33 @@ public fun CrashGate(content: @Composable () -> Unit) {
     }
 }
 
-/** Shows [content] with [Installed.isShowingReport] set, its first composition included. */
+/**
+ * Shows [content] with [Installed.isShowingReport] set, its first composition included, until it leaves or calls the
+ * function it is given.
+ */
 @Composable
-internal fun WhileShowingReport(content: @Composable () -> Unit) {
-    val _ = remember { ShowingMark() }
-    content()
+internal fun WhileShowingReport(content: @Composable (onDone: () -> Unit) -> Unit) {
+    val mark = remember { ShowingMark() }
+    content(mark::close)
 }
 
-/** Sets [Installed.isShowingReport] as it is made, since an effect would run only after a composition that worked. */
+/** Counts as an open gate from the moment it is made, since an effect would run only after a composition that worked. */
 private class ShowingMark : RememberObserver {
+    private var isOpen = true
+
     init {
-        Installed.isShowingReport = true
+        Installed.gateOpened()
+    }
+
+    fun close() {
+        if (!isOpen) return
+        isOpen = false
+        Installed.gateClosed()
     }
 
     override fun onRemembered() = Unit
 
-    override fun onForgotten() {
-        Installed.isShowingReport = false
-    }
+    override fun onForgotten() = close()
 
     // The composition threw, and the crash handler, which comes next, is to see what was showing.
     override fun onAbandoned() = Unit

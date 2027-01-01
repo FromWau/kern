@@ -34,11 +34,17 @@ internal class CrashHandler(
             isHandled.countDown()
         }
         if (previous != null) {
-            previous.uncaughtException(thread, thrown)
-        } else {
-            Process.killProcess(Process.myPid())
-            exitProcess(CRASHED)
+            try {
+                previous.uncaughtException(thread, thrown)
+                return
+            } catch (e: Throwable) {
+                // Android ignores it, and the app's next start could land in this process, its main thread dead.
+                complain("the crash handler that was there before failed", e)
+                complain("the crash it was given", thrown)
+            }
         }
+        Process.killProcess(Process.myPid())
+        exitProcess(CRASHED)
     }
 
     private fun saveAndShow(thrown: Throwable) {
