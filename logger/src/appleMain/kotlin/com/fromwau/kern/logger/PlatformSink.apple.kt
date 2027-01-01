@@ -1,20 +1,14 @@
-@file:OptIn(ExperimentalForeignApi::class)
-
 package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Ok
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.ptr
 import platform.Foundation.NSBundle
 import platform.darwin.OS_LOG_TYPE_DEBUG
 import platform.darwin.OS_LOG_TYPE_DEFAULT
 import platform.darwin.OS_LOG_TYPE_ERROR
 import platform.darwin.OS_LOG_TYPE_FAULT
 import platform.darwin.OS_LOG_TYPE_INFO
-import platform.darwin.__dso_handle
-import platform.darwin._os_log_internal
 import platform.darwin.os_log_create
 import platform.darwin.os_log_t
 import platform.darwin.os_log_type_t
@@ -35,7 +29,7 @@ internal actual fun platformWriter(): EntryWriter = bundleIdentifier?.let(::unif
 internal fun unifiedLogWriter(subsystem: String): EntryWriter = EntryWriter { entry, _ ->
     val log = logFor(subsystem, entry.tag)
     writeInPieces(entry.body(), MAX_TEXT_BYTES) { piece ->
-        _os_log_internal(__dso_handle.ptr, log, entry.level.osLogType, "%{public}s", piece)
+        writePublic(log, entry.level.osLogType, piece)
     }
     Ok(Unit)
 }

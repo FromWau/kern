@@ -1,0 +1,10 @@
+package = com.fromwau.kern.logger.oslog
+---
+#include <os/log.h>
+#include <stdint.h>
+
+// os_log keeps the address of its format, not the text, so the format has to be a constant in the program's file: one
+// that Kotlin passes is in memory only, and the saved log shows "<compose failure>" in place of the line.
+static inline void kern_os_log_public(void *log, uint8_t type, const char *text) {
+    os_log_with_type((os_log_t) log, (os_log_type_t) type, "%{public}s", text);
+}
