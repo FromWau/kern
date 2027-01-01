@@ -215,7 +215,8 @@ internal object CrashingApp {
                 val _ = thread { error("boom") }
                 Thread.sleep(3_000)
                 isCrashWindowShown.await()
-                showApp(where)
+                // Without the gate, which would show the crash that was just saved and not the app.
+                application { Window(onCloseRequest = ::exitApplication, title = APP_WINDOW) { BasicText("echo") } }
             }
             ThrowIn.Nowhere -> {
                 check(Installed.store!!.save(app.reportOf(IllegalStateException("earlier"))))
@@ -264,7 +265,6 @@ internal object CrashingApp {
                     val _ = scope.launch { error("boom") }
                 }
             }
-            ThrowIn.SlowStart -> Unit
             else -> LaunchedEffect(Unit) {
                 note("app shown, saved ${Installed.store?.load()?.message}, report showing $isStillReport")
                 exit()
