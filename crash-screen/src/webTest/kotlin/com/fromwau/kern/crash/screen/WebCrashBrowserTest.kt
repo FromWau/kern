@@ -213,6 +213,23 @@ class WebCrashBrowserTest {
     }
 
     @Test
+    fun `a crash while a report is shown clears it and does not load the page again`() {
+        assertTrue(store.save(CrashReport("echo", "Error", "the shown one", null, "", emptyList())))
+        crashes.install(app("echo"), store)
+
+        Installed.isShowingReport = true
+        try {
+            val _ = dispatchError(page, newError("Error", "in the crash screen"))
+        } finally {
+            Installed.isShowingReport = false
+        }
+
+        assertNull(store.load())
+        assertEquals(1, saved.reports.size)
+        assertEquals(0, reloads)
+    }
+
+    @Test
     fun `an error that comes as both events gives one report`() {
         crashes.install(app("echo"), store)
         val error = newError("Error", "once")
