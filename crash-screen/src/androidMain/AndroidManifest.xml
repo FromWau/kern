@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- No taskAffinity: the screen takes over the app's task, so Quit leaves none of the app behind. -->
+        <!-- noHistory: a screen the user left closes, and CrashGate shows its report at the next start. -->
+        <activity
+            android:name="com.fromwau.kern.crash.screen.CrashActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:process=":crash"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+    </application>
+</manifest>
