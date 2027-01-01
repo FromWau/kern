@@ -598,6 +598,13 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       line is dropped, the next one with room works, the logger never hangs, its worker survives. The recovery code for
       exact counts goes. First a list of what can be deleted, for the owner to see, then the code. Other loggers, read
       in source: none counts these losses exactly; Log4j2 has one catch (`AbstractLogger.tryLogMessage`) and goes on.
+    - [x] **L6, decided by the owner (2027-01-01): every feature stays, the bugs get fixed.** No smaller logger, no move
+      to Kermit. Four independent reads came before it: kern is ahead for native command line tools, Kermit for phone
+      apps, Logback for JVM services.
+    - [ ] What holds the logger back, seen in source (2027-01-01). Bug: the Android sink gives logcat a long entry in one
+      piece, which logcat cuts off. Missing, for the owner to choose from: Crashlytics, use from Swift, stripped calls,
+      download size and minSdk 26 on phones; `FileSink` on the JVM without JDK 22 and on Windows, rolling by time,
+      compression, settings from a file, a hook that closes at exit, the caller's line on the JVM.
     - [ ] Left in `EntryQueue` where a full heap ends a step (found by reading, 2027-01-01; the first needs two such
       breaks, the others are older than L5):
       - `callers.remove` can leave a null head in the `ArrayDeque`, which `admitCallers` and `end` take for an empty line.
