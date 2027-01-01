@@ -114,7 +114,7 @@ internal object CrashingApp {
     private val facts = File(Setting.KERN_TEST_FACTS.read())
     private val app = CrashApp(AppId("com", "fromwau", "echo"), ownPackage = "com.fromwau.echo")
 
-    /** What fills the heap, held so that the heap stays full after the throw. */
+    /** What fills the heap, held so that the heap stays full from the throw until the crash window shows. */
     private val held = mutableListOf<ByteArray>()
 
     private val isCrashWindowShown = CountDownLatch(1)
@@ -154,6 +154,8 @@ internal object CrashingApp {
     }
 
     private fun pressWhenShown(shown: ShownWindow) {
+        // First, as all below needs memory, and without it nobody presses Quit.
+        held.clear()
         isCrashWindowShown.countDown()
         val press = Press.valueOf(Setting.KERN_TEST_PRESS.read())
         if (press == Press.Throw) {
@@ -166,26 +168,39 @@ internal object CrashingApp {
             return
         }
         thread(isDaemon = true) {
-            when (ThrowIn.valueOf(Setting.KERN_TEST_THROW.read())) {
-                ThrowIn.SlowStart -> showAppWindowAgain()
-                ThrowIn.Timer -> noteAnswers()
-                else -> Unit
+            try {
+                noteAndPress(press, shown)
+            } catch (failed: Throwable) {
+                // Nobody else closes the window, so the run would last until the test's limit.
+                shown.close()
+                throw failed
             }
-            // Long enough for a second window, or an end of the process, to show up.
-            Thread.sleep(1_000)
-            val titles = AwtWindow.getWindows().filter { it.isShowing }.map { it.title() }
-            note("windows $titles")
-            val saved = Installed.store?.load()
-            note("saved ${saved?.type} ${saved?.message}")
-            when (press) {
-                Press.Restart -> checkNotNull(shown.restart) { "no Restart" }.invoke()
-                Press.RestartWithoutArgumentFile -> {
-                    check(File(facts.parentFile, ARGUMENT_FILE).delete())
-                    checkNotNull(shown.restart) { "no Restart" }.invoke()
-                }
-                Press.DisposeWindows -> EventQueue.invokeAndWait { AwtWindow.getWindows().forEach { it.dispose() } }
-                else -> shown.close()
+        }
+    }
+
+    private fun noteAndPress(
+        press: Press,
+        shown: ShownWindow,
+    ) {
+        when (ThrowIn.valueOf(Setting.KERN_TEST_THROW.read())) {
+            ThrowIn.SlowStart -> showAppWindowAgain()
+            ThrowIn.Timer -> noteAnswers()
+            else -> Unit
+        }
+        // Long enough for a second window, or an end of the process, to show up.
+        Thread.sleep(1_000)
+        val titles = AwtWindow.getWindows().filter { it.isShowing }.map { it.title() }
+        note("windows $titles")
+        val saved = Installed.store?.load()
+        note("saved ${saved?.type} ${saved?.message}")
+        when (press) {
+            Press.Restart -> checkNotNull(shown.restart) { "no Restart" }.invoke()
+            Press.RestartWithoutArgumentFile -> {
+                check(File(facts.parentFile, ARGUMENT_FILE).delete())
+                checkNotNull(shown.restart) { "no Restart" }.invoke()
             }
+            Press.DisposeWindows -> EventQueue.invokeAndWait { AwtWindow.getWindows().forEach { it.dispose() } }
+            else -> shown.close()
         }
     }
 

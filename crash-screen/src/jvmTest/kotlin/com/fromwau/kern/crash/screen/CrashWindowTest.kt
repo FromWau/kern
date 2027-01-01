@@ -126,7 +126,7 @@ class CrashWindowTest {
     )
 
     @Test
-    fun `a heap that stays full saves the report and ends`() {
+    fun `a heap that stays full until the window shows saves the report and ends`() {
         val ended = run(ThrowIn.FullHeap, jvmArgs = listOf("-Xmx128m"))
         assertEquals(1, ended.code, "$facts\n${ended.output}")
         // Whether a window still fits in the heap is open, and only its Quit deletes the report.
