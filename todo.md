@@ -1058,10 +1058,9 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
   walk by path. Only made by a stand-in so far; no real permission setup is known that does it.
 
 - **Local publish, found 2026-12-28 while publishing for kotoml:**
-  - `-Pkern.linuxArm64Target=true` breaks `publishToMavenLocal`: "Circular dependency between the following tasks:
-    KlibCollectionDirTransform, :fs:commonizeCInterop". Shown by `--dry-run` per flag: the Apple and mingw flags are
-    fine, alone and together. CI only builds test binaries with that flag, so it never saw it. Until fixed, a local
-    publish has no linuxArm64 for fs, dirs, terminal and their test modules.
+  - [x] `-Pkern.linuxArm64Target=true` broke `publishToMavenLocal`, and with it `release.yml`: "Circular dependency",
+    `:fs:commonizeCInterop`. `fs`'s own tests had a cinterop for both Linux targets and use `fs-test`, which needs `fs`.
+    The helper is in `test-support` now (2027-01-01), and Linux CI repeats the dry run with every target on.
   - A publish without the opt-in flags rewrites the root `.module` of fs, dirs and terminal without the Apple and
     mingw variants, so a consumer that targets them stops resolving. The publish needs
     `-Pkern.appleTargets=true -Pkern.mingwTarget=true`; a plain `publishToMavenLocal` should say so or do it.

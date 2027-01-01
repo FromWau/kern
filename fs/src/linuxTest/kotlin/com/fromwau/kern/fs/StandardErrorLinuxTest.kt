@@ -2,7 +2,7 @@
 
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.fs.interrupts.kern_fs_start_interrupting
+import com.fromwau.kern.test.support.interrupts.kern_test_start_interrupting
 import com.fromwau.kern.test.support.runShell
 import com.fromwau.kern.test.support.shellQuoted
 import com.fromwau.kern.test.support.thisTestBinary
@@ -67,7 +67,7 @@ class StandardErrorLinuxTest {
     private fun runAsChild() {
         val mode = getenv(CHILD)?.toKString() ?: return
         if (mode != "read") fillStandardError()
-        if (mode == "interrupted") check(kern_fs_start_interrupting(SIGNAL_INTERVAL_NANOS) == 0)
+        if (mode == "interrupted") check(kern_test_start_interrupting(SIGNAL_INTERVAL_NANOS) == 0)
         printToStandardError(LONG_TEXT)
         exitProcess(EXIT_CODE)
     }

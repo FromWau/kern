@@ -63,6 +63,10 @@ jobs:
       - run: >-
           ./gradlew assemble checkTestNames compileCommonMainKotlinMetadata compileNativeMainKotlinMetadata
           --continue
+      # A circle between the tasks of a release shows only with every target on.
+      - run: >-
+          ./gradlew -Pkern.appleTargets=true -Pkern.mingwTarget=true -Pkern.linuxArm64Target=true
+          publishToMavenLocal --dry-run
       # Only a host other than a Mac compiles logger's stand-in for its C, src/appleElsewhere.
       - run: ./gradlew -Pkern.appleTargets=true :logger:compileKotlinMacosArm64 :logger:compileKotlinIosArm64
       - uses: actions/cache/save@v6

@@ -1,3 +1,6 @@
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.konan.target.Family
+
 plugins {
     id("kern-module")
 }
@@ -11,6 +14,13 @@ kotlin {
 
     // Every target of the modules whose tests use it.
     kernWebTargets()
+
+    // The EINTR tests' signal handler and the thread sending the signals, which have to be C: a Kotlin handler cannot
+    // run at any moment a signal lands. Not in fs, whose tests use fs-test: a cinterop of theirs for two Linux targets
+    // makes commonizeCInterop wait for itself, which fails every publish.
+    targets.withType<KotlinNativeTarget>()
+        .matching { it.konanTarget.family == Family.LINUX }
+        .configureEach { compilations.getByName("main").cinterops.create("interrupts") }
 
     sourceSets {
         // The helpers that run a POSIX shell.
