@@ -1,6 +1,7 @@
 # kern:crash-screen, design
 
-Status: 2027-01-01, checked by an independent reader, waiting for the owner's approval. Research: `handoff/crashlytics/research.md`.
+Status: 2027-01-01, checked by an independent reader, waiting for the owner's approval. Research:
+`handoff/crashlytics/research.md`.
 "Owner" marks what the owner decided, "call" what this design fills in.
 
 ## Intent
@@ -19,7 +20,8 @@ handles a crash today) and kortex, whose Linux-only `kortex-crash-window` is the
 ## Not goals
 
 - Sending reports anywhere. That is `logger-sentry`, and Crashlytics later.
-- Crashes before `install`, and crashes outside Kotlin: Swift, signals, native code, a process killed by the system. No hook sees them.
+- Crashes before `install`, and crashes outside Kotlin: Swift, signals, native code, a process killed by the system.
+No hook sees them.
 - Keeping an app running after a crash.
 - Web, in the first version (call). The screen would work there and no app needs it yet; a `todo.md` item.
 
@@ -56,7 +58,8 @@ val recentLog = RecentLog()
 Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(recentLog, SinkConfig(level = LogLevel.DEBUG))) }
 ```
 
-Setup that runs inside `CrashGate`, such as starting Koin, runs only after a saved report was shown. So an app that crashes
+Setup that runs inside `CrashGate`, such as starting Koin, runs only after a saved report was shown. So an app that
+crashes
 in its setup still shows its report at the next start, where setup before the gate would crash again first. The README
 recommends it, for iOS above all, where the gate is the only way to the screen.
 
@@ -166,7 +169,8 @@ second screen opens. Nothing restarts without a button, so there is no loop.
 Two things rest on reading and not on a run. A throwaway build answers them on the emulator and here:
 
 1. Android: with a previous handler that takes seconds, as Crashlytics does, does Restart work, and is a crash in
-   `Application.onCreate` shown? Does the system's own crash dialog cover the screen, and does the activity start in time on API 30 and newer?
+   `Application.onCreate` shown? Does the system's own crash dialog cover the screen, and does the activity start in
+   time on API 30 and newer?
 2. Desktop: can a Gradle run and a packaged app each start themselves again? Java may not know its own arguments.
 
 ## Tests
