@@ -29,28 +29,43 @@ private const val FAILED = 1
  * 1. flush the logger, build the report and save it, while the thread that threw waits;
  * 2. call [previous], or print the trace as the JVM does where there is none;
  * 3. hide the app's windows and show the crash window until the user is done with it;
- * 4. delete the report, start the app again where the user wants that, and end the process.
+ * 4. start the app again where the user wants that, delete the report and end the process.
  *
- * Without a window, step 4 only ends the process, and the report waits for the next start. Every later throw just goes
+ * Without a window, or where the app does not start, the report stays for the next start. Every later throw just goes
  * to [previous]. A crash while [CrashGate] shows a saved report only gets step 2, see [endWithoutReport].
  */
 internal class CrashHandler private constructor(
     private val previous: Thread.UncaughtExceptionHandler?,
 ) : Thread.UncaughtExceptionHandler {
+    private val firstHandling = AtomicReference<Handling?>(Handling())
+
+    // Nothing is claimed on this thread, whose stack may be full: a throw from here is a crash still unclaimed.
     override fun uncaughtException(
         thread: Thread,
         thrown: Throwable,
     ) {
         reserve.set(null)
-        val isDealtWith = CountDownLatch(1)
-        val work = { handle(thread, thrown, isDealtWith) }
-        // Nothing is claimed on this thread, whose stack may be full: a throw from here is a crash still unclaimed.
-        try {
-            newThread("kern crash", keepsProcess = true, work).start()
-        } catch (_: OutOfMemoryError) {
-            work()
+        val handling = firstHandling.getAndSet(null) ?: Handling()
+        handling.start(thread, thrown)
+    }
+
+    /** The handling of one throw. The first is made ahead of the crash, when there may be no memory left to make it. */
+    private inner class Handling {
+        private lateinit var thread: Thread
+        private lateinit var thrown: Throwable
+        private val isDealtWith = CountDownLatch(1)
+        private val work = { handle(thread, thrown, isDealtWith) }
+        private val worker = newCrashThread(work)
+
+        fun start(
+            thread: Thread,
+            thrown: Throwable,
+        ) {
+            this.thread = thread
+            this.thrown = thrown
+            worker.startOr(work)
+            isDealtWith.awaitAtMost(RECORD_LIMIT + BUILD_LIMIT)
         }
-        isDealtWith.awaitAtMost(RECORD_LIMIT + BUILD_LIMIT)
     }
 
     private fun handle(
@@ -135,31 +150,45 @@ internal class CrashHandler private constructor(
  * may be what threw, and then no start would ever get to the app.
  */
 private fun endWithoutReport(passOn: () -> Unit) {
-    val _ = within(CLEAR_LIMIT) { Installed.store?.clear() }
-    val _ = within(PREVIOUS_LIMIT, passOn)
+    try {
+        val _ = within(CLEAR_LIMIT) { Installed.store?.clear() }
+        val _ = within(PREVIOUS_LIMIT, passOn)
+    } catch (_: Throwable) {
+        // Out of memory even for a step. The crash is claimed, so nothing else would end the process.
+    }
     endProcess(FAILED)
+}
+
+private fun newCrashThread(work: () -> Unit): Thread = newThread("kern crash", keepsProcess = true, work)
+
+/** Starts this thread, or runs [work] in place where there is no memory for a thread. */
+private fun Thread.startOr(work: () -> Unit) {
+    try {
+        start()
+    } catch (_: OutOfMemoryError) {
+        work()
+    }
 }
 
 /** Ends the process after the window of a saved report threw [thrown], as [CrashHandler] does for any other thread. */
 internal fun endAfterSavedReportFailed(thrown: Throwable) {
-    if (!CrashHandler.claim()) return
     val thread = Thread.currentThread()
-    newThread("kern crash", keepsProcess = true) {
-        endWithoutReport {
-            val handler = Thread.getDefaultUncaughtExceptionHandler()
-            if (handler == null) printAsTheJvmDoes(thread, thrown) else handler.uncaughtException(thread, thrown)
-        }
-    }.start()
+    val passOn = {
+        val handler = Thread.getDefaultUncaughtExceptionHandler()
+        if (handler == null) printAsTheJvmDoes(thread, thrown) else handler.uncaughtException(thread, thrown)
+    }
+    val work = { if (CrashHandler.claim()) endWithoutReport(passOn) }
+    newCrashThread(work).startOr(work)
 }
 
 /** Shows [report] and does what the user chose there. Returns the status to end the process with. */
 private fun showAndAct(report: CrashReport): Int {
     val command = ownCommand()
     val choice = showCrashWindow(report, canRestart = command != null)
-    if (choice != CrashChoice.NoWindow) {
+    val isRestarted = choice == CrashChoice.Restart && command != null && startAgain(command)
+    if (isRestarted || choice == CrashChoice.Quit) {
         val _ = within(CLEAR_LIMIT) { Installed.store?.clear() }
     }
-    val isRestarted = choice == CrashChoice.Restart && command != null && startAgain(command)
     return if (isRestarted) RESTARTED else FAILED
 }
 
