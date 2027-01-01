@@ -42,10 +42,27 @@ public data class CrashReport(
 }
 
 /**
- * The report of [thrown], with the log lines kept so far, so flush the log first. A part of [thrown] that throws when
- * it is read says so in its place.
+ * Makes the report of a crash, for an app that catches its crashes and shows a [CrashScreen] itself.
+ *
+ * It holds the type and message of [thrown], its stack trace with the causes, the first frame of it in this app's own
+ * code, and the lines its [CrashApp.recentLog] keeps, unless [CrashApp.showLog] is false. As text it takes at most
+ * 256 KiB, and says what was cut from a larger one.
+ *
+ * Flush your logger first, or the last lines before the crash can be missing:
+ *
+ * ```kotlin
+ * try {
+ *     runApp()
+ * } catch (thrown: Throwable) {
+ *     val _ = Log.flush(1.seconds)
+ *     showInMyWindow(app.reportOf(thrown))
+ * }
+ * ```
+ *
+ * @param thrown what the app crashed on. Where its message or its stack trace throws when read, the report says so in
+ *   that place.
  */
-internal fun CrashApp.reportOf(thrown: Throwable): CrashReport = reportOf(
+public fun CrashApp.reportOf(thrown: Throwable): CrashReport = reportOf(
     type = thrown.typeName,
     message = readOr({ "<the message threw ${it.typeName}>" }) { thrown.message },
     where = readOr({ null }) { thrown.firstOwnFrame(ownPackage) },

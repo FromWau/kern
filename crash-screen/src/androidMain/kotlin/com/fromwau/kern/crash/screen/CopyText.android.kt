@@ -1,13 +1,17 @@
 package com.fromwau.kern.crash.screen
 
 import android.content.ClipData
+import androidx.compose.ui.platform.AndroidClipboard
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 
 internal actual suspend fun Clipboard.putText(text: String): Boolean = try {
-    setClipEntry(ClipEntry(ClipData.newPlainText("Crash report", text)))
-    true
+    setClipEntry(ClipEntry(ClipData.newPlainText(CLIP_LABEL, text)))
+    // Android drops the text without a throw where the user or a policy denies the app the clipboard.
+    this !is AndroidClipboard || clipboardManager.primaryClipDescription?.label?.toString() == CLIP_LABEL
 } catch (_: RuntimeException) {
-    // The system refuses a text too large for one call to it, and a device may forbid the clipboard.
+    // A text too large for one call to the system.
     false
 }
+
+private const val CLIP_LABEL = "Crash report"
