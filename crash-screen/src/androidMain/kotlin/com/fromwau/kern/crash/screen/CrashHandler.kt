@@ -50,13 +50,14 @@ internal class CrashHandler(
             return
         }
         val crash = app.recordCrash(store, thrown)
-        if (!crash.isSaved) complain("the crash report could not be saved")
+        val isFullReportSaved = crash.saved === crash.report
+        if (!isFullReportSaved) complain("the full crash report could not be saved")
         // The screen takes over the app's task, which a crash in another process leaves intact.
         if (!isMainProcess || !mayShow()) return
         val screen = Intent(context, CrashActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             .putCrashedProcess(Process.myPid())
-        if (!crash.isSaved) screen.putUnsavedReport(crash.report)
+        if (!isFullReportSaved) screen.putUnsavedReport(crash.report)
         context.startActivity(screen)
     }
 

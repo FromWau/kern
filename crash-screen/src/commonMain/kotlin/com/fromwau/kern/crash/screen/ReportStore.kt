@@ -15,8 +15,10 @@ internal interface ReportStore {
     fun clear()
 }
 
-/** A crash as it is to be shown, and whether a store kept it for the next start as well. */
-internal class RecordedCrash(val report: CrashReport, val isSaved: Boolean)
+/** A crash as it is to be shown, and what a store [saved] of it for the next start: [report], a bare one or nothing. */
+internal class RecordedCrash(val report: CrashReport, val saved: CrashReport?) {
+    val isSaved: Boolean get() = saved != null
+}
 
 /**
  * Flushes the log for at most a second, builds the report of [thrown] with the log lines that gave, and saves it in
@@ -24,7 +26,7 @@ internal class RecordedCrash(val report: CrashReport, val isSaved: Boolean)
  *
  * Nothing thrown on the way gets out, running out of memory included, as it would hide the crash: each step goes on
  * without the one before. Where the report cannot be built, a bare one with the app's name and the type of [thrown]
- * takes its place.
+ * takes its place. Where the store does not keep the full report, as with little room left, it gets the bare one.
  */
 internal fun CrashApp.recordCrash(
     store: ReportStore,
@@ -46,7 +48,7 @@ private inline fun CrashApp.record(
 ): RecordedCrash {
     // First, as the report itself may take the memory that is left.
     val bare = try {
-        RecordedCrash(bareCrash.report.copy(type = type()), isSaved = false)
+        RecordedCrash(bareCrash.report.copy(type = type()), saved = null)
     } catch (_: Throwable) {
         bareCrash
     }
@@ -60,13 +62,23 @@ private inline fun CrashApp.record(
     } catch (_: Throwable) {
         bare.report
     }
-    val isSaved = try {
+    val isBuiltSaved = try {
         store.save(built)
     } catch (_: Throwable) {
         false
     }
+    val isBareSaved = try {
+        !isBuiltSaved && built !== bare.report && store.save(bare.report)
+    } catch (_: Throwable) {
+        false
+    }
+    val saved = when {
+        isBuiltSaved -> built
+        isBareSaved -> bare.report
+        else -> null
+    }
     return try {
-        RecordedCrash(built, isSaved)
+        RecordedCrash(built, saved)
     } catch (_: Throwable) {
         bare
     }
@@ -82,9 +94,9 @@ internal fun bareCrashOf(name: String): RecordedCrash {
             type = "unknown crash",
             message = null,
             where = null,
-            trace = "<the report could not be built>",
+            trace = "<the full report could not be built or saved>",
             recentLog = emptyList(),
         ),
-        isSaved = false,
+        saved = null,
     )
 }

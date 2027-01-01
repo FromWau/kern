@@ -21,7 +21,7 @@ internal fun Intent.putCrashedProcess(pid: Int): Intent = putExtra(CRASHED_PROCE
 /** The process that crashed, or null where the intent names none. */
 internal fun Intent.crashedProcessOrNull(): Int? = getIntExtra(CRASHED_PROCESS, 0).takeIf { it > 0 }
 
-/** Hands over a report no file holds, as on a full disk, with its long parts cut. */
+/** Hands over a report no file holds in full, as on a full disk, with its long parts cut. */
 internal fun Intent.putUnsavedReport(report: CrashReport) {
     val _ = putExtra(APP, report.app.take(MAX_TEXT))
         .putExtra(TYPE, report.type.take(MAX_TEXT))
