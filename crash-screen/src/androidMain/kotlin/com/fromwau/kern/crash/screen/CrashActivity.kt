@@ -60,6 +60,7 @@ public class CrashActivity : ComponentActivity() {
             CrashTheme {
                 CrashScreen(
                     report = report,
+                    modifier = rememberFirstFocus(),
                     onRestart = if (crash.canRestart) crash::restart else null,
                     onClose = ::quit,
                 )

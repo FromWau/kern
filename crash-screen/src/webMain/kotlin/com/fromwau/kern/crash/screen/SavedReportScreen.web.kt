@@ -10,6 +10,7 @@ internal actual fun SavedReportScreen(
     CrashTheme {
         CrashScreen(
             report = report,
+            modifier = rememberFirstFocus(),
             onRestart = onContinue,
         )
     }

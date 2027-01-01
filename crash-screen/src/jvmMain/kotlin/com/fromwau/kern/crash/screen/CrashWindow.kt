@@ -1,10 +1,8 @@
 package com.fromwau.kern.crash.screen
 
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -116,7 +114,7 @@ private fun CrashWindow(
         CrashTheme {
             CrashScreen(
                 report = report,
-                modifier = Modifier.fillMaxSize(),
+                modifier = rememberFirstFocus(),
                 onRestart = onRestart,
                 onClose = onQuit,
             )
