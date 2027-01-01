@@ -4,6 +4,8 @@ import org.jetbrains.kotlin.gradle.targets.js.npm.tasks.KotlinToolingSetupTask
 plugins {
     id("kern-publish") apply false
     alias(libs.plugins.kotlinSerialization) apply false
+    alias(libs.plugins.composeCompiler) apply false
+    alias(libs.plugins.composeMultiplatform) apply false
 }
 
 // KT-92901: a yarn that waits more than a minute for another one (--mutex network) exits 0 and installs nothing, so
