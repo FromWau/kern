@@ -149,7 +149,11 @@ class CrashReportTest {
     @Test
     fun `a report with every part huge stays within the limit and keeps the start of each`() {
         val huge = EMOJI.repeat(100_000)
-        val app = CrashApp(AppId("com", "fromwau", "echo$huge"), "com.fromwau.echo", recentLog = logOf("old", "up$huge"))
+        val app = CrashApp(
+            id = AppId("com", "fromwau", "echo$huge"),
+            ownPackage = "com.fromwau.echo",
+            recentLog = logOf("old", "up$huge"),
+        )
 
         val report = app.reportOf(type = "Type$huge", message = "why$huge", where = "place$huge", trace = "trace$huge")
 

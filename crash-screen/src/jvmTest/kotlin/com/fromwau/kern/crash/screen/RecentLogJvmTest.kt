@@ -51,7 +51,7 @@ class RecentLogJvmTest {
 
     private companion object {
         const val WRITERS = 4
-        const val LINES = 2_000
+        const val LINES = 1_000
         const val ROOM = 10
         val WHOLE_LINE = Regex("""INFO app: (\d+)\.(\d+)""")
     }

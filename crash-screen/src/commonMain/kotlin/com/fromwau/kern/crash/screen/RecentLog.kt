@@ -15,8 +15,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.update
 
 /**
- * A log sink that keeps the newest entries in memory, one line of text each, for a crash report to show what led up to
- * the crash.
+ * A log sink that keeps the newest entries in memory, one text each, for a crash report to show what led up to the
+ * crash. An entry whose message has line breaks keeps them.
  *
  * ```kotlin
  * val recentLog = RecentLog()
@@ -45,8 +45,8 @@ public class RecentLog(lines: Int = 40) : LogSink {
     }
 
     /**
-     * The lines kept, oldest first. A logger hands its entries to a sink a moment after they were logged, so flush it
-     * first to have them all.
+     * The entries kept, each as text, oldest first. A logger hands its entries to a sink a moment after they were
+     * logged, so flush it first to have them all.
      */
     public fun lines(): List<String> = kept.load()
 }

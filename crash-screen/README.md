@@ -7,6 +7,10 @@ trace and the app's last log lines. `CrashReport.text()` is the report as plain 
 **Targets:** JVM, Android, js, wasmJs. A release also has macosArm64, iosArm64 and iosSimulatorArm64. Compose has no UI
 for any other target.
 
+**Not on Node.js:** a js or wasmJs program on Node.js cannot load this module. Compose draws with Skia, which loads only
+in a browser and ends a program on Node.js as it starts, your own tests there included. Where the module does load but
+there is no page to show a report on, as in a web worker, `install` answers `Unsupported`.
+
 ## Add to your build
 
 ```kotlin
@@ -33,5 +37,8 @@ Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(recentLog, SinkConfig(
 
 val app = CrashApp(AppId("com", "fromwau", "echo"), ownPackage = "com.fromwau.echo", recentLog = recentLog)
 ```
+
+A report takes at most 256 KiB as text. Of a larger one you get the start of the message, the start of the trace with
+its last cause, and the newest log lines, and each cut says what is missing.
 
 Log lines can hold private data. `CrashApp(..., showLog = false)` leaves them out of the report.
