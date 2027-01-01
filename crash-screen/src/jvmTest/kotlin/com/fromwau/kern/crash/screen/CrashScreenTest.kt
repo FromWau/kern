@@ -1,0 +1,241 @@
+@file:OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
+
+package com.fromwau.kern.crash.screen
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.asAwtTransferable
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.dragAndDrop
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.v2.runSkikoComposeUiTest
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import java.awt.datatransfer.DataFlavor
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class CrashScreenTest {
+    @Test
+    fun `it says which app stopped, on what and where`() = runComposeUiTest {
+        setContent { CrashTheme { CrashScreen(REPORT) } }
+
+        onNodeWithText("echo stopped because of a bug").assertIsDisplayed()
+        onNodeWithText("java.lang.IllegalStateException: no track selected").assertIsDisplayed()
+        onNodeWithText("at com.fromwau.echo.player.Queue.next(Queue.kt:42)").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Restart and Quit are missing without something to call`() = runComposeUiTest {
+        setContent { CrashTheme { CrashScreen(REPORT) } }
+
+        onNodeWithText("Restart").assertDoesNotExist()
+        onNodeWithText("Quit").assertDoesNotExist()
+        onNodeWithText("Copy report").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Restart and Quit call back`() = runComposeUiTest {
+        val called = mutableListOf<String>()
+        setContent {
+            CrashTheme {
+                CrashScreen(REPORT, onRestart = { called += "restart" }, onClose = { called += "close" })
+            }
+        }
+
+        onNodeWithText("Restart").performClick()
+        onNodeWithText("Quit").performClick()
+
+        assertEquals(listOf("restart", "close"), called)
+    }
+
+    @Test
+    fun `closeLabel is the label of the closing button`() = runComposeUiTest {
+        var closed = 0
+        setContent {
+            CrashTheme { CrashScreen(REPORT, onClose = { closed++ }, closeLabel = "Continue") }
+        }
+
+        onNodeWithText("Quit").assertDoesNotExist()
+        onNodeWithText("Continue").performClick()
+
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun `Copy hands over the whole report and says Copied`() = runComposeUiTest {
+        var handedOver: String? = null
+        setContent {
+            CrashTheme {
+                CrashScreen(
+                    REPORT,
+                    onCopy = { text ->
+                        handedOver = text
+                        true
+                    },
+                )
+            }
+        }
+
+        onNodeWithText("Copy report").performClick()
+
+        onNodeWithText("Copied").assertIsDisplayed()
+        assertEquals(REPORT.text(), handedOver)
+    }
+
+    @Test
+    fun `a copy that failed says Not copied`() = runComposeUiTest {
+        setContent { CrashTheme { CrashScreen(REPORT, onCopy = { false }) } }
+
+        onNodeWithText("Copy report").performClick()
+
+        onNodeWithText("Not copied").assertIsDisplayed()
+    }
+
+    @Test
+    fun `without onCopy the report goes to Compose's clipboard`() = runComposeUiTest {
+        val clipboard = FakeClipboard()
+        showWith(clipboard)
+
+        onNodeWithText("Copy report").performClick()
+
+        onNodeWithText("Copied").assertIsDisplayed()
+        assertEquals(REPORT.text(), clipboard.text())
+    }
+
+    @Test
+    fun `a clipboard another program holds says Not copied`() = runComposeUiTest {
+        showWith(FakeClipboard(isBusy = true))
+
+        onNodeWithText("Copy report").performClick()
+
+        onNodeWithText("Not copied").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a system without a clipboard says Not copied`() = runComposeUiTest {
+        showWith(FakeClipboard(system = "none"))
+
+        onNodeWithText("Copy report").performClick()
+
+        onNodeWithText("Not copied").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the trace can be selected and copied by hand`() = runComposeUiTest {
+        val clipboard = FakeClipboard()
+        showWith(clipboard)
+
+        val trace = onNodeWithText("Caused by", substring = true)
+        trace.performMouseInput {
+            dragAndDrop(start = percentOffset(0.01f, 0.01f), end = percentOffset(0.99f, 0.99f))
+        }
+        trace.performKeyInput { pressKey(Key.Copy) }
+        waitForIdle()
+
+        assertContains(assertNotNull(clipboard.text()), "Caused by: java.io.IOException: disk gone")
+    }
+
+    @Test
+    fun `a report of 256 KiB is laid out in parts and scrolls to its end`() = runComposeUiTest {
+        val frame = "\tat com.fromwau.echo.player.Queue.next(Queue.kt:42)\n"
+        val trace = frame.repeat(256 * 1024 / frame.length) + "the last frame"
+        setContent { CrashTheme { CrashScreen(REPORT.copy(trace = trace, recentLog = emptyList())) } }
+
+        onNodeWithText("the last frame", substring = true).assertDoesNotExist()
+        scrollTo("the last frame")
+
+        onNodeWithText("the last frame", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `a message of 256 KiB in one line scrolls to its end`() = runComposeUiTest {
+        val message = "x".repeat(256 * 1024) + " the last word"
+        setContent { CrashTheme { CrashScreen(REPORT.copy(message = message)) } }
+
+        scrollTo("the last word")
+
+        onNodeWithText("the last word", substring = true).assertExists()
+    }
+
+    @Test
+    fun `every button is whole on a narrow phone with a font twice as large`() =
+        runSkikoComposeUiTest(size = Size(360f, 640f), density = Density(density = 1f, fontScale = 2f)) {
+            setContent { CrashTheme { CrashScreen(REPORT, onRestart = {}, onClose = {}) } }
+
+            listOf("Restart", "Copy report", "Quit").forEach { label ->
+                val bounds = onNodeWithText(label).getUnclippedBoundsInRoot()
+                assertTrue(bounds.left >= 0.dp && bounds.right <= 360.dp, "$label: $bounds")
+                assertTrue(bounds.top >= 0.dp && bounds.bottom <= 640.dp, "$label: $bounds")
+            }
+            onNodeWithText("echo stopped because of a bug").assertIsDisplayed()
+        }
+
+    private fun ComposeUiTest.showWith(clipboard: Clipboard) {
+        setContent {
+            CompositionLocalProvider(LocalClipboard provides clipboard) {
+                CrashTheme { CrashScreen(REPORT) }
+            }
+        }
+    }
+
+    private fun ComposeUiTest.scrollTo(text: String) {
+        onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text, substring = true))
+    }
+
+    /** A clipboard of the test's own, as the system's belongs to whoever runs the tests. */
+    private class FakeClipboard(
+        private val isBusy: Boolean = false,
+        private val system: Any = java.awt.datatransfer.Clipboard("test"),
+    ) : Clipboard {
+        private var entry: ClipEntry? = null
+
+        @Deprecated("Compose reads the AWT clipboard through it.")
+        override val nativeClipboard: Any get() = system
+
+        override suspend fun getClipEntry(): ClipEntry? = entry
+
+        override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+            check(!isBusy) { "cannot open system clipboard" }
+            entry = clipEntry
+        }
+
+        fun text(): String? = entry?.asAwtTransferable?.getTransferData(DataFlavor.stringFlavor) as String?
+    }
+}
+
+internal val REPORT = CrashReport(
+    app = "echo",
+    type = "java.lang.IllegalStateException",
+    message = "no track selected",
+    where = "com.fromwau.echo.player.Queue.next(Queue.kt:42)",
+    trace = """
+        java.lang.IllegalStateException: no track selected
+        	at com.fromwau.echo.player.Queue.next(Queue.kt:42)
+        	at com.fromwau.echo.player.Player.skip(Player.kt:118)
+        	at kotlinx.coroutines.DispatchedTask.run(DispatchedTask.kt:100)
+        Caused by: java.io.IOException: disk gone
+        	at com.fromwau.echo.library.Library.read(Library.kt:77)
+        	... 3 more
+    """.trimIndent(),
+    recentLog = listOf("20:15:01 INFO  player: queue loaded", "20:15:02 WARN  library: read failed"),
+)
