@@ -2,11 +2,11 @@
 
 package com.fromwau.kern.fs
 
-import com.fromwau.kern.fs.interrupts.kern_fs_start_interrupting
-import com.fromwau.kern.fs.interrupts.kern_fs_stop_interrupting
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.interrupts.kern_test_start_interrupting
+import com.fromwau.kern.test.support.interrupts.kern_test_stop_interrupting
 import kotlin.native.concurrent.ObsoleteWorkersApi
 import kotlin.native.concurrent.TransferMode
 import kotlin.native.concurrent.Worker
@@ -93,12 +93,12 @@ class InterruptsLinuxTest {
 
     /** What [block] answers while this thread gets a signal every millisecond, with how many were sent. */
     private fun <T> interrupted(block: () -> T): Interrupted<T> {
-        check(kern_fs_start_interrupting(INTERVAL_NANOS) == 0)
+        check(kern_test_start_interrupting(INTERVAL_NANOS) == 0)
         var sent = 0L
         val answer = try {
             block()
         } finally {
-            sent = kern_fs_stop_interrupting()
+            sent = kern_test_stop_interrupting()
         }
         return Interrupted(answer, sent)
     }
