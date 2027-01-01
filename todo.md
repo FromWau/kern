@@ -269,8 +269,8 @@ All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer
 - [ ] Owner: may the remote publish run on a host other than a Mac? Only a Mac builds that helper; a Linux host compiles
       a stand-in with the old fault, and the local publish warns. `release.yml` publishes from a Mac, but nothing stops
       `publishAllPublicationsToVpsRepository` on Linux. One `require` in `kern-publish.gradle.kts` would.
-- [ ] Before the first release through `release.yml`: `publishToMavenLocal --dry-run` on a Mac with the Apple, mingw and
-      linuxArm64 flags. `logger` has a commonized cinterop now, so it may meet the circular dependency `fs` has there.
+- [x] `publishToMavenLocal --dry-run` on a Mac with the Apple, mingw and linuxArm64 flags, as `release.yml` has them:
+      passes since `fs`'s circular dependency is gone (run 53210370490, 2027-01-01). A whole release was not tried.
 - [ ] Read the saved log of a release build on an iPhone once (`log collect`); tests cover macOS only.
 
 ### macOS CI: two tests of a lost send
