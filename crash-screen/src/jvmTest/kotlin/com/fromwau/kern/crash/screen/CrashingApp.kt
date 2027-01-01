@@ -54,6 +54,9 @@ internal enum class ThrowIn {
     /** On a thread of its own, while the app is slow to open its first window. */
     SlowStart,
 
+    /** In the window of a saved report, on a heap with no room for a single object. Opens no window. */
+    SavedReportOnFullHeap,
+
     /** Nowhere: a report of an earlier run waits for the gate. */
     Nowhere,
 }
@@ -116,6 +119,9 @@ internal object CrashingApp {
 
     /** What fills the heap, held so that the heap stays full from the throw until the crash window shows. */
     private val held = mutableListOf<ByteArray>()
+
+    /** Fills the heap to the last bytes, each array holding the one before. */
+    private var chain: Array<Any?>? = null
 
     private val isCrashWindowShown = CountDownLatch(1)
     private val isAppWindowOpened = CountDownLatch(1)
@@ -269,11 +275,32 @@ internal object CrashingApp {
                 // Without the gate, which would show the crash that was just saved and not the app.
                 application { Window(onCloseRequest = ::exitApplication, title = APP_WINDOW) { BasicText("echo") } }
             }
+            ThrowIn.SavedReportOnFullHeap -> {
+                check(Installed.store!!.save(app.reportOf(IllegalStateException("earlier"))))
+                val thrown = IllegalStateException("the saved report threw")
+                fillHeap(arrayLength = 1 shl 17)
+                fillHeap(arrayLength = 1 shl 7)
+                fillHeap(arrayLength = 1)
+                // Called here, as on such a heap Compose may fail before it hands on what its window threw.
+                endAfterSavedReportFailed(thrown)
+            }
             ThrowIn.Nowhere -> {
                 check(Installed.store!!.save(app.reportOf(IllegalStateException("earlier"))))
                 showApp(where)
             }
             ThrowIn.Composition, ThrowIn.LaterComposition, ThrowIn.Effect, ThrowIn.Launch -> showApp(where)
+        }
+    }
+
+    private fun fillHeap(arrayLength: Int) {
+        try {
+            while (true) {
+                val next = arrayOfNulls<Any>(arrayLength)
+                next[0] = chain
+                chain = next
+            }
+        } catch (_: OutOfMemoryError) {
+            // Full for this length.
         }
     }
 

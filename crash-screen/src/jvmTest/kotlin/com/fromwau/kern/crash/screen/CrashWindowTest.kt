@@ -256,6 +256,14 @@ class CrashWindowTest {
     }
 
     @Test
+    fun `a saved report whose screen throws on a full heap is gone at the next start`() {
+        val ended = run(ThrowIn.SavedReportOnFullHeap, jvmArgs = listOf("-Xmx128m"), hasDisplay = false)
+        assertEquals(1, ended.code, "$facts\n${ended.output}")
+        assertEquals(listOf("start", "previous the saved report threw"), facts, ended.output)
+        assertFalse(isReportOnDisk, "the next start would throw again")
+    }
+
+    @Test
     fun `a saved report whose screen throws leaves its trace where the handler in front throws too`() {
         val ended = run(ThrowIn.Nowhere, press = Press.Throw, previous = Previous.ThrowingInFront)
         assertEquals(1, ended.code, "$facts\n${ended.output}")
