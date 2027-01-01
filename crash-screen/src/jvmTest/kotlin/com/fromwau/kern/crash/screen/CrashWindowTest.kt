@@ -192,7 +192,8 @@ class CrashWindowTest {
     @Test
     fun `an app window that opens after the crash window stays hidden`() {
         val ended = runOnDisplay(ThrowIn.SlowStart)
-        assertContains(facts, "app window shown again", ended.output)
+        val appWindow = facts.filter { it.startsWith("app window") }
+        assertEquals(listOf("app window opened", "app window showing false, again true"), appWindow, ended.output)
         assertShownAndQuit(ended)
     }
 

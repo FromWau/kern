@@ -15,7 +15,11 @@ import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.javaCommand
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.awt.AWTEvent
 import java.awt.EventQueue
+import java.awt.Toolkit
+import java.awt.event.AWTEventListener
+import java.awt.event.WindowEvent
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
@@ -97,7 +101,7 @@ internal object CrashingApp {
     private val held = mutableListOf<ByteArray>()
 
     private val isCrashWindowShown = CountDownLatch(1)
-    private val isAppWindowComposed = CountDownLatch(1)
+    private val isAppWindowOpened = CountDownLatch(1)
 
     @Synchronized
     private fun note(fact: String) = facts.appendText("${ProcessHandle.current().pid()} $fact\n")
@@ -162,14 +166,27 @@ internal object CrashingApp {
         }
     }
 
-    /** Waits for the app's window to come up once, and shows it a second time. */
+    /** Waits for the app's window to open, which the system reports for one that was hidden at once too. */
+    private fun noteAppWindowOpened() {
+        val onOpened = AWTEventListener { event ->
+            if (event.id == WindowEvent.WINDOW_OPENED && (event.source as AwtWindow).title() == APP_WINDOW) {
+                note("app window opened")
+                isAppWindowOpened.countDown()
+            }
+        }
+        Toolkit.getDefaultToolkit().addAWTEventListener(onOpened, AWTEvent.WINDOW_EVENT_MASK)
+    }
+
+    /** Shows the app's window a second time once it was opened. */
     private fun showAppWindowAgain() {
-        isAppWindowComposed.await()
+        isAppWindowOpened.await()
         Thread.sleep(1_000)
         EventQueue.invokeAndWait {
-            AwtWindow.getWindows().single { it.title() == APP_WINDOW }.isVisible = true
+            val window = AwtWindow.getWindows().single { it.title() == APP_WINDOW }
+            val wasShowing = window.isShowing
+            window.isVisible = true
+            note("app window showing $wasShowing, again ${window.isShowing}")
         }
-        note("app window shown again")
     }
 
     private fun AwtWindow.title(): String? = when (this) {
@@ -194,6 +211,7 @@ internal object CrashingApp {
             ThrowIn.FullStack -> thread { println(recurse(0)) }.join()
             ThrowIn.FullHeap -> thread { while (true) held += ByteArray(1 shl 20) }.join()
             ThrowIn.SlowStart -> {
+                noteAppWindowOpened()
                 val _ = thread { error("boom") }
                 Thread.sleep(3_000)
                 isCrashWindowShown.await()
@@ -246,7 +264,7 @@ internal object CrashingApp {
                     val _ = scope.launch { error("boom") }
                 }
             }
-            ThrowIn.SlowStart -> LaunchedEffect(Unit) { isAppWindowComposed.countDown() }
+            ThrowIn.SlowStart -> Unit
             else -> LaunchedEffect(Unit) {
                 note("app shown, saved ${Installed.store?.load()?.message}, report showing $isStillReport")
                 exit()
