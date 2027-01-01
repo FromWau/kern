@@ -1,13 +1,14 @@
 package com.fromwau.kern.crash.screen
 
-import com.fromwau.kern.logger.ERROR_SUBJECT
 import com.fromwau.kern.logger.LogEntry
+import com.fromwau.kern.logger.LogFormat
 import com.fromwau.kern.logger.LogSink
 import com.fromwau.kern.logger.SinkConfig
 import com.fromwau.kern.logger.SinkError
 import com.fromwau.kern.logger.THROWABLE_SUBJECT
-import com.fromwau.kern.logger.fieldSubject
+import com.fromwau.kern.logger.Timestamp
 import com.fromwau.kern.logger.fieldText
+import com.fromwau.kern.logger.lineRenderer
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import kotlin.concurrent.atomics.AtomicReference
@@ -16,7 +17,8 @@ import kotlin.concurrent.atomics.update
 
 /**
  * A log sink that keeps the newest entries in memory, one text each, for a crash report to show what led up to the
- * crash. An entry whose message has line breaks keeps them.
+ * crash. Each reads as a [LogFormat.TEXT] line, which starts with the entry's local time, but has only the name and
+ * message of a throwable, not its stack trace. An entry whose message has line breaks keeps them.
  *
  * ```kotlin
  * val recentLog = RecentLog()
@@ -32,6 +34,7 @@ import kotlin.concurrent.atomics.update
 public class RecentLog(lines: Int = 40) : LogSink {
     private val room = lines.coerceAtLeast(0)
     private val kept = AtomicReference<List<String>>(emptyList())
+    private val render = lineRenderer(LogFormat.TEXT)
 
     override val name: String = "recent"
 
@@ -49,11 +52,10 @@ public class RecentLog(lines: Int = 40) : LogSink {
      * logged, so flush it first to have them all.
      */
     public fun lines(): List<String> = kept.load()
-}
 
-private fun LogEntry.line(): String = buildString {
-    append("$level $tag: $message")
-    fields.forEach { (val key, val value) -> append(" $key=${fieldText(value, fieldSubject(key))}") }
-    error?.let { append(" error=${fieldText(it, ERROR_SUBJECT)}") }
-    throwable?.let { append(" (${fieldText(it, THROWABLE_SUBJECT)})") }
+    /** The line a log file has for this entry, with what was thrown in brackets in place of its stack trace. */
+    private fun LogEntry.line(): String {
+        val line = render(copy(throwable = null), Timestamp.On)
+        return throwable?.let { "$line (${fieldText(it, THROWABLE_SUBJECT)})" } ?: line
+    }
 }

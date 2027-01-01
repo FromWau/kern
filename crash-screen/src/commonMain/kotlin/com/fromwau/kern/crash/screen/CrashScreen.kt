@@ -1,6 +1,7 @@
 package com.fromwau.kern.crash.screen
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
@@ -28,6 +31,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -69,10 +81,20 @@ public fun CrashScreen(
     onCopy: (suspend (String) -> Boolean)? = null,
 ) {
     val text = remember(report) { report.text() }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     Surface(
         color = MaterialTheme.colorScheme.background,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            // The list hears only the keys pressed while it has the focus itself, not while a button has it.
+            .onKeyEvent { event ->
+                if (event.isScroll) {
+                    val _ = scope.launch { listState.scrollOn(event.key) }
+                }
+                event.isScroll
+            },
     ) {
         Box(
             contentAlignment = Alignment.TopCenter,
@@ -89,6 +111,7 @@ public fun CrashScreen(
                 ScrollingReport(
                     report = report,
                     text = text,
+                    listState = listState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -122,18 +145,49 @@ public fun CrashScreen(
     }
 }
 
+private val ScrollKeys = setOf(Key.PageUp, Key.PageDown, Key.MoveHome, Key.MoveEnd)
+
+private val KeyEvent.isScroll: Boolean
+    get() = type == KeyEventType.KeyDown && key in ScrollKeys && !isCtrlPressed && !isAltPressed && !isMetaPressed
+
+/** Scrolls as [key], one of [ScrollKeys], asks for. */
+private suspend fun LazyListState.scrollOn(key: Key) {
+    val page = layoutInfo.viewportSize.height.toFloat()
+    when (key) {
+        Key.PageUp -> {
+            val _ = scrollBy(-page)
+        }
+
+        Key.PageDown -> {
+            val _ = scrollBy(page)
+        }
+
+        Key.MoveHome -> scrollToItem(0)
+
+        Key.MoveEnd -> {
+            scrollToItem(layoutInfo.totalItemsCount - 1)
+            // That shows the start of the last item, which may be taller than the list.
+            val _ = scrollBy(layoutInfo.visibleItemsInfo.sumOf { it.size }.toFloat())
+        }
+    }
+}
+
 /** What happened, then the whole [text] in a box. All of it scrolls, so large fonts never squeeze the box away. */
 @Composable
 private fun ScrollingReport(
     report: CrashReport,
     text: String,
+    listState: LazyListState,
     modifier: Modifier = Modifier,
 ) {
     // One Text of the whole report is laid out at once, and can get taller than Compose can measure.
     val blocks = remember(text) { text.replace("\t", "    ").textBlocks() }
 
     SelectionContainer(modifier) {
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+        ) {
             item {
                 Headline(report)
             }
