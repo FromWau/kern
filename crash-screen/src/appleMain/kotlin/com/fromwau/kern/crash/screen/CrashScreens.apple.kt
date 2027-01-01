@@ -1,0 +1,78 @@
+@file:OptIn(ExperimentalAtomicApi::class, ExperimentalNativeApi::class)
+
+package com.fromwau.kern.crash.screen
+
+import com.fromwau.kern.dirs.BaseDirs
+import com.fromwau.kern.dirs.current
+import com.fromwau.kern.result.EmptyResult
+import com.fromwau.kern.result.flatMap
+import com.fromwau.kern.result.map
+import com.fromwau.kern.result.mapError
+import platform.posix.sleep
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.experimental.ExperimentalNativeApi
+import kotlin.native.concurrent.ThreadLocal
+
+public actual class CrashScreens {
+    public actual val isCrashProcess: Boolean = false
+
+    public actual fun install(app: CrashApp): EmptyResult<CrashScreenError> = BaseDirs.current()
+        .mapError<_, _, CrashScreenError> { CrashScreenError.NoFolder(it) }
+        .flatMap { dirs -> app.stateFolder(dirs) }
+        .map { folder ->
+            Installed.set(app, FileReportStore(folder))
+            CrashHook.set()
+        }
+}
+
+/** Saves the first crash, lets the hook that was there before have it, and ends the process. */
+private object CrashHook {
+    private val isSet = AtomicBoolean(false)
+    private val previous = AtomicReference<ReportUnhandledExceptionHook?>(null)
+    private val hasCrashed = AtomicBoolean(false)
+
+    /** Sets the hook once: a crash reporter's later hook may call this one, and setting it again would close a loop. */
+    fun set() {
+        if (isSet.compareAndSet(expectedValue = false, newValue = true)) {
+            previous.store(setUnhandledExceptionHook(::onCrash))
+        }
+    }
+
+    private fun onCrash(thrown: Throwable) {
+        // A crash inside the previous hook: returning lets that hook finish, and the process ends after it.
+        if (isHandlingCrash) return
+        if (hasCrashed.compareAndSet(expectedValue = false, newValue = true)) {
+            isHandlingCrash = true
+            save(thrown)
+            callPrevious(thrown)
+        } else {
+            // Ending the process now would cut off the thread that is saving the first crash, which ends it itself.
+            sleep(FIRST_CRASH_SECONDS)
+        }
+        // A hook that returns would leave the app running after a throw in a coroutine.
+        terminateWithUnhandledException(thrown)
+    }
+
+    private fun save(thrown: Throwable) {
+        val app = Installed.app ?: return
+        val store = Installed.store ?: return
+        val _ = recordCrash(store) { app.reportOf(thrown) }
+    }
+
+    private fun callPrevious(thrown: Throwable) {
+        try {
+            previous.load()?.invoke(thrown)
+        } catch (_: Throwable) {
+            // The crash itself is what the process is to end with, not a failure of the app's own hook.
+        }
+    }
+}
+
+/** Whether this thread is the one in [CrashHook] with the first crash. */
+@ThreadLocal
+private var isHandlingCrash = false
+
+/** More than the logger's flush, the save and a crash reporter's hook take together. */
+private const val FIRST_CRASH_SECONDS = 10u
