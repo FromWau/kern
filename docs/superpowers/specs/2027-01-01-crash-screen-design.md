@@ -137,7 +137,8 @@ at com.fromwau.echo.player.Queue.next(Queue.kt:42)
 1. Flush the logger, for at most a second (call).
 2. Build the report and save it: one file, the newest crash wins, but on web the first one that waits stays. It goes to
    app-private storage without backup on Android (`noBackupFilesDir/kern-crash-screen`, as `:crash` does not know the
-   app's id), Application Support on Apple, the state directory of `kern:dirs` on desktop. Where the report cannot be
+   app's id), Application Support on Apple, the state directory of `kern:dirs` on desktop. On Windows nothing is saved,
+   as `kern:fs` has no files there on the JVM yet, and only the window shows the report. Where the report cannot be
    built, as on a full heap, a bare one with the app's name and the crash's type takes its place.
 3. Show it, by platform:
    - **Android:** start the activity, which reads the file, then call the previous handler. That one ends the process
@@ -158,7 +159,8 @@ at com.fromwau.echo.player.Queue.next(Queue.kt:42)
      not loaded again. So an app that crashes in its setup cannot loop. A mark in `sessionStorage` allows one reload
      until the user dismissed the report, for an app that clears `localStorage` in its setup. One that clears both can
      still loop.
-4. The file is deleted once the user pressed Restart, Continue or Quit, or closed the window, not before.
+4. The file is deleted once the user pressed Restart, Continue or Quit, or closed the window, not before. Where Restart
+   cannot start the app, the report stays.
 
 **Compose's own error dialog (desktop).** By default Compose shows a dialog of its own for a throw in a window and then
 asks that window to close, which can end the process under the crash window. `CrashGate` provides
