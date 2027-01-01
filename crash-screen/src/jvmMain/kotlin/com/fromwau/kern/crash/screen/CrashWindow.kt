@@ -112,7 +112,7 @@ private fun CrashWindow(
         title = report.windowTitle,
     ) {
         // While composing, which is before the window shows and would be hidden as one of the app's.
-        val _ = remember(window) { onCreated(window) }
+        remember(window) { onCreated(window) }
         CrashTheme {
             CrashScreen(
                 report = report,
