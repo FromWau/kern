@@ -608,6 +608,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       compression, settings from a file, a hook that closes at exit, the caller's line on the JVM.
     - [ ] Wanted by the owner (2027-01-01): a Crashlytics sink as a module of its own, for Android and iOS, and a logger
       that works well in iOS apps, from Swift too. Check that no platform log cuts an entry off.
+      Research: `handoff/crashlytics/research.md`. A crash screen with a restart button (owner, 2027-01-01) is a module
+      of its own.
     - [ ] Left in `EntryQueue` where a full heap ends a step (found by reading, 2027-01-01; the first needs two such
       breaks, the others are older than L5):
       - [x] `callers.remove` left a null head: a call behind it never got room. The line is linked by hand now
