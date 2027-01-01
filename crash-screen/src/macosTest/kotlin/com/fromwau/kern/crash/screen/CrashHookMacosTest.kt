@@ -14,13 +14,16 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 class CrashHookMacosTest {
-    /** How a crashed run ended, and the report it left. */
-    private data class Crashed(val exit: ShellExit, val report: CrashReport) {
+    /** How a crashed run ended, and the report it left, if any. */
+    private data class Crashed(val exit: ShellExit, val savedReport: CrashReport?) {
+        val report: CrashReport get() = assertNotNull(savedReport, "no report, $exit")
+
         fun timesPrinted(text: String): Int = exit.output.split(text).size - 1
     }
 
@@ -38,8 +41,7 @@ class CrashHookMacosTest {
                     "${self.shellQuoted()} --ktest_filter='*CrashingProgram*' 2>&1",
                 limit = 30.seconds,
             )
-            val report = assertNotNull(FileReportStore(folder).load(), "no report, $exit")
-            return Crashed(exit, report)
+            return Crashed(exit, FileReportStore(folder).load())
         } finally {
             val _ = folder.deleteRecursively()
         }
@@ -126,6 +128,15 @@ class CrashHookMacosTest {
         assertAborted(crashed)
         assertEquals("second", crashed.report.app)
         assertEquals(1, crashed.timesPrinted(PREVIOUS_HOOK), crashed.exit.output)
+    }
+
+    @Test
+    fun `a crash while a saved report shows leaves no report`() {
+        val crashed = runUntil(Crash.WhileReportShows)
+
+        assertAborted(crashed)
+        assertNull(crashed.savedReport)
+        assertEquals(1, crashed.timesPrinted(PREVIOUS_HOOK + "plain"), crashed.exit.output)
     }
 
     @Test

@@ -47,6 +47,7 @@ internal enum class Crash {
     PreviousHookEndsProcess,
     InstalledTwice,
     LaterHook,
+    WhileReportShows,
 }
 
 internal fun appIdOf(application: String): AppId = AppId("com", "fromwau", application)
@@ -91,6 +92,11 @@ class CrashingProgram {
             }
             Crash.LaterHook -> {
                 setLaterHook()
+                throwPlainly()
+            }
+            Crash.WhileReportShows -> {
+                check(Installed.store?.save(someReport()) == true) { "no report to show" }
+                Installed.isShowingReport = true
                 throwPlainly()
             }
         }
