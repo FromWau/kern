@@ -97,6 +97,11 @@ kotlin {
     }
 }
 
+// A test must not reach the display or the clipboard of whoever runs it. The JVMs that tests start do not inherit this.
+tasks.withType<Test>().configureEach {
+    systemProperty("java.awt.headless", "true")
+}
+
 // Compose refuses browser tests without `binaries.executable()`, as Karma bundles them by webpack only then. Kotlin's
 // Playwright runner, which kern uses, always does.
 tasks.named { it.startsWith("checkComposeUiTestConfigurationFor") }.configureEach { enabled = false }
