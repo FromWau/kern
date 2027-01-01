@@ -591,6 +591,13 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       still counts, and the queue settles it in the step that takes the entry. Three new tests in `DroppedFrameJvmTest`
       end a chosen method and failed every time before. Designs and reviews: `~/.cache/kern-l1/l5/` (local). In CI of `d928ebf1` it failed all three JVM jobs (Linux, newest JDK,
       Windows) and nothing else did there.
+    - [ ] **L5 decided again: C** (2027-01-01, the owner: "either the count is correct or not, an approx count is not
+      useful"). It replaces B, and L1's "one too high". Entries lost because the stack or the memory is full are not
+      counted: the sink reports only that lines were lost for that reason. Entries dropped by a full queue keep their
+      exact count; where a full stack or heap may have broken that count, the report gives no number. As before: the
+      line is dropped, the next one with room works, the logger never hangs, its worker survives. The recovery code for
+      exact counts goes. First a list of what can be deleted, for the owner to see, then the code. Other loggers, read
+      in source: none counts these losses exactly; Log4j2 has one catch (`AbstractLogger.tryLogMessage`) and goes on.
     - [ ] Left in `EntryQueue` where a full heap ends a step (found by reading, 2027-01-01; the first needs two such
       breaks, the others are older than L5):
       - `callers.remove` can leave a null head in the `ArrayDeque`, which `admitCallers` and `end` take for an empty line.
