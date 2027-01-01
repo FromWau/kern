@@ -108,10 +108,28 @@ private fun CrashReport.bounded(): CrashReport {
         recentLog = recentLog.newestWithin(MAX_LOG_BYTES),
     )
     // A trace repeats the message ahead of its frames, where a huge one would leave them no room.
-    val shortened = message?.let { trace.replace(it, it.startWithin(MAX_MESSAGE_BYTES)) } ?: trace
+    val shortened = message?.let(trace::shortening) ?: trace
     return withoutTrace.copy(
         trace = shortened.cutInTheMiddle(MAX_REPORT_BYTES - withoutTrace.text().utf8Size()),
     )
+}
+
+/** This trace with [message] cut wherever it stands, as the report's own message is. */
+private fun String.shortening(message: String): String {
+    val short = message.startWithin(MAX_MESSAGE_BYTES)
+    if (short == message) return this
+    val trace = this
+    // Not String.replace: on Kotlin/JS it makes a RegExp of the whole message, which throws for a huge one.
+    return buildString {
+        var from = 0
+        var at = trace.indexOf(message)
+        while (at >= 0) {
+            append(trace.substring(from, at)).append(short)
+            from = at + message.length
+            at = trace.indexOf(message, from)
+        }
+        append(trace.substring(from))
+    }
 }
 
 /** This text if it takes at most [maxBytes] in UTF-8, or else its start and how much is missing. */
