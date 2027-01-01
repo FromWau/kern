@@ -9,7 +9,7 @@ import com.fromwau.kern.dirs.AppId
  * Where the browser has none, refuses it, as it may in a private window, or has no room left in it, nothing is kept.
  */
 internal class LocalStorageStore(id: AppId) : ReportStore {
-    private val key = "kern.crash-screen.report/${id.qualifier}/${id.organization}/${id.application}"
+    private val key = storageKey("report", id)
 
     override fun save(report: CrashReport): Boolean = setItem(key, report.toSavedText())
 
@@ -22,6 +22,16 @@ internal class LocalStorageStore(id: AppId) : ReportStore {
 
     override fun clear() = removeItem(key)
 }
+
+/** The key [what] is kept under for the app [id] in the browser's storage, which all apps of an origin share. */
+internal fun storageKey(
+    what: String,
+    id: AppId,
+): String = listOf(id.qualifier, id.organization, id.application)
+    .joinToString(separator = "/", prefix = "kern.crash-screen.$what/") { part ->
+        // A slash within a part would read as the end of it.
+        part.replace("%", "%25").replace("/", "%2F")
+    }
 
 // The catch is JavaScript's, as reading the localStorage property itself may throw.
 private fun setItem(
