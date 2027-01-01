@@ -601,20 +601,21 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     - [x] **L6, decided by the owner (2027-01-01): every feature stays, the bugs get fixed.** No smaller logger, no move
       to Kermit. Four independent reads came before it: kern is ahead for native command line tools, Kermit for phone
       apps, Logback for JVM services.
-    - [ ] What holds the logger back, seen in source (2027-01-01). Bug: the Android sink gives logcat a long entry in one
-      piece, which logcat cuts off. Missing, for the owner to choose from: Crashlytics, use from Swift, stripped calls,
+    - [ ] What holds the logger back, seen in source (2027-01-01). Fixed: a long line was
+      cut off by logcat (about 4,050 bytes, for `WTF` or many bytes per character) and by the unified log (1,008 bytes,
+      measured on macOS 15); both get it in pieces. Missing, for the owner to choose from: Crashlytics, use from Swift, stripped calls,
       download size and minSdk 26 on phones; `FileSink` on the JVM without JDK 22 and on Windows, rolling by time,
       compression, settings from a file, a hook that closes at exit, the caller's line on the JVM.
     - [ ] Wanted by the owner (2027-01-01): a Crashlytics sink as a module of its own, for Android and iOS, and a logger
       that works well in iOS apps, from Swift too. Check that no platform log cuts an entry off.
     - [ ] Left in `EntryQueue` where a full heap ends a step (found by reading, 2027-01-01; the first needs two such
       breaks, the others are older than L5):
-      - `callers.remove` can leave a null head in the `ArrayDeque`, which `admitCallers` and `end` take for an empty line.
-      - Done: the oldest entry left its line ahead of `waiting` and the count, so a break between them lost it uncounted
-        and the worker could loop in `SinkBooks.step`. `DroppedQueueFrameJvmTest` ends the step there (wrong in 40 of
-        40 programs before, in none of 40 since).
-      - `drain`: a break as `count` returns leaves entries counted and still queued.
-      - A break between `leave` and `unpark`: the log call sleeps its whole `max`, though its entry is queued.
+      - [x] `callers.remove` left a null head: a call behind it never got room. The line is linked by hand now
+        (`EntryQueueJvmTest`, seen failing before).
+      - [x] The oldest entry left its line ahead of `waiting` and the count (`DroppedQueueFrameJvmTest`).
+      - [x] `drain`: the count is written in the step that empties the queue. Found by reading, never reproduced.
+      - [x] A break between `leave` and `unpark`: a waiting call looks for itself once a second (seen failing before).
+      - [ ] `takeDropped` has the hole `drain` had; goes with L5 C.
     - [x] `NoRoom*JsTest` in Chromium: 21 to 30 calls refused, at most 20 allowed, 12 to 18 before. V8 inlined the look at
       the tag's level into `log.i`, whose frame grew from 640 to 904 bytes. It is in `buildAndSend` now.
     - [x] `FullStackHostNodeTest` on Node: the test waited 20 ms, while tasks that other tests had left in the shared
