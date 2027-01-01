@@ -18,6 +18,7 @@ private val NOT_OWN = listOf(
     "javax.",
     "jdk.",
     "sun.",
+    "com.sun.",
     "android.",
     "com.android.",
     "dalvik.",
@@ -25,6 +26,7 @@ private val NOT_OWN = listOf(
     "kotlin.",
     "kotlinx.",
     "androidx.",
+    "org.jetbrains.compose.",
     "org.jetbrains.skia.",
     "org.jetbrains.skiko.",
 )
