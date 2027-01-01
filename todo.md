@@ -253,7 +253,7 @@ All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer
       again on 2026-12-31: copy `example/graal-image` (image and JVM compared byte for byte), with one small program for
       each module that calls every C function, error paths too. The tracing agent alone is not enough: it records only
       what ran. klap has no plan for `exec` or `socket`, so their programs are kern's own to write.
-- [ ] Tell klap once a publish has the metadata in the `fs` jar: it then drops its stand-in and runs its check on kern's.
+- [x] Told klap (2027-01-01, `dev` bb37f668 in Maven Local) that the metadata is in the `fs` jar: it then drops its stand-in and runs its check on kern's.
       It keeps `--enable-native-access=ALL-UNNAMED`, which stays the app's to pass.
 - [ ] `env`: without metadata an image in a deleted folder throws `java.lang.Error: Properties init` uncaught, with it
       the answer is `Deleted` (klap ran both). A call that is not registered is a `LinkageError` since GraalVM 25, which
@@ -270,6 +270,8 @@ Sources and an unused CI probe are in `handoff/audit-2026-12-30/`.
 
 - Again on 2026-12-31 (436f6dfa, run 52960571948, Intel Xeon 6973P-C): `ColdStackOverflowJvmTest` and the
   `NewProcessJvmTest` of `logger-slf4j`, all 8 programs.
+- Again on 2027-01-01 (5f04fcab, run 53135105650, Intel Xeon 6973P-C): those two, `FlushStackOverflowJvmTest` and
+  `WakeStackOverflowJvmTest`. The next run (bb37f668, AMD EPYC 9V45) was green.
 - [ ] The owner: give the child programs that fill their stack `-XX:StackShadowPages=20` on Windows (pick; the default
       on Linux x64); or leave them red on such runners. Tell apps on Windows of the flag in `full-memory.md`.
 
