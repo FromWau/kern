@@ -11,7 +11,7 @@ import kotlin.time.TimeSource
 /** Names the process a restarted app replaces. */
 internal const val REPLACES_VARIABLE = "KERN_CRASH_SCREEN_REPLACES"
 
-/** Set by a packaged app's launcher, which does not start the app where it finds it set already. */
+/** Set by a packaged app's launcher on Linux, which reads its command line as the JVM's where it finds this set. */
 private const val LAUNCHER_VARIABLE = "_JPACKAGE_LAUNCHER"
 
 private val REPLACED_LIMIT = 5.seconds
@@ -23,20 +23,21 @@ private const val SAME_START_MILLIS = 10_000L
 /**
  * The command that started the process [info] is of, with its arguments; null where either is not known.
  *
- * @param commandLine the system's own copy of the whole command line, asked only where Java has no arguments.
+ * @param commandLine the whole command line from the system, null where it gives none. It goes before the arguments
+ *   Java has, which end at the first empty one on Linux.
  */
 internal fun relaunchCommand(
     info: ProcessHandle.Info,
     commandLine: () -> List<String>?,
 ): List<String>? {
     val command = info.command().orElse(null) ?: return null
-    val arguments = info.arguments().orElse(null)?.toList() ?: commandLine()?.drop(1) ?: return null
+    val arguments = commandLine()?.drop(1) ?: info.arguments().orElse(null)?.toList() ?: return null
     return listOf(command) + arguments
 }
 
 /**
- * The command of this process. Java knows the arguments on macOS, and on Linux up to a page of them, with all of them
- * in `/proc`. It knows none on Windows, so there only a packaged app that had none has a command.
+ * The command of this process. Linux has the arguments in `/proc`, and Java knows them on macOS. It knows none on
+ * Windows, so there only a packaged app that had none has a command.
  */
 internal fun ownCommand(): List<String>? = try {
     relaunchCommand(ProcessHandle.current().info()) {
