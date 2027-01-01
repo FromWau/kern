@@ -43,7 +43,8 @@ public actual class CrashScreens(context: Context) {
 
     /**
      * Catches the first crash of this process from now on. The handler that was there before still runs after it, so a
-     * crash reporter keeps working. In the process of the crash screen this does nothing.
+     * crash reporter keeps working. Calling it again replaces [app]. In the process of the crash screen this does
+     * nothing.
      *
      * A crash in your app's main process is shown at once. One in any other process of it leaves the app on the screen
      * alone, and [CrashGate] shows its report at the next start.

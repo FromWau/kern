@@ -2,12 +2,10 @@
 
 package com.fromwau.kern.crash.screen
 
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowExceptionHandler
@@ -23,14 +21,7 @@ internal actual fun SavedReportScreen(
             onCloseRequest = onContinue,
             title = report.windowTitle,
         ) {
-            CrashTheme {
-                CrashScreen(
-                    report = report,
-                    modifier = Modifier.fillMaxSize(),
-                    onClose = onContinue,
-                    closeLabel = "Continue",
-                )
-            }
+            SavedReportContent(report, onContinue)
             WhenShowing { onWindowShown.get()?.invoke(ShownWindow(restart = null, close = onContinue)) }
         }
     }
