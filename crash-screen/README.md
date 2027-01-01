@@ -44,8 +44,8 @@ fun installCrashScreen(crashScreens: CrashScreens) {
 ```
 
 `ownPackage` is the package all of your code is under. The report uses it to name the line of the trace to start reading
-at: the first one in your code or in a library you added. `CrashApp(..., name = "Echo")` changes what the screen calls
-your app.
+at: the first one in your code or in a library you added, but not in kern, klap or kortex. Where the exception itself
+has no such line, its causes are searched. `CrashApp(..., name = "Echo")` changes what the screen calls your app.
 
 Then start it on each platform. `App()` is your own UI.
 
@@ -125,8 +125,12 @@ fun main() {
 - A report is saved before anything is shown. If the screen cannot open, or the user leaves it on Android without
   pressing a button, `CrashGate` shows it at the next start.
 - Nothing starts again until the user presses a button. Only the web page loads again by itself, once.
-- The report is deleted when the user presses Restart, Continue or Quit, closes the window or, on Android, goes back.
-  Where Restart cannot start the app, the report stays for the next start.
+- The report is deleted when the user presses Restart, Continue or Quit, or closes the window. On Android, going back
+  deletes it only where it was shown at once. From the screen with Continue it leaves the app, and the report shows
+  again.
+- `CrashGate` shows a waiting report whenever it is composed anew, not only at a start. After a crash outside the main
+  process of an Android app that can be a rotation: the report then takes the place of the running app until Continue.
+- Where Restart cannot start the app, the report stays for the next start.
 - One report is kept. A newer crash replaces it, except on the web, where the first one stays until it was seen.
 - On the web, a promise that was rejected because it was cancelled is no crash. Only errors count, so a rejection with a
   plain text is none either.
@@ -134,13 +138,27 @@ fun main() {
 ## Do your setup inside the gate
 
 If setup that runs before `CrashGate` crashes, it crashes again at the next start, before the report can be shown.
-On iOS the next start is the only chance to show it. So let as much setup as you can run inside the gate:
+On iOS the next start is the only chance to show it. So let as much setup as you can run inside the gate. On Android,
+iOS and the web:
 
 ```kotlin
 private val services by lazy { startServices() }   // yours: opens the database, logs in
 
 @Composable
 fun EchoUi() = CrashGate { App(services) }         // startServices() runs here, after the report was seen
+```
+
+On the desktop the gate goes around the windows:
+
+```kotlin
+fun main() {
+    installCrashScreen(CrashScreens())
+    application {
+        CrashGate {
+            Window(onCloseRequest = ::exitApplication) { App(services) }
+        }
+    }
+}
 ```
 
 `lazy` keeps it to one run where Android creates your activity again.

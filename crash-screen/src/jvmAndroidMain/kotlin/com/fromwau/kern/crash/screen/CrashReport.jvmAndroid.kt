@@ -1,7 +1,14 @@
 package com.fromwau.kern.crash.screen
 
 internal actual fun Throwable.firstOwnFrame(ownPackage: String): String? =
-    stackTrace.firstOrNull { it.isOwn(ownPackage) }?.toString()
+    // A limit, as causes can go round in a circle.
+    generateSequence(this) { thrown -> readOr({ null }) { thrown.cause } }
+        .take(MAX_THROWABLES)
+        .firstNotNullOfOrNull { thrown ->
+            readOr({ null }) { thrown.stackTrace.firstOrNull { it.isOwn(ownPackage) }?.toString() }
+        }
+
+private const val MAX_THROWABLES = 20
 
 // A local class and an anonymous object have no qualified name.
 internal actual val Throwable.typeName: String get() = this::class.qualifiedName ?: javaClass.name
@@ -9,7 +16,7 @@ internal actual val Throwable.typeName: String get() = this::class.qualifiedName
 private fun StackTraceElement.isOwn(ownPackage: String): Boolean =
     className.startsWith("$ownPackage.") || NOT_OWN.none { className.startsWith(it) }
 
-/** Where the frames are of the platform or of the libraries every app with a crash screen has. */
+/** Packages of the platform, Kotlin and Compose, and of kern, klap and kortex, which are passed over alike. */
 private val NOT_OWN = listOf(
     "com.fromwau.kortex.",
     "com.fromwau.kern.",

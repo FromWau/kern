@@ -16,6 +16,9 @@ import androidx.compose.runtime.setValue
  * application { CrashGate { Window(::exitApplication) { App() } } }   // desktop: around the windows, not inside one
  * ```
  *
+ * It looks for a report whenever it is composed anew, not only as the app starts. After a crash of another process of
+ * an Android app, a rotation of the device can thus put the report in place of the running app.
+ *
  * On the desktop it also turns off the error dialog Compose shows for a throw in a window, which would end the process
  * under the crash window.
  *

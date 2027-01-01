@@ -13,7 +13,9 @@ import com.fromwau.kern.text.utf8Size
  * @property type the class of what was thrown, by its qualified name where the platform keeps one.
  * @property message the message of what was thrown, or null where it had none.
  * @property where the first frame of the trace in the app's own code, or in a library it added, which is where to start
- *   reading. Null where the trace has none, and always on Apple's platforms and the web.
+ *   reading. Frames of kern, klap and kortex are passed over, as those of the platform, Kotlin and Compose are. Where
+ *   what was thrown has no such frame it is the first one of its causes, as Android wraps what an activity throws in
+ *   `onCreate`. Null where none has one, and always on Apple's platforms and the web.
  * @property trace the stack trace, causes included.
  * @property recentLog the app's last log lines before the crash, oldest first.
  */
@@ -44,8 +46,8 @@ public data class CrashReport(
 /**
  * Makes the report of a crash, for an app that catches its crashes and shows a [CrashScreen] itself.
  *
- * It holds the type and message of [thrown], its stack trace with the causes, the first frame of it in this app's own
- * code, and the lines its [CrashApp.recentLog] keeps, unless [CrashApp.showLog] is false.
+ * It holds the type and message of [thrown], its stack trace with the causes, the first frame in this app's own code
+ * or a library it added, and the lines its [CrashApp.recentLog] keeps, unless [CrashApp.showLog] is false.
  *
  * Flush your logger first, or the last lines before the crash can be missing:
  *
@@ -84,8 +86,9 @@ internal fun CrashApp.reportOf(
 ).bounded()
 
 /**
- * The first frame of this trace in code under [ownPackage], or in a library that is neither kern's nor the platform's;
- * null where there is none, and where the platform keeps its traces as text only.
+ * The first frame in code under [ownPackage], or in a library that is neither the platform's nor one of kern, klap and
+ * kortex: of this throwable, or else of its nearest cause that has one. Null where there is none, and where the
+ * platform keeps its traces as text only.
  */
 internal expect fun Throwable.firstOwnFrame(ownPackage: String): String?
 
@@ -93,7 +96,7 @@ internal expect fun Throwable.firstOwnFrame(ownPackage: String): String?
 internal expect val Throwable.typeName: String
 
 // The app's own exception may throw from any of its members, and its crash is still to be reported.
-private inline fun <T> readOr(
+internal inline fun <T> readOr(
     instead: (Throwable) -> T,
     read: () -> T,
 ): T = try {

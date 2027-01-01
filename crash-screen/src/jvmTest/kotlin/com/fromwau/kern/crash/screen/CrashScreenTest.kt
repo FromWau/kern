@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -214,6 +215,37 @@ class CrashScreenTest {
     }
 
     @Test
+    fun `the keyboard scrolls the report while a button has the focus`() =
+        // So low that a block of the trace is taller than what is seen of the report.
+        runSkikoComposeUiTest(size = Size(600f, 400f)) {
+            val trace = (1..400).joinToString("\n") { "at frame $it" }
+            setContent {
+                CrashTheme { CrashScreen(REPORT.copy(trace = trace, recentLog = emptyList()), onRestart = {}) }
+            }
+            val headline = onNodeWithText("echo stopped because of a bug")
+            val lastBlock = onNodeWithText("at frame 400", substring = true)
+            val restart = onNodeWithText("Restart").requestFocus()
+            fun press(key: Key) {
+                restart.performKeyInput { pressKey(key) }
+                waitForIdle()
+            }
+
+            press(Key.PageDown)
+            headline.assertDoesNotExist()
+            lastBlock.assertDoesNotExist()
+
+            press(Key.PageUp)
+            headline.assertIsDisplayed()
+
+            press(Key.MoveEnd)
+            val end = lastBlock.getUnclippedBoundsInRoot()
+            assertTrue(end.bottom <= 400.dp, "$end")
+
+            press(Key.MoveHome)
+            headline.assertIsDisplayed()
+        }
+
+    @Test
     fun `a message of 256 KiB in one line scrolls to its end`() = runComposeUiTest {
         val message = "x".repeat(256 * 1024) + " the last word"
         setContent { CrashTheme { CrashScreen(REPORT.copy(message = message)) } }
@@ -307,5 +339,8 @@ internal val REPORT = CrashReport(
         	at com.fromwau.echo.library.Library.read(Library.kt:77)
         	... 3 more
     """.trimIndent(),
-    recentLog = listOf("20:15:01 INFO  player: queue loaded", "20:15:02 WARN  library: read failed"),
+    recentLog = listOf(
+        "2026-12-31T20:15:01.123+01:00 INFO    player - queue loaded",
+        "2026-12-31T20:15:02.456+01:00 WARN    library - read failed",
+    ),
 )
