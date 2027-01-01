@@ -97,9 +97,9 @@ for:
 ## Requirements
 
 - Kotlin 2.5.0 or newer.
-- The JVM and Android artifacts are Java 17 bytecode, so they need JDK 17 or newer; `crash-screen`, `exec`,
-  `exec-coroutines`, `exec-test`, `ffm`, `fs`, `fs-coroutines`, `fs-test`, `logger-file`, `permissions`,
-  `permissions-test` and `socket` need JDK 22 or newer on the JVM.
+- The JVM and Android artifacts are Java 17 bytecode, so they need JDK 17 or newer; `exec`, `exec-coroutines`,
+  `exec-test`, `ffm`, `fs`, `fs-coroutines`, `fs-test`, `logger-file`, `permissions`, `permissions-test` and `socket`
+  need JDK 22 or newer on the JVM.
 - Android needs `minSdk` 26 and `compileSdk` 37.
 - The native and web targets have no such requirement, except `fs`'s file locks on Node.js, which need `node:ffi`:
   Node 26.9 or newer, or 26.1 to 26.8 with `--experimental-ffi`.

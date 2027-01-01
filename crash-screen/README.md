@@ -269,4 +269,4 @@ dependencies {
 
 - KMP consumers put it in `commonMain`.
 - `logger`, `dirs`, `result` and Compose's `runtime` and `ui` come along as `api`.
-- Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
+- Needs what [every kern module needs](../README.md#requirements).
