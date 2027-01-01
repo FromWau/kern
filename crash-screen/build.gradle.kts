@@ -101,9 +101,14 @@ kotlin {
 // Playwright runner, which kern uses, always does.
 tasks.named { it.startsWith("checkComposeUiTestConfigurationFor") }.configureEach { enabled = false }
 
-// Compose's Skia loads in browsers alone, and a test run that cannot load it ends before its first test.
+// For these tests alone: a program on Node.js cannot load this module, as Compose's Skia ends it at start. What Skia
+// misses there is preloaded here, so the tests pass where an app's program would end.
 tasks.withType<KotlinJsTest>().named { it.endsWith("NodeTest") }.configureEach {
     val skiaOnNode = layout.projectDirectory.file("src/webTest/node/skiaOnNode.mjs").asFile
     inputs.file(skiaOnNode).withPropertyName("skiaOnNode").withPathSensitivity(PathSensitivity.RELATIVE)
     nodeJsArgs += "--import=${skiaOnNode.toURI()}"
 }
+
+// The module has no Compose resources, and Compose 1.12.0 leaves this task's folder unset for the device tests of AGP's
+// multiplatform library, which fails them.
+tasks.named { it == "copyAndroidDeviceTestComposeResourcesToAndroidAssets" }.configureEach { enabled = false }
