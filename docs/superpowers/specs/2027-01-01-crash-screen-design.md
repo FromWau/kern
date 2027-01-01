@@ -141,7 +141,8 @@ at com.fromwau.echo.player.Queue.next(Queue.kt:42)
      app running after a throw in a coroutine, which ends it without a hook.
    - **Web (JS and Wasm):** save the report in `localStorage` and load the page again, where `CrashGate` shows it
      before the app. Restart then starts the app in that fresh page. Drawing over the crashed page would rest on a
-     Compose that may be what broke. Where a report is still waiting to be shown, the page is not loaded again, so an app
+     Compose that may be what broke. Where a report is still waiting to be shown, the page is not loaded again, so an
+     app
      that crashes in its setup cannot loop.
 4. The file is deleted once the user pressed a button or closed the screen, not before.
 
@@ -177,7 +178,8 @@ second screen opens. Nothing restarts without a button, so there is no loop.
 
 ## Shown by a throwaway build (2027-01-01)
 
-Code in `handoff/crash-screen/spike`. Run on Android 11 and 16 (emulator), a packaged and a plain Java desktop app on Linux,
+Code in `handoff/crash-screen/spike`. Run on Android 11 and 16 (emulator), a packaged and a plain Java desktop app on
+Linux,
 and JS and Wasm in Chromium and Firefox. Not run: Apple, Windows, WebKit.
 
 **Android**
@@ -186,7 +188,8 @@ and JS and Wasm in Chromium and Firefox. Not run: Apple, Windows, WebKit.
 - Restart has to wait for the old process. Without that the app was started in the dying process and died with it.
 - A second crash within Android's crash interval (1 minute on Android 11, 2 on 16) brings the system's "keeps stopping"
   dialog, once, over the screen. It comes from the previous handler, which crash reporters need, so it stays.
-- A throw in `Application.onCreate` shows at once on Android 11. Android 16 blocks that start, as it does for an app that
+- A throw in `Application.onCreate` shows at once on Android 11. Android 16 blocks that start, as it does for an app
+  that
   is not visible. An app whose `onCreate` throws every time therefore never shows its report there: a limit, in the
   README, with the advice to set up inside `CrashGate`.
 
@@ -201,7 +204,8 @@ and JS and Wasm in Chromium and Firefox. Not run: Apple, Windows, WebKit.
 - A throw in the crash window reached the handler again and looped, so the handler takes the first crash only.
 
 **Web**
-- All six kinds of throw (main, timer, first composition, later composition, effect, `launch`) arrive once, as an `Error`
+- All six kinds of throw (main, timer, first composition, later composition, effect, `launch`) arrive once, as an
+  `Error`
   with type, message and trace, from JS and from Wasm. Some come as `error`, some as `unhandledrejection`.
 - The type is `IllegalStateException` or `kotlin.IllegalStateException`, by the way it came.
 
