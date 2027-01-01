@@ -11,6 +11,7 @@ import com.fromwau.kern.logger.fieldText
 import com.fromwau.kern.logger.lineRenderer
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.terminal.escapeControls
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.update
@@ -56,6 +57,6 @@ public class RecentLog(lines: Int = 40) : LogSink {
     /** The line a log file has for this entry, with what was thrown in brackets in place of its stack trace. */
     private fun LogEntry.line(): String {
         val line = render(copy(throwable = null), Timestamp.On)
-        return throwable?.let { "$line (${fieldText(it, THROWABLE_SUBJECT)})" } ?: line
+        return throwable?.let { "$line (${fieldText(it, THROWABLE_SUBJECT).escapeControls()})" } ?: line
     }
 }

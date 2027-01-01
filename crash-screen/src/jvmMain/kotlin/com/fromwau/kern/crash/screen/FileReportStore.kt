@@ -7,6 +7,7 @@ import com.fromwau.kern.text.encodeUtf8
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -17,6 +18,10 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.Path as JavaPath
 
 private const val REPORT_NAME = "crash.json"
+
+// Around the id of the process that saves.
+private const val TEMPORARY_PREFIX = "crash."
+private const val TEMPORARY_SUFFIX = ".tmp"
 
 /**
  * Keeps the report as `crash.json` in [folder], which a save makes where it is missing. By java.nio, as `kern:fs` has
@@ -30,7 +35,7 @@ internal class FileReportStore(folder: Path) : ReportStore {
     private val folder: JavaPath? = folder.toJavaPathOrNull()
 
     // Made ahead of the crash, when there may be little memory left.
-    private val temporaryName = "crash.${ProcessHandle.current().pid()}.tmp"
+    private val temporaryName = "$TEMPORARY_PREFIX${ProcessHandle.current().pid()}$TEMPORARY_SUFFIX"
     private val openOptions = setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
     private val newFolder = ownerOnly("rwx------")
     private val newFile = ownerOnly("rw-------")
@@ -45,7 +50,7 @@ internal class FileReportStore(folder: Path) : ReportStore {
         folder: JavaPath,
         bytes: ByteArray,
     ): Boolean {
-        // Before JDK 19, createDirectories refuses a folder that is there as a symlink.
+        // createDirectories refuses a folder that is there as a symlink in JDK 17 before 17.0.14, in 18 and in 19.
         if (!Files.isDirectory(folder)) {
             val _ = Files.createDirectories(folder, *newFolder)
         }
@@ -86,7 +91,22 @@ internal class FileReportStore(folder: Path) : ReportStore {
     }
 
     override fun clear() {
-        folder?.let { delete(it.resolve(REPORT_NAME)) }
+        val folder = folder ?: return
+        delete(folder.resolve(REPORT_NAME))
+        // Last, as after a crash on a full heap this may fail.
+        deleteCutOffSaves(folder)
+    }
+
+    /** Deletes what saves left in [folder] that the end of their process cut off. It can hold log lines too. */
+    private fun deleteCutOffSaves(folder: JavaPath) = orElse(Unit) {
+        Files.newDirectoryStream(folder, "$TEMPORARY_PREFIX*$TEMPORARY_SUFFIX").use { files ->
+            for (file in files) {
+                val name = file.fileName.toString()
+                val pid = name.removeSurrounding(TEMPORARY_PREFIX, TEMPORARY_SUFFIX).toLongOrNull() ?: continue
+                // One with this process's own name is of an earlier process with the same id, or not wanted any more.
+                if (name == temporaryName || ProcessHandle.of(pid).isEmpty) delete(file)
+            }
+        }
     }
 
     /** Deletes [file] unless it is a folder, which Java would delete as well where it is empty. */
@@ -112,6 +132,9 @@ private inline fun <T> orElse(
 ): T = try {
     block()
 } catch (_: IOException) {
+    other
+} catch (_: DirectoryIteratorException) {
+    // An IOException in the middle of a listing.
     other
 } catch (_: SecurityException) {
     other

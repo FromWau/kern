@@ -139,7 +139,9 @@ at com.fromwau.echo.player.Queue.next(Queue.kt:42)
    app-private storage without backup on Android (`noBackupFilesDir/kern-crash-screen`, as `:crash` does not know the
    app's id), Application Support on Apple, the state directory of `kern:dirs` on desktop. The desktop saves
    by `java.nio`, as `kern:fs` has no files on the JVM on Windows; Android and Apple save by `kern:fs`. Where the report
-   cannot be built, as on a full heap, a bare one with the app's name and the crash's type takes its place.
+   cannot be built, as on a full heap, a bare one with the app's name and the crash's type takes its place. The bare one
+   is also saved where the full one does not fit. A screen that opens at once still shows the full one, but the next
+   start, or the web page that loads again, shows only the app and the type.
 3. Show it, by platform:
    - **Android:** start the activity, which reads the file, then call the previous handler. That one ends the process
      and lets Crashlytics or Sentry record the crash. Restart starts the app's launch intent and finishes the activity.

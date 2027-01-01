@@ -148,18 +148,7 @@ private val services by lazy { startServices() }   // yours: opens the database,
 fun EchoUi() = CrashGate { App(services) }         // startServices() runs here, after the report was seen
 ```
 
-On the desktop the gate goes around the windows:
-
-```kotlin
-fun main() {
-    installCrashScreen(CrashScreens())
-    application {
-        CrashGate {
-            Window(onCloseRequest = ::exitApplication) { App(services) }
-        }
-    }
-}
-```
+On the desktop `CrashGate` stays around the windows, as [above](#desktop), and the window holds `App(services)`.
 
 `lazy` keeps it to one run where Android creates your activity again.
 
@@ -188,6 +177,9 @@ out of every report. The message of an exception can hold private data too, and 
 
 A report takes at most 256 KiB as text. Of a larger one you get the start of the message, the start of the trace with
 its last cause or its end, and the newest log lines. Each cut says what is missing.
+
+Where there is no room to save even that, only your app's name and the type of the crash are saved. The next start, or
+the web page that loads again, then shows just those.
 
 ## With a crash reporter
 
