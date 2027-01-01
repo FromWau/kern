@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:name="com.fromwau.kern.crash.screen.TestApp">
+        <!-- The app that crashes, in a process of its own, as a crash in the tests' process would end the run. -->
+        <activity
+            android:name="com.fromwau.kern.crash.screen.TestActivity"
+            android:exported="true"
+            android:process=":app">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Stands for another app the user goes to. -->
+        <activity
+            android:name="com.fromwau.kern.crash.screen.OtherActivity"
+            android:exported="false"
+            android:taskAffinity="com.fromwau.kern.crash.screen.other" />
+    </application>
+</manifest>
