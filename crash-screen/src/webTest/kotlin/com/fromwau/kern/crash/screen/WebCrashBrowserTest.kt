@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 // The events go to a target of the test's own: on the real window the test runner takes each for a failed test.
 class WebCrashBrowserTest {
     private val page = newEventTarget()
-    private val saved = MemoryStore()
+    private val saved = PageStore()
     private val store = WebReportStore(saved, ReloadMark(echo))
     private var reloads = 0
     private val crashes = PageCrashes(page) { reloads++ }
@@ -337,7 +337,7 @@ private class NoTrackException(
 
 private fun app(name: String): CrashApp = CrashApp(AppId("com", "fromwau", name), ownPackage = "com.fromwau.$name")
 
-private class MemoryStore : ReportStore {
+private class PageStore : ReportStore {
     val reports = mutableListOf<CrashReport>()
     var isRefusing = false
     private var waiting: CrashReport? = null
