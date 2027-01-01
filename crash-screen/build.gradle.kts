@@ -107,3 +107,7 @@ tasks.withType<KotlinJsTest>().named { it.endsWith("NodeTest") }.configureEach {
     inputs.file(skiaOnNode).withPropertyName("skiaOnNode").withPathSensitivity(PathSensitivity.RELATIVE)
     nodeJsArgs += "--import=${skiaOnNode.toURI()}"
 }
+
+// The module has no Compose resources, and Compose 1.12.0 leaves this task's folder unset for the device tests of AGP's
+// multiplatform library, which fails them.
+tasks.named { it == "copyAndroidDeviceTestComposeResourcesToAndroidAssets" }.configureEach { enabled = false }
