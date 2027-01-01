@@ -13,6 +13,12 @@ internal interface ReportStore {
 
     /** Deletes the report kept, if any. */
     fun clear()
+
+    /**
+     * [clear] for a process about to end: no save puts a report back after it, not even one that is still going.
+     * Only the desktop can have one going by then.
+     */
+    fun clearForGood() = clear()
 }
 
 /** A crash as it is to be shown, and what a store [saved] of it for the next start: [report], a bare one or nothing. */

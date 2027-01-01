@@ -14,6 +14,9 @@ private val BUILD_LIMIT = 1.seconds
 /** For the logger's flush, which takes a second at most, and a disk that may not answer. */
 private val RECORD_LIMIT = 4.seconds
 
+/** What a save still going gets on top before the process ends without the user's choice. Nobody waits for that end. */
+private val LATE_SAVE_LIMIT = 10.seconds
+
 /** How long the crash window waits for the handler before this one, which goes on behind it. */
 private val PREVIOUS_LIMIT = 2.seconds
 private val CLEAR_LIMIT = 2.seconds
@@ -35,9 +38,10 @@ private const val FAILED = 1
  * 3. hide the app's windows and show the crash window until the user is done with it;
  * 4. start the app again where the user wants that, delete the report and end the process.
  *
- * Without a window, or where the app does not start, the report stays for the next start. Every later throw just goes
- * to [previous], and its thread does not wait: it may be the UI thread, which the crash window needs. A crash while
- * [CrashGate] shows a saved report only gets step 2, see [endWithoutReport].
+ * Without a window, or where the app does not start, the report stays for the next start, and a save that took longer
+ * than step 1 waits gets more time before the process ends. Every later throw just goes to [previous], and its thread
+ * does not wait: it may be the UI thread, which the crash window needs. A crash while [CrashGate] shows a saved report
+ * only gets step 2, see [endWithoutReport].
  */
 internal class CrashHandler private constructor(
     private val previous: Thread.UncaughtExceptionHandler?,
@@ -67,7 +71,8 @@ internal class CrashHandler private constructor(
         private lateinit var thread: Thread
         private lateinit var thrown: Throwable
         private val isDealtWith = CountDownLatch(1)
-        private val work = { handle(thread, thrown, isDealtWith) }
+        private val isSaveSettled = CountDownLatch(1)
+        private val work = { handle(thread, thrown, isDealtWith, isSaveSettled) }
         private val worker = newCrashThread(work)
 
         fun start(
@@ -85,6 +90,7 @@ internal class CrashHandler private constructor(
         thread: Thread,
         thrown: Throwable,
         isDealtWith: CountDownLatch,
+        isSaveSettled: CountDownLatch,
     ) {
         if (!claim()) {
             isDealtWith.countDown()
@@ -97,23 +103,43 @@ internal class CrashHandler private constructor(
             return
         }
         val status = try {
-            val report = record(thrown)
+            val report = record(thrown, isSaveSettled)
             isDealtWith.countDown()
             val _ = within(PREVIOUS_LIMIT) { passOn(previous, thread, thrown) }
-            report?.let(::showAndAct) ?: FAILED
+            report?.let { showAndAct(it, isSaveSettled) } ?: FAILED
         } catch (_: Throwable) {
             FAILED
         } finally {
             isDealtWith.countDown()
         }
+        try {
+            isSaveSettled.awaitAtMost(LATE_SAVE_LIMIT)
+        } catch (_: Throwable) {
+            // Out of memory even to wait, and the process is to end all the same.
+        }
         endProcess(status)
     }
 
-    private fun record(thrown: Throwable): CrashReport? {
-        val app = Installed.app ?: return null
-        val store = Installed.store ?: return null
+    /** Saves the report and returns it. [isSaveSettled] is counted down once the save is over, which may be later. */
+    private fun record(
+        thrown: Throwable,
+        isSaveSettled: CountDownLatch,
+    ): CrashReport? {
+        val app = Installed.app
+        val store = Installed.store
+        if (app == null || store == null) {
+            isSaveSettled.countDown()
+            return null
+        }
         val built = AtomicReference<CrashReport?>()
-        if (!within(RECORD_LIMIT) { built.set(app.recordCrash(store, thrown).report) }) {
+        val save = {
+            try {
+                built.set(app.recordCrash(store, thrown).report)
+            } finally {
+                isSaveSettled.countDown()
+            }
+        }
+        if (!within(RECORD_LIMIT, save)) {
             // The disk or a sink never answered, and the window can show the report all the same.
             val _ = within(BUILD_LIMIT) { built.set(app.reportOf(thrown)) }
         }
@@ -198,13 +224,20 @@ internal fun endAfterSavedReportFailed(thrown: Throwable?) {
     newCrashThread(work).startOr(work)
 }
 
-/** Shows [report] and does what the user chose there. Returns the status to end the process with. */
-private fun showAndAct(report: CrashReport): Int {
+/**
+ * Shows [report] and does what the user chose there. Where that deletes the report, a save still going is not wanted
+ * any more, which counts [isSaveSettled] down. Returns the status to end the process with.
+ */
+private fun showAndAct(
+    report: CrashReport,
+    isSaveSettled: CountDownLatch,
+): Int {
     val command = ownCommand()
     val choice = showCrashWindow(report, canRestart = command != null)
     val isRestarted = choice == CrashChoice.Restart && command != null && startAgain(command)
     if (isRestarted || choice == CrashChoice.Quit) {
-        val _ = within(CLEAR_LIMIT) { Installed.store?.clear() }
+        val _ = within(CLEAR_LIMIT) { Installed.store?.clearForGood() }
+        isSaveSettled.countDown()
     }
     return if (isRestarted) RESTARTED else FAILED
 }

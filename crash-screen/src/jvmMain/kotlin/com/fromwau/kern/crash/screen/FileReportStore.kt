@@ -15,6 +15,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.atomic.AtomicBoolean
 import java.nio.file.Path as JavaPath
 
 private const val REPORT_NAME = "crash.json"
@@ -39,6 +40,11 @@ internal class FileReportStore(folder: Path) : ReportStore {
     private val openOptions = setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
     private val newFolder = ownerOnly("rwx------")
     private val newFile = ownerOnly("rw-------")
+
+    private val isClearedForGood = AtomicBoolean()
+
+    /** Held for the move of a save, so that a clear comes before it or after it. */
+    private val moving = Any()
 
     override fun save(report: CrashReport): Boolean {
         val folder = folder ?: return false
@@ -67,7 +73,10 @@ internal class FileReportStore(folder: Path) : ReportStore {
             }
             // Java leaves open whether this replaces a file. Its rename(2) and, on Windows, MoveFileEx both do, and
             // both refuse to replace a folder.
-            val _ = Files.move(temporary, folder.resolve(REPORT_NAME), StandardCopyOption.ATOMIC_MOVE)
+            synchronized(moving) {
+                if (isClearedForGood.get()) return false
+                val _ = Files.move(temporary, folder.resolve(REPORT_NAME), StandardCopyOption.ATOMIC_MOVE)
+            }
             return true
         } finally {
             // Gone already after a rename.
@@ -95,6 +104,11 @@ internal class FileReportStore(folder: Path) : ReportStore {
         delete(folder.resolve(REPORT_NAME))
         // Last, as after a crash on a full heap this may fail.
         deleteCutOffSaves(folder)
+    }
+
+    override fun clearForGood() {
+        isClearedForGood.set(true)
+        synchronized(moving) { clear() }
     }
 
     /** Deletes what saves left in [folder] that the end of their process cut off. It can hold log lines too. */

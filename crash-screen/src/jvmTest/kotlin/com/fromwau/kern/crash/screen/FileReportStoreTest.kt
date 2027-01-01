@@ -82,6 +82,16 @@ class FileReportStoreTest {
     }
 
     @Test
+    fun `nothing is saved after a clear for good`() {
+        assertTrue(store.save(someReport()))
+
+        store.clearForGood()
+
+        assertFalse(store.save(someReport()))
+        assertEquals(emptyList(), namesIn(scratch))
+    }
+
+    @Test
     fun `clear leaves nothing`() {
         assertTrue(store.save(someReport()))
 
