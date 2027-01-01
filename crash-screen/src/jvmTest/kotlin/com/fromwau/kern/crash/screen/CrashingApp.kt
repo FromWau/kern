@@ -49,7 +49,16 @@ internal enum class ThrowIn {
 internal enum class Previous { Noting, Throwing, Stuck, None }
 
 /** What [CrashingApp] does once the crash window shows. */
-internal enum class Press { Quit, Restart, Throw }
+internal enum class Press {
+    Quit,
+    Restart,
+
+    /** Throws in the window itself. */
+    Throw,
+
+    /** Throws on a thread of the app's, with the window open. */
+    ThrowOnThread,
+}
 
 /** The environment variables that tell [CrashingApp] what to do. */
 internal enum class Setting {
@@ -110,6 +119,11 @@ internal object CrashingApp {
             note("window about to throw")
             error("the crash window threw")
         }
+        if (press == Press.ThrowOnThread) {
+            note("window shown")
+            thread { error("elsewhere") }
+            return
+        }
         thread(isDaemon = true) {
             // Long enough for a second window, or an end of the process, to show up.
             Thread.sleep(1_000)
@@ -166,6 +180,8 @@ internal object CrashingApp {
         exit: () -> Unit,
     ) {
         BasicText("echo")
+        // Read while composing: a throw in here is the app's crash, not one of the report shown before.
+        val isStillReport = remember { Installed.isShowingReport }
         when (where) {
             ThrowIn.Composition -> error("boom")
             ThrowIn.LaterComposition -> {
@@ -188,7 +204,7 @@ internal object CrashingApp {
                 }
             }
             else -> LaunchedEffect(Unit) {
-                note("app shown, saved ${Installed.store?.load()?.message}")
+                note("app shown, saved ${Installed.store?.load()?.message}, report showing $isStillReport")
                 exit()
             }
         }

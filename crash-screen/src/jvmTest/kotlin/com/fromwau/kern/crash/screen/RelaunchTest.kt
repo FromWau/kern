@@ -5,6 +5,7 @@ import java.time.Instant
 import java.util.Optional
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -92,7 +93,8 @@ class RelaunchTest {
         try {
             val text = ReplacedProcess.of(child.toHandle()).toText()
             val waited = measureTime { awaitReplacedProcess(text, limit = 30.seconds) }
-            assertTrue(!child.isAlive, "still alive after $waited")
+            // Not child.isAlive, which Java clears a moment after the system has let go of the process.
+            assertFalse(ProcessHandle.of(child.pid()).isPresent, "still there after $waited")
             assertTrue(waited < 25.seconds, "waited $waited")
         } finally {
             val _ = child.destroyForcibly()

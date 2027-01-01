@@ -192,7 +192,12 @@ class CrashWindowTest {
         val ended = runOnDisplay(ThrowIn.Nowhere)
         assertEquals(0, ended.code, "$facts\n${ended.output}")
         assertEquals(
-            listOf("start", "windows [$CRASH_WINDOW]", "saved $STATE_EXCEPTION earlier", "app shown, saved null"),
+            listOf(
+                "start",
+                "windows [$CRASH_WINDOW]",
+                "saved $STATE_EXCEPTION earlier",
+                "app shown, saved null, report showing false",
+            ),
             facts,
         )
     }
@@ -203,6 +208,14 @@ class CrashWindowTest {
         assertEquals(1, ended.code, "$facts\n${ended.output}")
         assertEquals(listOf("start", "window about to throw", "previous the crash window threw"), facts)
         assertFalse(isReportOnDisk, "the next start would throw again")
+    }
+
+    @Test
+    fun `a crash elsewhere while the gate shows a report opens no second window and leaves no report`() {
+        val ended = runOnDisplay(ThrowIn.Nowhere, press = Press.ThrowOnThread)
+        assertEquals(1, ended.code, "$facts\n${ended.output}")
+        assertEquals(listOf("start", "window shown", "previous elsewhere"), facts)
+        assertFalse(isReportOnDisk, "the next start would show a report again")
     }
 
     private companion object {
