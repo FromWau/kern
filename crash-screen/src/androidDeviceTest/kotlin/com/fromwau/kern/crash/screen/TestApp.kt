@@ -2,9 +2,16 @@ package com.fromwau.kern.crash.screen
 
 import android.app.Activity
 import android.app.Application
+import android.app.Service
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
 import android.os.Process
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.platform.ComposeView
@@ -44,7 +51,17 @@ internal data class Start(val process: String, val pid: Int, val isCrashProcess:
     }
 }
 
-internal fun isAlive(pid: Int): Boolean = File("/proc/$pid").exists()
+/** Asked by signal 0, as /proc hides a process of a release app even from the app's other processes. */
+internal fun isAlive(pid: Int): Boolean = try {
+    Os.kill(pid, 0)
+    true
+} catch (_: ErrnoException) {
+    false
+}
+
+internal const val APP = ":app"
+internal const val CRASH = ":crash"
+internal const val OTHER = ":other"
 
 internal const val PREVIOUS_RAN = "previous handler ran"
 internal const val HANDLER_KEPT = "install in the crash process kept the handler"
@@ -71,12 +88,19 @@ class TestApp : Application() {
             return
         }
 
+        // Android does the same to every process of a release app, and a test app is never one.
+        val _ = Os.prctl(OsConstants.PR_SET_DUMPABLE, 0, 0, 0, 0)
         Thread.setDefaultUncaughtExceptionHandler { crashed, thrown ->
             Thread.sleep(previousTakes.get())
             events.add(PREVIOUS_RAN)
             before!!.uncaughtException(crashed, thrown)
         }
-        crashScreens.install(app).assertSuccess()
+        if (process == APP) {
+            // The package's real main process is the tests' own.
+            crashScreens.install(app, mainProcess = packageName + APP).assertSuccess()
+        } else {
+            crashScreens.install(app).assertSuccess()
+        }
     }
 
     companion object {
@@ -107,6 +131,9 @@ class TestActivity : ComponentActivity() {
                 val together = CyclicBarrier(2)
                 repeat(2) { crashOnThread(together) }
             }
+            IN_OTHER_PROCESS -> {
+                val _ = startService(Intent(this, TestService::class.java))
+            }
         }
     }
 
@@ -124,6 +151,18 @@ class TestActivity : ComponentActivity() {
         const val ON_MAIN = "on main"
         const val ON_THREAD = "on a thread"
         const val ON_TWO_THREADS = "on two threads"
+        const val IN_OTHER_PROCESS = "in another process"
+    }
+}
+
+/** Crashes its process soon after it was started. */
+class TestService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Only once Android knows the start was handled, or it would start the service again.
+        val _ = Handler(mainLooper).postDelayed({ error("boom ${TestActivity.IN_OTHER_PROCESS}") }, 500)
+        return START_NOT_STICKY
     }
 }
 

@@ -95,12 +95,35 @@ class CrashActivityTest {
     }
 
     @Test
+    fun `Restart ends a crashed process whose previous handler takes too long`() {
+        val crashed = crash(TestActivity.ON_MAIN, previousTakes = 15_000)
+
+        press("Restart")
+
+        assertRestarted(crashed)
+        assertFalse(PREVIOUS_RAN in events.all(), "the previous handler was done, so nothing was cut off")
+    }
+
+    /** Without it the tests of Restart would pass where a release app's Restart does not wait. */
+    @Test
+    fun `the crashed process is hidden in proc as one of a release app is`() {
+        val crashed = crash(TestActivity.ON_MAIN, previousTakes = 15_000)
+        assertShows("Quit")
+
+        assertTrue(isAlive(crashed.pid))
+        assertFalse(File("/proc/${crashed.pid}").exists())
+    }
+
+    @Test
     fun `a rotation while Restart waits does not stop it`() {
-        val crashed = crash(TestActivity.ON_MAIN, previousTakes = 4_000)
+        val crashed = crash(TestActivity.ON_MAIN, previousTakes = 15_000)
+        val upright = device.displayRotation
         press("Restart")
 
         device.setOrientationLeft()
 
+        await("the screen turned") { device.displayRotation != upright }
+        assertTrue(isAlive(crashed.pid), "Restart was no longer waiting when the screen turned")
         assertRestarted(crashed)
     }
 
@@ -156,6 +179,41 @@ class CrashActivityTest {
         press("Continue")
         assertShows(TestActivity.APP_TEXT)
         assertNull(store.load())
+    }
+
+    @Test
+    fun `a crash in a process that is not the main one leaves the app open and is shown at the next start`() {
+        val app = crash(TestActivity.IN_OTHER_PROCESS)
+        await("the other process started") { events.starts().any { it.process == OTHER } }
+        val other = events.starts().first { it.process == OTHER }
+        await("the other process ended") { !isAlive(other.pid) }
+
+        assertTrue(PREVIOUS_RAN in events.all())
+        assertTrue(isAlive(app.pid))
+        assertShows(TestActivity.APP_TEXT)
+        assertNoCrashScreen()
+        start(TestActivity::class)
+
+        assertShows("boom ${TestActivity.IN_OTHER_PROCESS}")
+        assertShows("Continue")
+    }
+
+    @Test
+    fun `a crash while the gate shows a report deletes it and opens no second screen`() {
+        val waiting = CrashReport("Test app", "Bug", "seen before", where = null, "the trace", recentLog = emptyList())
+        assertTrue(store.save(waiting))
+
+        val crashed = crash(TestActivity.ON_MAIN)
+        await("the crashed process ended") { !isAlive(crashed.pid) }
+
+        assertTrue(PREVIOUS_RAN in events.all())
+        assertNull(store.load())
+        assertNoCrashScreen()
+    }
+
+    private fun assertNoCrashScreen() {
+        assertEquals(0, tasksOf(CrashActivity::class))
+        assertFalse(events.starts().any { it.process == CRASH }, "${events.all()}")
     }
 
     @Test
@@ -242,7 +300,7 @@ class CrashActivityTest {
     private fun endTestApp() {
         activities.appTasks.forEach { task -> val _ = ifItExists { task.finishAndRemoveTask() } }
         activities.runningAppProcesses.orEmpty()
-            .filter { it.processName.endsWith(APP) || it.processName.endsWith(CRASH) }
+            .filter { running -> listOf(APP, CRASH, OTHER).any { running.processName == context.packageName + it } }
             .forEach { process ->
                 Process.killProcess(process.pid)
                 await("${process.processName} ended") { !isAlive(process.pid) }
@@ -258,8 +316,6 @@ class CrashActivityTest {
     }
 
     companion object {
-        private const val APP = ":app"
-        private const val CRASH = ":crash"
         private val TIMEOUT = 20.seconds
 
         // From the second crash in a minute on, Android's own dialog covers the screen and keeps the old process alive.
