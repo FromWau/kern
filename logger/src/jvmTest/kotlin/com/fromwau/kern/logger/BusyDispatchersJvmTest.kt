@@ -50,7 +50,11 @@ class BusyDispatchersJvmTest {
             }
         }
         assertTrue(
-            becomesTrueHere { spinning.value == cores && blocking.value == io },
+            becomesTrueHere {
+                // Default now and then leaves a loop queued beside a parked thread, until another launch wakes it.
+                val _ = CoroutineScope(Dispatchers.Default).launch {}
+                spinning.value == cores && blocking.value == io
+            },
             "Default runs ${spinning.value} of $cores loops, IO ${blocking.value} of $io",
         )
     }
