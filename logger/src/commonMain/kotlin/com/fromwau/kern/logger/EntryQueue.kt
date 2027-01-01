@@ -8,6 +8,7 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.jvm.JvmField
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -59,6 +60,10 @@ internal fun SinkError?.answerTo(entries: List<LogEntry>): SinkError? {
 /** The [EntryQueue.Node.position] of an entry that was dropped and never queued. */
 private const val DROPPED = -1L
 
+/** How long a log call that waits for room sleeps at most before it looks for itself, as its wake can be lost. */
+// Worked out at each use, as a full heap can break an initializer for good.
+private inline val LONGEST_SLEEP: Duration get() = 1.seconds
+
 /** What became of a log call's offer. */
 internal sealed interface Offered {
     /** An enum, so that all of these are loaded by the first log call: one first needed on a full heap stays broken. */
@@ -89,6 +94,10 @@ internal sealed interface Offered {
         var outcome: Outcome? = null
             private set
 
+        /** The one in line behind this. Guarded by the queue's lock. */
+        @JvmField
+        var next: Waiting? = null
+
         fun endWith(outcome: Outcome) {
             this.outcome = outcome
         }
@@ -98,9 +107,9 @@ internal sealed interface Offered {
 // For whoever counts what leaves a queue, which is to throw nothing once it has counted. No function types, as on JS a
 // lambda that returns nothing makes a call to return.
 
-/** Counts what a queue gives up as lost. */
+/** Works out the count of lost entries once [EntryQueue.drain] has added those it gives up, and changes none itself. */
 internal fun interface CountLost {
-    fun count(entries: List<LogEntry>)
+    fun countWith(entries: List<LogEntry>): Long
 }
 
 /** Counts what a queue dropped, and how many of that because the queue has ended and not because it was full. */
@@ -143,8 +152,10 @@ internal class EntryQueue(
     private var isEnded = false
 
     // Log calls waiting for room under DropPolicy.Wait. Room is handed to the first of them as it appears, so while
-    // one waits the queue is full, but for what goOn has to do first.
-    private val callers = ArrayDeque<Offered.Waiting>()
+    // one waits the queue is full, but for what goOn has to do first. Linked by hand, as an ArrayDeque that breaks off
+    // in a remove is left with a hole for its first, and nobody behind that gets room again.
+    private var firstCaller: Offered.Waiting? = null
+    private var lastCaller: Offered.Waiting? = null
 
     // Where findOldest stands in each line, only while it runs and while isUnlinking.
     private val cursors = arrayOfNulls<Node>(lines.size)
@@ -174,7 +185,15 @@ internal class EntryQueue(
 
     /** How many log calls wait for room. */
     val waitingCalls: Int
-        get() = lock.withLock { callers.size }
+        get() = lock.withLock {
+            var count = 0
+            var caller = firstCaller
+            while (caller != null) {
+                count++
+                caller = caller.next
+            }
+            count
+        }
 
     /** Where the newest entry queued so far stands, for [isSettled]. */
     val newest: Long
@@ -226,6 +245,7 @@ internal class EntryQueue(
             while (true) {
                 val left = caller.max - start.elapsedNow()
                 lock.withLock {
+                    goOn()
                     caller.outcome?.let { return it }
                     if (!left.isPositive() || !callerMayWait()) {
                         if (!left.isPositive()) {
@@ -235,7 +255,7 @@ internal class EntryQueue(
                         return outOfLine(caller)
                     }
                 }
-                caller.thread.park(left)
+                caller.thread.park(if (left < LONGEST_SLEEP) left else LONGEST_SLEEP)
                 // An interrupted thread does not park.
                 if (takeInterrupt()) isInterrupted = true
             }
@@ -311,10 +331,15 @@ internal class EntryQueue(
     val unsettledBatch: Batch?
         get() = taken
 
-    /** Takes every waiting entry out once [counting] has counted them as lost; one that throws leaves them all. */
-    fun drain(counting: CountLost) {
+    /**
+     * Takes every waiting entry out and puts what [counting] says of them in [counts] at [place], in one step: where
+     * it throws they are all still there and not counted.
+     */
+    fun drain(counts: LongArray, place: Int, counting: CountLost) {
         lock.withLock {
-            counting.count(findOldest(waiting))
+            val count = counting.countWith(findOldest(waiting))
+            // Plain fields from here on, as nothing may come between the count and the entries.
+            counts[place] = count
             isUnlinking = true
             waiting = 0
             unlinkTaken()
@@ -338,7 +363,7 @@ internal class EntryQueue(
             dropped++
         }
         while (true) {
-            val caller = callers.firstOrNull() ?: break
+            val caller = firstCaller ?: break
             if (!caller.node.isSettled) dropped++
             leave(caller) { dropAtEnd(it.entry) { it.position = DROPPED } }.also { caller.thread.unpark() }
         }
@@ -378,7 +403,9 @@ internal class EntryQueue(
         val getsInLine = behindOwn || !isStuck && mayWait && callerMayWait()
         if (drop !is DropPolicy.Wait || !getsInLine) return replaceWith(node, at)
         val caller = Offered.Waiting(node, currentParkableThread(), drop.max, takes)
-        callers.addLast(caller)
+        val last = lastCaller
+        if (last == null) firstCaller = caller else last.next = caller
+        lastCaller = caller
         settled(at)
         return caller
     }
@@ -389,7 +416,7 @@ internal class EntryQueue(
      */
     private fun endWaitsAheadOf(caller: Offered.Waiting) {
         while (true) {
-            val ahead = callers.first()
+            val ahead = firstCaller ?: return
             if (ahead === caller) return
             val _ = leave(ahead) { replaceWith(it, unread) }
             ahead.thread.unpark()
@@ -400,13 +427,31 @@ internal class EntryQueue(
 
     /**
      * Has [settle] queue or drop what [caller] has in line, and then takes it out. In this order, so that it is in line
-     * still where that breaks off. Where only the rest of this did, its entry [Node.isSettled] and stays as it is.
+     * still where that breaks off. Where only the rest of this did, what it was told and its entry stay as they are.
      */
     private inline fun leave(caller: Offered.Waiting, settle: (Node) -> Offered.Outcome): Offered.Outcome {
-        val outcome = if (caller.node.isSettled) Offered.Outcome.Queued else settle(caller.node)
+        val outcome = caller.outcome
+            ?: if (caller.node.isSettled) Offered.Outcome.Queued else settle(caller.node)
         caller.endWith(outcome)
-        val _ = callers.remove(caller)
+        unlink(caller)
         return outcome
+    }
+
+    private fun unlink(caller: Offered.Waiting) {
+        var before: Offered.Waiting? = null
+        var at = firstCaller
+        while (at !== caller) {
+            before = at
+            at = at?.next ?: return
+        }
+        val next = caller.next
+        val first = if (before == null) next else firstCaller
+        val last = if (next == null) before else lastCaller
+        // Plain fields from here on, as nobody behind a break in the line would get room.
+        if (before != null) before.next = next
+        firstCaller = first
+        lastCaller = last
+        caller.next = null
     }
 
     // In add, replaceWith and what they call, each call comes before the first change for the new entry or is itself
@@ -496,8 +541,10 @@ internal class EntryQueue(
     }
 
     private fun admitCallers() {
-        while (waiting < capacity) {
-            val caller = callers.firstOrNull() ?: return
+        while (true) {
+            val caller = firstCaller ?: return
+            // One whose entry has its place already only has to leave the line, which takes no room.
+            if (waiting >= capacity && !caller.node.isSettled) return
             val _ = leave(caller) { add(it, unread) }
             caller.thread.unpark()
         }

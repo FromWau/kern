@@ -461,8 +461,13 @@ internal class SinkBooks(
             countDropped()
         } else {
             queue.drain(
+                losses.byCause,
+                cause.ordinal,
                 object : CountLost {
-                    override fun count(entries: List<LogEntry>) = losing(cause, entries) {}
+                    override fun countWith(entries: List<LogEntry>): Long {
+                        if (entries.isNotEmpty()) isUntold = true
+                        return losses.with(cause, entries)
+                    }
                 },
             )
         }
