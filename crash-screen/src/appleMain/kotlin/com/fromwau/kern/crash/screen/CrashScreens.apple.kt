@@ -27,7 +27,7 @@ public actual class CrashScreens {
         }
 }
 
-/** Saves the first crash, lets the hook that was there before have it, and ends the process. */
+/** Records the first crash, lets the hook that was there before have it, and ends the process. */
 private object CrashHook {
     private val isSet = AtomicBoolean(false)
     private val previous = AtomicReference<ReportUnhandledExceptionHook?>(null)
@@ -47,7 +47,7 @@ private object CrashHook {
         if (isHandlingCrash) return
         if (hasCrashed.compareAndSet(expectedValue = false, newValue = true)) {
             isHandlingCrash = true
-            save(thrown)
+            record(thrown)
             callPrevious(thrown)
         } else {
             // Ending the process now would cut off the thread that is saving the first crash, which ends it itself.
@@ -57,10 +57,15 @@ private object CrashHook {
         terminateWithUnhandledException(thrown)
     }
 
-    private fun save(thrown: Throwable) {
+    private fun record(thrown: Throwable) {
         val app = Installed.app ?: return
         val store = Installed.store ?: return
-        val _ = recordCrash(store) { app.reportOf(thrown) }
+        if (Installed.isShowingReport) {
+            // The report may be what crashed, and would then stop every start.
+            store.clear()
+        } else {
+            val _ = app.recordCrash(store, thrown)
+        }
     }
 
     private fun callPrevious(thrown: Throwable) {
