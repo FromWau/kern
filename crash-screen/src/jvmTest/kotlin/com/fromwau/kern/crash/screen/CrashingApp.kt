@@ -15,6 +15,11 @@ import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.javaCommand
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.awt.AWTEvent
+import java.awt.EventQueue
+import java.awt.Toolkit
+import java.awt.event.AWTEventListener
+import java.awt.event.WindowEvent
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
@@ -41,6 +46,9 @@ internal enum class ThrowIn {
     FullStack,
     FullHeap,
 
+    /** On a thread of its own, while the app is slow to open its first window. */
+    SlowStart,
+
     /** Nowhere: a report of an earlier run waits for the gate. */
     Nowhere,
 }
@@ -52,6 +60,12 @@ internal enum class Previous { Noting, Throwing, Stuck, None }
 internal enum class Press {
     Quit,
     Restart,
+
+    /** Presses Restart after the file with the arguments of `java` was deleted. */
+    RestartWithoutArgumentFile,
+
+    /** Closes every window of the process, as an app's own code may. */
+    DisposeWindows,
 
     /** Throws in the window itself. */
     Throw,
@@ -73,6 +87,10 @@ internal enum class Setting {
 }
 
 internal const val CRASH_WINDOW = "echo stopped"
+private const val APP_WINDOW = "echo"
+
+/** The file beside the facts that `java` may have its arguments from. */
+internal const val ARGUMENT_FILE = "arguments.txt"
 
 /** An app that crashes, and notes what it saw in a file, one fact a line after its process id. */
 internal object CrashingApp {
@@ -81,6 +99,9 @@ internal object CrashingApp {
 
     /** What fills the heap, held so that the heap stays full after the throw. */
     private val held = mutableListOf<ByteArray>()
+
+    private val isCrashWindowShown = CountDownLatch(1)
+    private val isAppWindowOpened = CountDownLatch(1)
 
     @Synchronized
     private fun note(fact: String) = facts.appendText("${ProcessHandle.current().pid()} $fact\n")
@@ -114,6 +135,7 @@ internal object CrashingApp {
     }
 
     private fun pressWhenShown(shown: ShownWindow) {
+        isCrashWindowShown.countDown()
         val press = Press.valueOf(Setting.KERN_TEST_PRESS.read())
         if (press == Press.Throw) {
             note("window about to throw")
@@ -125,13 +147,45 @@ internal object CrashingApp {
             return
         }
         thread(isDaemon = true) {
+            if (ThrowIn.valueOf(Setting.KERN_TEST_THROW.read()) == ThrowIn.SlowStart) showAppWindowAgain()
             // Long enough for a second window, or an end of the process, to show up.
             Thread.sleep(1_000)
             val titles = AwtWindow.getWindows().filter { it.isShowing }.map { it.title() }
             note("windows $titles")
             val saved = Installed.store?.load()
             note("saved ${saved?.type} ${saved?.message}")
-            if (press == Press.Restart) checkNotNull(shown.restart) { "no Restart" }.invoke() else shown.close()
+            when (press) {
+                Press.Restart -> checkNotNull(shown.restart) { "no Restart" }.invoke()
+                Press.RestartWithoutArgumentFile -> {
+                    check(File(facts.parentFile, ARGUMENT_FILE).delete())
+                    checkNotNull(shown.restart) { "no Restart" }.invoke()
+                }
+                Press.DisposeWindows -> EventQueue.invokeAndWait { AwtWindow.getWindows().forEach { it.dispose() } }
+                else -> shown.close()
+            }
+        }
+    }
+
+    /** Waits for the app's window to open, which the system reports for one that was hidden at once too. */
+    private fun noteAppWindowOpened() {
+        val onOpened = AWTEventListener { event ->
+            if (event.id == WindowEvent.WINDOW_OPENED && (event.source as AwtWindow).title() == APP_WINDOW) {
+                note("app window opened")
+                isAppWindowOpened.countDown()
+            }
+        }
+        Toolkit.getDefaultToolkit().addAWTEventListener(onOpened, AWTEvent.WINDOW_EVENT_MASK)
+    }
+
+    /** Shows the app's window a second time once it was opened. */
+    private fun showAppWindowAgain() {
+        isAppWindowOpened.await()
+        Thread.sleep(1_000)
+        EventQueue.invokeAndWait {
+            val window = AwtWindow.getWindows().single { it.title() == APP_WINDOW }
+            val wasShowing = window.isShowing
+            window.isVisible = true
+            note("app window showing $wasShowing, again ${window.isShowing}")
         }
     }
 
@@ -156,6 +210,13 @@ internal object CrashingApp {
             }
             ThrowIn.FullStack -> thread { println(recurse(0)) }.join()
             ThrowIn.FullHeap -> thread { while (true) held += ByteArray(1 shl 20) }.join()
+            ThrowIn.SlowStart -> {
+                noteAppWindowOpened()
+                val _ = thread { error("boom") }
+                Thread.sleep(3_000)
+                isCrashWindowShown.await()
+                showApp(where)
+            }
             ThrowIn.Nowhere -> {
                 check(Installed.store!!.save(app.reportOf(IllegalStateException("earlier"))))
                 showApp(where)
@@ -168,7 +229,7 @@ internal object CrashingApp {
 
     private fun showApp(where: ThrowIn) = application {
         CrashGate {
-            Window(onCloseRequest = ::exitApplication, title = "echo") {
+            Window(onCloseRequest = ::exitApplication, title = APP_WINDOW) {
                 Content(where, ::exitApplication)
             }
         }
@@ -203,6 +264,7 @@ internal object CrashingApp {
                     val _ = scope.launch { error("boom") }
                 }
             }
+            ThrowIn.SlowStart -> Unit
             else -> LaunchedEffect(Unit) {
                 note("app shown, saved ${Installed.store?.load()?.message}, report showing $isStillReport")
                 exit()

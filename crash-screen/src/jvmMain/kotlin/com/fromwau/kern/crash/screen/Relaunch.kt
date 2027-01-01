@@ -11,8 +11,12 @@ import kotlin.time.TimeSource
 /** Names the process a restarted app replaces. */
 internal const val REPLACES_VARIABLE = "KERN_CRASH_SCREEN_REPLACES"
 
-/** Set by a packaged app's launcher on Linux, which reads its command line as the JVM's where it finds this set. */
+/**
+ * Set by a packaged app's launcher on Linux, which reads its command line as the JVM's where it finds a number here. It
+ * is empty in a process the JVM started again with such a command line, as it does for some `LD_LIBRARY_PATH`.
+ */
 private const val LAUNCHER_VARIABLE = "_JPACKAGE_LAUNCHER"
+private const val COMMAND_LINE_OF_JVM = "0"
 
 private val REPLACED_LIMIT = 5.seconds
 private const val REPLACED_POLL_MILLIS = 20L
@@ -36,8 +40,9 @@ internal fun relaunchCommand(
 }
 
 /**
- * The command of this process. Linux has the arguments in `/proc`, and Java knows them on macOS. It knows none on
- * Windows, so there only a packaged app that had none has a command.
+ * The command of this process, null where it is not known or could not start the app again. Linux has the arguments in
+ * `/proc`, and Java knows them on macOS. It knows none on Windows, so there only a packaged app that had none has a
+ * command.
  */
 internal fun ownCommand(): List<String>? = try {
     relaunchCommand(ProcessHandle.current().info()) {
@@ -45,7 +50,7 @@ internal fun ownCommand(): List<String>? = try {
             appPath = System.getProperty("jpackage.app-path"),
             javaCommand = System.getProperty("sun.java.command"),
         )
-    }
+    }?.takeIf { canStart(it) }
 } catch (_: RuntimeException) {
     // The JDK throws a plain one where a system call for the process fails.
     null
@@ -71,19 +76,48 @@ internal fun packagedCommandLine(
     javaCommand: String?,
 ): List<String>? = if (appPath == null || javaCommand == null || ' ' in javaCommand) null else listOf(appPath)
 
+/**
+ * Whether the files [command] starts from are there, and still will be once this process is gone. An update may have
+ * replaced the program, an argument file of `java` is often a temporary one, and an AppImage, which names its mounted
+ * folder in [appDir], takes that away with its process.
+ */
+internal fun canStart(
+    command: List<String>,
+    appDir: String? = System.getenv("APPDIR"),
+): Boolean {
+    val program = File(command.first())
+    if (!program.isFile || !program.canExecute()) return false
+    if (!appDir.isNullOrEmpty() && program.startsWith(appDir)) return false
+    if (program.nameWithoutExtension !in JAVA_LAUNCHERS) return true
+    // Any @ argument, as where the app's own begin is not known; two stand for one in the text.
+    return command.drop(1)
+        .filter { it.startsWith('@') && !it.startsWith("@@") }
+        .all { File(it.drop(1)).isFile }
+}
+
+private val JAVA_LAUNCHERS = setOf("java", "javaw")
+
 /** Starts [command] as a process that waits for this one in its [CrashScreens.install]; false where it cannot start. */
 internal fun startAgain(command: List<String>): Boolean = try {
-    val builder = ProcessBuilder(command).inheritIO()
-    builder.environment().prepareForRelaunch(ReplacedProcess.of(ProcessHandle.current()))
-    val _ = builder.start()
-    true
+    // Looked at again, as the user may have read for a while.
+    val isStarting = canStart(command)
+    if (isStarting) {
+        val builder = ProcessBuilder(command).inheritIO()
+        builder.environment().prepareForRelaunch(ReplacedProcess.of(ProcessHandle.current()))
+        val _ = builder.start()
+    }
+    isStarting
 } catch (e: IOException) {
     e.printStackTrace()
     false
 }
 
 internal fun MutableMap<String, String>.prepareForRelaunch(replaced: ReplacedProcess) {
-    val _ = remove(LAUNCHER_VARIABLE)
+    if (this[LAUNCHER_VARIABLE] == "") {
+        this[LAUNCHER_VARIABLE] = COMMAND_LINE_OF_JVM
+    } else {
+        val _ = remove(LAUNCHER_VARIABLE)
+    }
     this[REPLACES_VARIABLE] = replaced.toText()
 }
 

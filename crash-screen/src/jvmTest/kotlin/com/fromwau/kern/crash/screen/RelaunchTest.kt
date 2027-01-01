@@ -1,5 +1,6 @@
 package com.fromwau.kern.crash.screen
 
+import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.util.Optional
@@ -13,6 +14,9 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
 class RelaunchTest {
+    /** The program of this JVM, as the system names it. */
+    private val java = ProcessHandle.current().info().command().get()
+
     private class Info(
         private val command: String?,
         private val arguments: List<String>?,
@@ -77,6 +81,50 @@ class RelaunchTest {
         val environment = mutableMapOf("_JPACKAGE_LAUNCHER" to "1", "HOME" to "/home/a")
         environment.prepareForRelaunch(ReplacedProcess(pid = 12, startedAt = 345))
         assertEquals(mapOf("HOME" to "/home/a", "KERN_CRASH_SCREEN_REPLACES" to "12:345"), environment)
+    }
+
+    @Test
+    fun `a launcher mark the JVM started under again is filled for the launcher to drop the arguments of the JVM`() {
+        val environment = mutableMapOf("_JPACKAGE_LAUNCHER" to "")
+        environment.prepareForRelaunch(ReplacedProcess(pid = 12, startedAt = 345))
+        assertEquals("0", environment["_JPACKAGE_LAUNCHER"])
+    }
+
+    @Test
+    fun `a command can start where its program is an executable file`() {
+        assertTrue(canStart(listOf(java, "Main"), appDir = null))
+        assertFalse(canStart(listOf("$java (deleted)", "Main"), appDir = null))
+        assertFalse(canStart(listOf(File(java).parent), appDir = null))
+    }
+
+    @Test
+    fun `java cannot start with an argument file that is gone`() {
+        val file = File.createTempFile("kern-arguments", ".txt")
+        try {
+            assertTrue(canStart(listOf(java, "@$file"), appDir = null))
+        } finally {
+            val _ = file.delete()
+        }
+        assertFalse(canStart(listOf(java, "@$file"), appDir = null))
+        assertTrue(canStart(listOf(java, "Main", "@@$file"), appDir = null))
+    }
+
+    @Test
+    fun `only java reads argument files`() {
+        val program = File.createTempFile("kern-program", ".exe")
+        try {
+            assertTrue(program.setExecutable(true))
+            assertTrue(canStart(listOf(program.path, "@someone"), appDir = null))
+        } finally {
+            val _ = program.delete()
+        }
+    }
+
+    @Test
+    fun `a program in an AppImage goes away with its process`() {
+        val folder = File(java).parentFile
+        assertFalse(canStart(listOf(java), appDir = folder.path))
+        assertTrue(canStart(listOf(java), appDir = "${folder.path}x"))
     }
 
     @Test

@@ -3,13 +3,19 @@ package com.fromwau.kern.crash.screen
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import kotlinx.coroutines.delay
+import java.awt.AWTEvent
 import java.awt.EventQueue
 import java.awt.GraphicsEnvironment
+import java.awt.Toolkit
+import java.awt.event.AWTEventListener
+import java.awt.event.ComponentEvent
+import java.awt.event.WindowEvent
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -32,7 +38,7 @@ internal enum class CrashChoice {
     /** The button, or the window was closed. */
     Quit,
 
-    /** No window could be shown, or it threw. */
+    /** No window could be shown, it threw, or the app's own code closed it. */
     NoWindow,
 }
 
@@ -48,17 +54,14 @@ internal val onWindowShown = AtomicReference<((ShownWindow) -> Unit)?>(null)
 internal val CrashReport.windowTitle: String get() = "$app stopped"
 
 /**
- * Hides the app's windows and shows [report] in one of its own until the user is done with it. It blocks, so call it
- * off the UI thread.
+ * Hides the app's windows and shows [report] in one of its own until the user is done with it, for which there is no
+ * limit. It blocks, so call it off the UI thread.
  */
 internal fun showCrashWindow(
     report: CrashReport,
     canRestart: Boolean,
 ): CrashChoice {
     if (GraphicsEnvironment.isHeadless()) return CrashChoice.NoWindow
-
-    // Hidden, not closed: Compose's application ends the process once its last window is gone.
-    val _ = within(HIDE_LIMIT) { EventQueue.invokeAndWait { hideWindowsExcept(null) } }
 
     val choice = CompletableFuture<CrashChoice>()
     val isShownOrOver = CountDownLatch(1)
@@ -70,12 +73,16 @@ internal fun showCrashWindow(
         choose(CrashChoice.NoWindow)
         thrown.printStackTrace()
     }
+    val onlyWindow = OnlyWindow(onGone = { choose(CrashChoice.NoWindow) })
+    val _ = within(HIDE_LIMIT) { onlyWindow.takeOver() }
+
     newThread("kern crash window", keepsProcess = false) {
         try {
             application(exitProcessOnExit = false) {
                 HandlingWindowErrors(fail) {
                     CrashWindow(
                         report = report,
+                        onCreated = onlyWindow::keep,
                         onShown = { isShownOrOver.countDown() },
                         onRestart = if (canRestart) ({ choose(CrashChoice.Restart) }) else null,
                         onQuit = { choose(CrashChoice.Quit) },
@@ -95,6 +102,7 @@ internal fun showCrashWindow(
 @Composable
 private fun CrashWindow(
     report: CrashReport,
+    onCreated: (AwtWindow) -> Unit,
     onShown: () -> Unit,
     onRestart: (() -> Unit)?,
     onQuit: () -> Unit,
@@ -103,6 +111,8 @@ private fun CrashWindow(
         onCloseRequest = onQuit,
         title = report.windowTitle,
     ) {
+        // While composing, which is before the window shows and would be hidden as one of the app's.
+        remember(window) { onCreated(window) }
         CrashTheme {
             CrashScreen(
                 report = report,
@@ -113,8 +123,6 @@ private fun CrashWindow(
         }
         WhenShowing {
             onShown()
-            // Compose shows a window a moment after composing it, so one of the app's may have come up since.
-            hideWindowsExcept(window)
             onWindowShown.get()?.invoke(ShownWindow(restart = onRestart, close = onQuit))
         }
     }
@@ -129,15 +137,42 @@ internal fun FrameWindowScope.WhenShowing(action: () -> Unit) {
     }
 }
 
-/** Hides every window but [kept] and those it owns. */
-private fun hideWindowsExcept(kept: AwtWindow?) {
-    AwtWindow.getWindows()
-        .filter { it.isVisible && (kept == null || (it !== kept && it.owner !== kept)) }
-        .forEach { window ->
-            try {
-                window.isVisible = false
-            } catch (_: Exception) {
-                // The app's own window may throw; the others are still to be hidden.
-            }
+/**
+ * Keeps the crash window the only one on the screen until the process ends, as an app slow to start may open its first
+ * one long after the crash. Calls [onGone] once the crash window itself was closed or hidden by the app's code, which
+ * leaves nobody to end the process.
+ */
+private class OnlyWindow(private val onGone: () -> Unit) : AWTEventListener {
+    private val kept = AtomicReference<AwtWindow?>(null)
+
+    /** Hides the windows there are, and from here on each other one as it shows. Not for the UI thread. */
+    fun takeOver() {
+        val events = AWTEvent.WINDOW_EVENT_MASK or AWTEvent.COMPONENT_EVENT_MASK
+        Toolkit.getDefaultToolkit().addAWTEventListener(this, events)
+        EventQueue.invokeAndWait { AwtWindow.getWindows().forEach(::hideUnlessKept) }
+    }
+
+    fun keep(window: AwtWindow) = kept.set(window)
+
+    override fun eventDispatched(event: AWTEvent) {
+        val window = event.source as? AwtWindow ?: return
+        when (event.id) {
+            // Opened comes the first time alone, shown every time.
+            WindowEvent.WINDOW_OPENED, ComponentEvent.COMPONENT_SHOWN -> hideUnlessKept(window)
+            WindowEvent.WINDOW_CLOSED, ComponentEvent.COMPONENT_HIDDEN ->
+                if (window === kept.get() && !window.isShowing) onGone()
         }
+    }
+
+    // Hidden, not closed: Compose's application ends the process once its last window is gone.
+    private fun hideUnlessKept(window: AwtWindow) {
+        val own = kept.get()
+        val isOwn = own != null && generateSequence(window) { it.owner }.any { it === own }
+        if (isOwn || !window.isVisible) return
+        try {
+            window.isVisible = false
+        } catch (_: Exception) {
+            // The app's own window may throw; the others are still to be hidden.
+        }
+    }
 }
