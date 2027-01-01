@@ -289,22 +289,15 @@ internal class EntryQueue(
         wakesAt = 0
         // Whatever may fail for want of stack or memory comes before anything leaves the queue.
         val take = takes + 1
-        val batch: Batch
-        val left: Int
-        if (single != null) {
-            batch = single.filledWith(oldest)
-            left = waiting - 1
-            val _ = line.removeFirst()
-        } else {
-            batch = Batch(findOldest(minOf(limit, waiting)), oldest.position)
-            left = waiting - batch.size
-            isUnlinking = true
-        }
+        val batch = single?.filledWith(oldest) ?: Batch(findOldest(minOf(limit, waiting)), oldest.position)
+        val left = waiting - batch.size
+        val next = oldest.next
+        if (single != null) line.first = next else isUnlinking = true
         taken = batch
         waiting = left
         takes = take
         isStuck = false
-        if (isUnlinking) unlinkTaken()
+        if (isUnlinking) unlinkTaken() else line.forget(oldest)
         admitCallers()
         return batch
     }
@@ -341,8 +334,7 @@ internal class EntryQueue(
         var dropped = 0
         while (true) {
             val line = oldestLine() ?: break
-            val _ = dropAtEnd(line.first!!.entry) { val _ = line.removeFirst() }
-            waiting--
+            val _ = dropFirst(line, atEnd = 1)
             dropped++
         }
         while (true) {
@@ -417,8 +409,8 @@ internal class EntryQueue(
         return outcome
     }
 
-    // In add, replaceWith and what they call, each call comes before the first change or is itself the first: any may
-    // find the stack full, and the entry is then to be neither queued nor counted here.
+    // In add, replaceWith and what they call, each call comes before the first change for the new entry or is itself
+    // that: any may find the stack full, and the entry is then to be neither queued nor counted here.
 
     private fun add(node: Node, at: IntArray): Offered.Outcome {
         val line = lines[node.entry.level.severity]
@@ -459,9 +451,23 @@ internal class EntryQueue(
                 settled(at)
             }
         }
-        val outcome = dropping(gaveWay.first!!.entry) { val _ = gaveWay.removeFirst() }
-        waiting--
+        val outcome = dropFirst(gaveWay, atEnd = 0)
         val _ = add(node, at)
+        return outcome
+    }
+
+    /** Drops the oldest entry of [line], and counts [atEnd] as dropped because the queue has ended. */
+    private fun dropFirst(line: Line, atEnd: Int): Offered.Outcome {
+        val first = line.first!!
+        val next = first.next
+        val left = waiting - 1
+        val ended = droppedAtEnd + atEnd
+        val outcome = dropping(first.entry) {
+            line.first = next
+            waiting = left
+        }
+        droppedAtEnd = ended
+        line.forget(first)
         return outcome
     }
 
@@ -474,7 +480,7 @@ internal class EntryQueue(
         return outcome
     }
 
-    /** Counts [entry] as dropped once [leave] has taken it out of the queue. */
+    /** Counts [entry] as dropped once [leave] has taken it out of the queue, by writes of plain fields alone. */
     private inline fun dropping(entry: LogEntry, leave: () -> Unit): Offered.Outcome {
         // Without a count [takeDropped] finds nothing.
         hasDropped.store(true)
@@ -571,7 +577,7 @@ internal class EntryQueue(
         @JvmField
         var first: Node? = null
 
-        /** The newest one; stale where none is left and taking out the last one broke off. */
+        /** The newest one; stale where none is left and [forget] broke off. */
         @JvmField
         var last: Node? = null
 
@@ -579,17 +585,17 @@ internal class EntryQueue(
 
         fun removeUpTo(node: Node?) {
             while (first !== node) {
-                val _ = removeFirst()
+                val removed = first!!
+                first = removed.next
+                forget(removed)
             }
         }
 
-        fun removeFirst(): Node {
-            val removed = first!!
-            first = removed.next
+        /** Lets go of [removed], which is no longer the [first]. Nothing but memory depends on it. */
+        fun forget(removed: Node) {
             if (first == null) last = null
             // A removed node the garbage collector promoted would otherwise keep every later one alive.
             removed.next = null
-            return removed
         }
     }
 }

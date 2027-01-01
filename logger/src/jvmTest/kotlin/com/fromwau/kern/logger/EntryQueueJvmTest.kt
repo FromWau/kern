@@ -87,6 +87,19 @@ class EntryQueueJvmTest {
         assertEquals(leastOf { bytesOf { Gap(1, at, at) } }, leastOf { bytesToTakeDropped() })
     }
 
+    private fun bytesToLeaveLine(): Long {
+        val queue = EntryQueue(capacity = 2, DropPolicy.Wait(1.minutes))
+        repeat(2) { val _ = queue.offer(entry("queued")) }
+        val caller = assertIs<Offered.Waiting>(queue.offer(entry("waits")))
+        return bytesOf { queue.leaveLine(caller) }
+    }
+
+    // It is how a log call gives up its place on a full heap, and an object between the steps is a call between them.
+    @Test
+    fun `a call that leaves the line has an entry dropped without an allocation`() {
+        assertEquals(0, leastOf { bytesToLeaveLine() })
+    }
+
     // On a full heap it could fail there, with room free and the call still in line, so its thread's next went first.
     @Test
     fun `a call that waits is given its room without an allocation`() {

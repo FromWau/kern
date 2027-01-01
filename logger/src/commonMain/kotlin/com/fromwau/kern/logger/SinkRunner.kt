@@ -556,11 +556,9 @@ internal class SinkRunner(
                 is Step.Hand -> if (calls.isSuspending) {
                     sending = now
                     calls.send(now, scope, dispatchers()) { wakeOrNote() }
-                    if (!now.hasEnded) {
-                        if (!now.isBroken) return null
-                        // Cancelled as it began: a log call that came before this cannot have seen it.
-                        now.end(IllegalStateException("the send stopped"))
-                    }
+                    // Cancelled as it began: a log call that came before this cannot have seen it.
+                    if (now.isBroken) now.end(IllegalStateException("the send stopped"))
+                    if (!now.hasEnded) return null
                     sending = null
                     now.then(calls.sent(now))
                 } else {
