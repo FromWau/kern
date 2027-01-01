@@ -33,9 +33,18 @@ internal class PageCrashes(
         val thrown = value.kotlinThrowableOrNull()
         if (thrown == null && !isError(value)) return
         if (isRejection && (thrown is CancellationException || isAbortError(value))) return
+        // A report whose drawing throws would otherwise stop every start.
+        if (Installed.isShowingReport) {
+            store.clear()
+            return
+        }
         // What follows a crash is often only its consequence, so the first report stays.
         if (store.load() != null) return
-        val crash = recordCrash(store) { if (thrown != null) app.reportOf(thrown) else app.reportOfError(value) }
+        val crash = if (thrown != null) {
+            app.recordCrash(store, thrown)
+        } else {
+            app.recordCrash(store, type = { typeOf(value) }) { app.reportOfError(value) }
+        }
         if (crash.isSaved && store.claimReload()) reload()
     }
 
@@ -49,11 +58,13 @@ internal class PageCrashes(
 internal expect fun JsAny.kotlinThrowableOrNull(): Throwable?
 
 private fun CrashApp.reportOfError(error: JsAny): CrashReport = reportOf(
-    type = textOrNull(error, "name")?.removePrefix("kotlin.") ?: "Error",
+    type = typeOf(error),
     message = textOrNull(error, "message"),
     where = null,
     trace = traceOf(error),
 )
+
+private fun typeOf(error: JsAny): String = textOrNull(error, "name")?.removePrefix("kotlin.") ?: "Error"
 
 private fun traceOf(error: JsAny): String {
     val trace = textOrNull(error, "stack") ?: describe(error)

@@ -20,6 +20,10 @@ import kotlin.js.js
 public actual class CrashScreens {
     public actual val isCrashProcess: Boolean = false
 
+    /**
+     * Installs the crash screen for [app], in place of the one before. An app that clears the browser's storage when it
+     * starts can lose a report that was not shown yet.
+     */
     public actual fun install(app: CrashApp): EmptyResult<CrashScreenError> {
         val crashes = windowCrashes ?: return Err(CrashScreenError.Unsupported)
         val store = WebReportStore(LocalStorageStore(app.id), ReloadMark(app.id))
