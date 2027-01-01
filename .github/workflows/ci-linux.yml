@@ -63,6 +63,8 @@ jobs:
       - run: >-
           ./gradlew assemble checkTestNames compileCommonMainKotlinMetadata compileNativeMainKotlinMetadata
           --continue
+      # Only a host other than a Mac compiles logger's stand-in for its C, src/appleElsewhere.
+      - run: ./gradlew -Pkern.appleTargets=true :logger:compileKotlinMacosArm64 :logger:compileKotlinIosArm64
       - uses: actions/cache/save@v6
         if: ${{ !cancelled() && steps.setup.outputs.konan-key != '' && steps.setup.outputs.konan-hit != 'true' }}
         with:

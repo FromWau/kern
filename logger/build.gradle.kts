@@ -117,3 +117,14 @@ kotlin {
 
 // A run added by hand is part of no other task, so CI would leave it out.
 tasks.named("jsTest") { dependsOn("jsNodeChildProcessTest") }
+
+// Nothing in a build against such a publish shows it, only the saved log on a device.
+if (!HostManager.hostIsMac) {
+    tasks.withType<PublishToMavenLocal>()
+        .matching { it.name.contains("MacosArm64") || it.name.contains("IosArm64") }
+        .configureEach {
+            doFirst {
+                logger.warn("$path was not built on a Mac: `log show` prints <compose failure> for its log lines.")
+            }
+        }
+}
