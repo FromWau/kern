@@ -605,6 +605,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       piece, which logcat cuts off. Missing, for the owner to choose from: Crashlytics, use from Swift, stripped calls,
       download size and minSdk 26 on phones; `FileSink` on the JVM without JDK 22 and on Windows, rolling by time,
       compression, settings from a file, a hook that closes at exit, the caller's line on the JVM.
+    - [ ] Wanted by the owner (2027-01-01): a Crashlytics sink as a module of its own, for Android and iOS, and a logger
+      that works well in iOS apps, from Swift too. Check that no platform log cuts an entry off.
     - [ ] Left in `EntryQueue` where a full heap ends a step (found by reading, 2027-01-01; the first needs two such
       breaks, the others are older than L5):
       - `callers.remove` can leave a null head in the `ArrayDeque`, which `admitCallers` and `end` take for an empty line.
