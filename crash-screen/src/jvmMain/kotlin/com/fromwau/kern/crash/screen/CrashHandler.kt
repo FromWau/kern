@@ -7,6 +7,9 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
+/** For building a report once more, where saving the first one never ended. */
+private val BUILD_LIMIT = 1.seconds
+
 /** For the logger's flush, which takes a second at most, and a disk that may not answer. */
 private val RECORD_LIMIT = 4.seconds
 
@@ -29,7 +32,7 @@ private const val FAILED = 1
  * 4. delete the report, start the app again where the user wants that, and end the process.
  *
  * Without a window, step 4 only ends the process, and the report waits for the next start. Every later throw just goes
- * to [previous].
+ * to [previous]. A crash while [CrashGate] shows a saved report only gets step 2, see [endWithoutReport].
  */
 internal class CrashHandler private constructor(
     private val previous: Thread.UncaughtExceptionHandler?,
@@ -47,7 +50,7 @@ internal class CrashHandler private constructor(
         } catch (_: OutOfMemoryError) {
             work()
         }
-        isDealtWith.awaitAtMost(RECORD_LIMIT + 1.seconds)
+        isDealtWith.awaitAtMost(RECORD_LIMIT + BUILD_LIMIT)
     }
 
     private fun handle(
@@ -58,6 +61,11 @@ internal class CrashHandler private constructor(
         if (!claim()) {
             val _ = within(PREVIOUS_LIMIT) { passOn(thread, thrown) }
             isDealtWith.countDown()
+            return
+        }
+        if (Installed.isShowingReport) {
+            isDealtWith.countDown()
+            endWithoutReport { passOn(thread, thrown) }
             return
         }
         val status = try {
@@ -77,10 +85,9 @@ internal class CrashHandler private constructor(
         val app = Installed.app ?: return null
         val store = Installed.store ?: return null
         val built = AtomicReference<CrashReport?>()
-        val _ = within(RECORD_LIMIT) {
-            // Kept before the save, so a disk that never answers does not take the report from the window.
-            val crash = recordCrash(store) { app.reportOf(thrown).also(built::set) }
-            built.set(crash.report)
+        if (!within(RECORD_LIMIT) { built.set(app.recordCrash(store, thrown).report) }) {
+            // The disk or a sink never answered, and the window can show the report all the same.
+            val _ = within(BUILD_LIMIT) { built.set(app.reportOf(thrown)) }
         }
         val name = thrown.javaClass.name
         return built.get() ?: app.reportOf(type = name, message = null, where = null, trace = name)
@@ -124,19 +131,24 @@ internal class CrashHandler private constructor(
 }
 
 /**
- * Ends the process after the screen of a saved report threw [thrown]. That report is deleted, as the next start would
- * throw on it again and never get to the app.
+ * Ends the process after a crash while a saved report was showing. That report is deleted and none is saved: drawing it
+ * may be what threw, and then no start would ever get to the app.
  */
+private fun endWithoutReport(passOn: () -> Unit) {
+    val _ = within(CLEAR_LIMIT) { Installed.store?.clear() }
+    val _ = within(PREVIOUS_LIMIT, passOn)
+    endProcess(FAILED)
+}
+
+/** Ends the process after the window of a saved report threw [thrown], as [CrashHandler] does for any other thread. */
 internal fun endAfterSavedReportFailed(thrown: Throwable) {
     if (!CrashHandler.claim()) return
     val thread = Thread.currentThread()
     newThread("kern crash", keepsProcess = true) {
-        val _ = within(CLEAR_LIMIT) { Installed.store?.clear() }
-        val _ = within(PREVIOUS_LIMIT) {
+        endWithoutReport {
             val handler = Thread.getDefaultUncaughtExceptionHandler()
             if (handler == null) printAsTheJvmDoes(thread, thrown) else handler.uncaughtException(thread, thrown)
         }
-        endProcess(FAILED)
     }.start()
 }
 

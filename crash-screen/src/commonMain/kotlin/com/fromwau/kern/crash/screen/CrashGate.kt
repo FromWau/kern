@@ -1,7 +1,7 @@
 package com.fromwau.kern.crash.screen
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,19 +32,42 @@ public fun CrashGate(content: @Composable () -> Unit) {
         if (report == null) {
             content()
         } else {
-            DisposableEffect(Unit) {
-                Installed.isShowingReport = true
-                onDispose { Installed.isShowingReport = false }
+            WhileShowingReport {
+                SavedReportScreen(
+                    report = report,
+                    onContinue = {
+                        store?.clear()
+                        // Before the app composes, whose crash is one to save again.
+                        Installed.isShowingReport = false
+                        waiting = null
+                    },
+                )
             }
-            SavedReportScreen(
-                report = report,
-                onContinue = {
-                    store?.clear()
-                    waiting = null
-                },
-            )
         }
     }
+}
+
+/** Shows [content] with [Installed.isShowingReport] set, its first composition included. */
+@Composable
+internal fun WhileShowingReport(content: @Composable () -> Unit) {
+    val _ = remember { ShowingMark() }
+    content()
+}
+
+/** Sets [Installed.isShowingReport] as it is made, since an effect would run only after a composition that worked. */
+private class ShowingMark : RememberObserver {
+    init {
+        Installed.isShowingReport = true
+    }
+
+    override fun onRemembered() = Unit
+
+    override fun onForgotten() {
+        Installed.isShowingReport = false
+    }
+
+    // The composition threw, and the crash handler, which comes next, is to see what was showing.
+    override fun onAbandoned() = Unit
 }
 
 /** Shows [report], left by an earlier run, until the user presses the button that calls [onContinue]. */
