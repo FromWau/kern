@@ -27,7 +27,9 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import java.awt.datatransfer.ClipboardOwner
 import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.Transferable
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -141,6 +143,50 @@ class CrashScreenTest {
     }
 
     @Test
+    fun `a clipboard that refuses without a word says Not copied`() = runComposeUiTest {
+        showWith(FakeClipboard(system = RefusingClipboard()))
+
+        onNodeWithText("Copy report").performClick()
+
+        onNodeWithText("Not copied").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Quit stays where it is after a copy that worked`() = quitStaysAfterCopying(worked = true, label = "Copied")
+
+    @Test
+    fun `Quit stays where it is after a copy that failed`() =
+        quitStaysAfterCopying(worked = false, label = "Not copied")
+
+    @Test
+    fun `a second copy with the same outcome shows that it happened`() = runComposeUiTest {
+        var copies = 0
+        setContent {
+            CrashTheme {
+                CrashScreen(
+                    REPORT,
+                    onCopy = {
+                        copies++
+                        false
+                    },
+                )
+            }
+        }
+        onNodeWithText("Copy report").performClick()
+        onNodeWithText("Not copied").assertIsDisplayed()
+
+        // Stopped, or the clock could run past the moment between the two outcomes.
+        mainClock.autoAdvance = false
+        onNodeWithText("Not copied").performClick()
+        mainClock.advanceTimeBy(100)
+        onNodeWithText("Copy report").assertIsDisplayed()
+
+        mainClock.advanceTimeBy(1_000)
+        onNodeWithText("Not copied").assertIsDisplayed()
+        assertEquals(2, copies)
+    }
+
+    @Test
     fun `the trace can be selected and copied by hand`() = runComposeUiTest {
         val clipboard = FakeClipboard()
         showWith(clipboard)
@@ -190,6 +236,21 @@ class CrashScreenTest {
             onNodeWithText("echo stopped because of a bug").assertIsDisplayed()
         }
 
+    private fun quitStaysAfterCopying(
+        worked: Boolean,
+        label: String,
+    ) = runComposeUiTest {
+        setContent {
+            CrashTheme { CrashScreen(REPORT, onRestart = {}, onClose = {}, onCopy = { worked }) }
+        }
+        val before = onNodeWithText("Quit").getUnclippedBoundsInRoot()
+
+        onNodeWithText("Copy report").performClick()
+
+        onNodeWithText(label).assertIsDisplayed()
+        assertEquals(before, onNodeWithText("Quit").getUnclippedBoundsInRoot())
+    }
+
     private fun ComposeUiTest.showWith(clipboard: Clipboard) {
         setContent {
             CompositionLocalProvider(LocalClipboard provides clipboard) {
@@ -217,9 +278,18 @@ class CrashScreenTest {
         override suspend fun setClipEntry(clipEntry: ClipEntry?) {
             check(!isBusy) { "cannot open system clipboard" }
             entry = clipEntry
+            (system as? java.awt.datatransfer.Clipboard)?.setContents(clipEntry?.asAwtTransferable, null)
         }
 
         fun text(): String? = entry?.asAwtTransferable?.getTransferData(DataFlavor.stringFlavor) as String?
+    }
+
+    /** Keeps nothing and does not say so, as AWT's on X11 where the X server refuses. */
+    private class RefusingClipboard : java.awt.datatransfer.Clipboard("refusing") {
+        override fun setContents(
+            contents: Transferable?,
+            owner: ClipboardOwner?,
+        ) = Unit
     }
 }
 
