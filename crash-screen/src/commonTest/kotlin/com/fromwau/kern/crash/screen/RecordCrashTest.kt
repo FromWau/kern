@@ -1,6 +1,5 @@
 package com.fromwau.kern.crash.screen
 
-import com.fromwau.kern.dirs.AppId
 import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.Log
 import com.fromwau.kern.result.assertSuccess
@@ -14,11 +13,11 @@ class RecordCrashTest {
     fun `the report is saved and answered`() {
         val store = MemoryStore()
 
-        val crash = recordCrash(store) { someReport() }
+        val crash = someApp().recordCrash(store, IllegalStateException("no track"))
 
         assertTrue(crash.isSaved)
-        assertEquals(someReport(), crash.report)
-        assertEquals(someReport(), store.load())
+        assertEquals("no track", crash.report.message)
+        assertEquals(store.load(), crash.report)
     }
 
     @Test
@@ -30,7 +29,7 @@ class RecordCrashTest {
         )
 
         for (store in stores) {
-            val crash = recordCrash(store) { someReport() }
+            val crash = someApp().recordCrash(store, type = { "Error" }) { someReport() }
 
             assertFalse(crash.isSaved)
             assertEquals(someReport(), crash.report)
@@ -38,25 +37,37 @@ class RecordCrashTest {
     }
 
     @Test
-    fun `a bare report is saved where building the report throws`() {
+    fun `a report that cannot be built still names the app and the type of the crash`() {
         val store = MemoryStore()
 
-        val crash = recordCrash(store) { throw Error("no memory") }
+        val crash = someApp().recordCrash(store, type = { "no.Track" }) { throw Error("no memory") }
 
         assertTrue(crash.isSaved)
         assertEquals(store.load(), crash.report)
-        assertTrue(crash.report.trace.contains("Error"), crash.report.trace)
+        assertEquals("echo", crash.report.app)
+        assertEquals("no.Track", crash.report.type)
+    }
+
+    @Test
+    fun `a type that cannot be read costs nothing else`() {
+        val noType: () -> String = { throw Error("no memory") }
+
+        val built = someApp().recordCrash(MemoryStore(), noType) { someReport() }
+        val bare = someApp().recordCrash(MemoryStore(), noType) { throw Error("no memory") }
+
+        assertEquals(someReport(), built.report)
+        assertTrue(bare.isSaved)
+        assertEquals("echo", bare.report.app)
     }
 
     @Test
     fun `a line logged just before the crash is in the report`() {
         val recentLog = RecentLog()
-        val app = CrashApp(AppId("com", "fromwau", "echo"), ownPackage = "com.fromwau.echo", recentLog = recentLog)
         Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(recentLog)) }.assertSuccess()
         try {
             Log.tag("player").e { "last words" }
 
-            val crash = recordCrash(MemoryStore()) { app.reportOf(IllegalStateException("no track")) }
+            val crash = someApp(recentLog).recordCrash(MemoryStore(), IllegalStateException("no track"))
 
             assertEquals("ERROR player: last words", crash.report.recentLog.lastOrNull())
         } finally {

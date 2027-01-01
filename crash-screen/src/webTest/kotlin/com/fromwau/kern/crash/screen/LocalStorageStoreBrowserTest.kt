@@ -2,58 +2,86 @@
 
 package com.fromwau.kern.crash.screen
 
+import com.fromwau.kern.dirs.AppId
+import com.fromwau.kern.logger.LogEntry
+import com.fromwau.kern.logger.LogLevel
+import com.fromwau.kern.logger.SinkConfig
+import com.fromwau.kern.result.assertSuccess
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
-private const val KEY = "kern.crash-screen.report"
+private const val KEY = "kern.crash-screen.report/com/fromwau/echo"
 
 class LocalStorageStoreBrowserTest {
+    private val store = LocalStorageStore(AppId("com", "fromwau", "echo"))
+    private val otherStore = LocalStorageStore(AppId("com", "fromwau", "enigma"))
+
     @AfterTest
-    fun cleanUp() = removeItem(KEY)
+    fun cleanUp() {
+        store.clear()
+        otherStore.clear()
+    }
+
+    @Test
+    fun `two apps of one origin each keep their own report`() {
+        assertTrue(store.save(someReport(message = "of echo")))
+        assertNull(otherStore.load())
+        assertTrue(otherStore.save(someReport(message = "of enigma")))
+
+        store.clear()
+
+        assertNull(store.load())
+        assertEquals("of enigma", otherStore.load()?.message)
+    }
 
     @Test
     fun `a saved report loads as it was`() {
-        assertTrue(LocalStorageStore.save(someReport()))
+        assertTrue(store.save(someReport()))
 
-        assertEquals(someReport(), LocalStorageStore.load())
+        assertEquals(someReport(), store.load())
         assertEquals(someReport().toSavedText(), getItem(KEY))
     }
 
     @Test
     fun `the newest report wins`() {
-        assertTrue(LocalStorageStore.save(someReport(message = "first")))
-        assertTrue(LocalStorageStore.save(someReport(message = "second")))
+        assertTrue(store.save(someReport(message = "first")))
+        assertTrue(store.save(someReport(message = "second")))
 
-        assertEquals("second", LocalStorageStore.load()?.message)
+        assertEquals("second", store.load()?.message)
     }
 
     @Test
     fun `a report with a huge message and log fits`() {
-        val huge = "x".repeat(6_000_000)
+        val huge = "x".repeat(2_000_000)
+        val recentLog = RecentLog()
+        val entry = LogEntry(Instant.fromEpochSeconds(0), "app", LogLevel.INFO, huge)
+        recentLog.write(entry, SinkConfig()).assertSuccess()
+        val report = someApp(recentLog).reportOf(type = "Error", message = huge, where = null, trace = huge)
 
-        assertTrue(LocalStorageStore.save(someReport(message = huge, recentLog = List(3) { huge })))
-        assertEquals(3, LocalStorageStore.load()?.recentLog?.size)
+        assertTrue(store.save(report))
+        assertEquals(report, store.load())
     }
 
     @Test
     fun `a broken item loads as null and is deleted`() {
         setItem(KEY, "{")
 
-        assertNull(LocalStorageStore.load())
+        assertNull(store.load())
         assertNull(getItem(KEY))
     }
 
     @Test
     fun `clear leaves nothing`() {
-        assertTrue(LocalStorageStore.save(someReport()))
+        assertTrue(store.save(someReport()))
 
-        LocalStorageStore.clear()
+        store.clear()
 
-        assertNull(LocalStorageStore.load())
+        assertNull(store.load())
         assertNull(getItem(KEY))
     }
 
@@ -67,12 +95,12 @@ class LocalStorageStoreBrowserTest {
 
     @Test
     fun `save is false where localStorage is full`() =
-        withStorage(::fillStorage) { assertFalse(LocalStorageStore.save(someReport())) }
+        withStorage(::fillStorage) { assertFalse(store.save(someReport())) }
 
     private fun assertNothingIsKept() {
-        assertFalse(LocalStorageStore.save(someReport()))
-        assertNull(LocalStorageStore.load())
-        LocalStorageStore.clear()
+        assertFalse(store.save(someReport()))
+        assertNull(store.load())
+        store.clear()
     }
 }
 
@@ -119,5 +147,3 @@ private fun setItem(
     key: String,
     text: String,
 ): Unit = js("globalThis.localStorage.setItem(key, text)")
-
-private fun removeItem(key: String): Unit = js("globalThis.localStorage.removeItem(key)")

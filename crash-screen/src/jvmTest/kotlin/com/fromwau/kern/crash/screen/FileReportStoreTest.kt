@@ -101,6 +101,16 @@ class FileReportStoreTest {
     }
 
     @Test
+    fun `a folder in place of the file loads as null and stays`() {
+        val _ = (file / "kept").writeText("").assertSuccess()
+
+        assertNull(store.load())
+        assertFalse(store.save(someReport()))
+        store.clear()
+        assertTrue((file / "kept").exists())
+    }
+
+    @Test
     fun `only the user may read the file`() {
         assertTrue(store.save(someReport()))
 
@@ -111,7 +121,7 @@ class FileReportStoreTest {
 
     @Test
     fun `the state folder is the one kern dirs names for the app`() {
-        val app = CrashApp(AppId("com", "fromwau", "echo"), ownPackage = "com.fromwau.echo")
+        val app = someApp()
 
         assertEquals(Ok(scratch / "state" / "echo"), app.stateFolder(BaseDirs.under(scratch)))
     }

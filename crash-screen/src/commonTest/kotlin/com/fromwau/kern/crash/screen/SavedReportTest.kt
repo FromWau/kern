@@ -1,11 +1,15 @@
 package com.fromwau.kern.crash.screen
 
-import com.fromwau.kern.text.utf8Size
+import com.fromwau.kern.dirs.AppId
+import com.fromwau.kern.logger.LogEntry
+import com.fromwau.kern.logger.LogLevel
+import com.fromwau.kern.logger.SinkConfig
+import com.fromwau.kern.result.assertSuccess
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 class SavedReportTest {
     @Test
@@ -43,56 +47,41 @@ class SavedReportTest {
     }
 
     @Test
-    fun `a huge message is cut and says so`() {
-        val loaded = assertNotNull(savedReportOrNull(someReport(message = "m".repeat(1_000_000)).toSavedText()))
-
-        val message = assertNotNull(loaded.message)
-        assertTrue(message.startsWith("mmm"))
-        assertTrue(message.endsWith(" ... cut here"))
-        assertTrue(message.length < 20_000)
-    }
-
-    @Test
-    fun `a huge log line is cut and the lines around it stay`() {
-        val lines = listOf("before", "x".repeat(1_000_000), "after")
-
-        val loaded = assertNotNull(savedReportOrNull(someReport(recentLog = lines).toSavedText())).recentLog
-
-        assertEquals(listOf("before", "after"), listOf(loaded.first(), loaded.last()))
-        assertEquals(3, loaded.size)
-        assertTrue(loaded[1].endsWith(" ... cut here"))
-    }
-
-    @Test
-    fun `of a huge log the newest lines stay`() {
-        val lines = List(100) { "$it " + "x".repeat(10_000) }
-
-        val loaded = assertNotNull(savedReportOrNull(someReport(recentLog = lines).toSavedText())).recentLog
-
-        assertTrue(loaded.size in 1..<lines.size)
-        assertEquals(lines.takeLast(loaded.size), loaded)
-    }
-
-    @Test
-    fun `the largest report is within what a store reads back`() {
+    fun `the largest reports an app makes are within what a store reads and load as they were`() {
         // A control character takes six bytes in JSON, the most any character of one byte does.
-        val worst = "\u0001".repeat(256 * 1024)
-        val longLines = CrashReport(worst, worst, worst, worst, worst, List(40) { worst })
-        val manyLines = longLines.copy(recentLog = List(300_000) { "" })
+        val worst = "\u0001".repeat(200_000)
+        val recentLogs = listOf(logOf(List(20) { worst }), logOf(List(3_000) { "" }))
 
-        assertTrue(longLines.toSavedText().utf8Size() <= MAX_SAVED_BYTES)
-        assertTrue(manyLines.toSavedText().utf8Size() <= MAX_SAVED_BYTES)
+        for (recentLog in recentLogs) {
+            val report = someApp(recentLog).reportOf(type = worst, message = worst, where = worst, trace = worst)
+            val text = report.toSavedText()
+
+            assertTrue(text.encodeToByteArray().size <= MAX_SAVED_BYTES, "${text.length} characters")
+            assertEquals(report, savedReportOrNull(text))
+        }
+    }
+
+    private fun logOf(messages: List<String>): RecentLog {
+        val recent = RecentLog(lines = messages.size)
+        for (message in messages) {
+            val entry = LogEntry(Instant.fromEpochSeconds(0), "app", LogLevel.INFO, message)
+            recent.write(entry, SinkConfig()).assertSuccess()
+        }
+        return recent
     }
 }
 
-internal fun someReport(
-    message: String? = "no \"track\" selected\nat all",
-    recentLog: List<String> = listOf("INFO bar: up", "WARN bar: slow"),
-): CrashReport = CrashReport(
+internal fun someApp(recentLog: RecentLog? = null): CrashApp = CrashApp(
+    id = AppId("com", "fromwau", "echo"),
+    ownPackage = "com.fromwau.echo",
+    recentLog = recentLog,
+)
+
+internal fun someReport(message: String? = "no \"track\" selected\nat all"): CrashReport = CrashReport(
     app = "echo",
     type = "IllegalStateException",
     message = message,
     where = "com.fromwau.echo.Queue.next(Queue.kt:42)",
     trace = "IllegalStateException: no track selected\n\tat com.fromwau.echo.Queue.next(Queue.kt:42)\n",
-    recentLog = recentLog,
+    recentLog = listOf("INFO bar: up", "WARN bar: slow"),
 )
