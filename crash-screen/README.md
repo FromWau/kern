@@ -125,7 +125,8 @@ fun main() {
 - A report is saved before anything is shown. If the screen cannot open, or the user leaves it on Android without
   pressing a button, `CrashGate` shows it at the next start.
 - Nothing starts again until the user presses a button. Only the web page loads again by itself, once.
-- The report is deleted when the user presses Restart, Continue or Quit, or closes the window.
+- The report is deleted when the user presses Restart, Continue or Quit, closes the window or, on Android, goes back.
+  Where Restart cannot start the app, the report stays for the next start.
 - One report is kept. A newer crash replaces it, except on the web, where the first one stays until it was seen.
 - On the web, a promise that was rejected because it was cancelled is no crash. Only errors count, so a rejection with a
   plain text is none either.
@@ -177,7 +178,8 @@ as well, if it calls the handler it found.
 
 - **Android:** the old process gets five seconds to end after the user pressed Restart. Then it is ended, along with a
   reporter that is still sending.
-- **Desktop:** the crash window opens after two seconds at most. The reporter goes on behind it until the user is done.
+- **Desktop:** the reporter gets two seconds, then the crash window opens. It goes on behind the window until the user
+  is done.
 - **Web:** the page loads again right after the reporter was told, which can cut off a request it has just started.
 
 ## Show the report in your own window
@@ -233,8 +235,10 @@ fun showCrash(thrown: Throwable) {
 
 - Restart runs the command your app was started with, and there is no Restart button where that is not known. On Windows
   it is known only for a packaged app that was started without arguments.
+- On Windows no report is saved, as [`fs`](../fs/README.md) has no files there on the JVM yet. The crash window still
+  shows at once, but a report that it could not show is lost.
 - On X11, a copied report is gone once the user presses Quit or Restart, unless a clipboard manager runs.
-- Without a display there is no window. The app ends with status 1 and the report waits for the next start.
+- Without a display there is no window. The app ends with status 1, and a saved report waits for the next start.
 
 **Web**
 

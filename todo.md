@@ -616,7 +616,10 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       Left open in it:
       - [ ] Windows: Restart only for a packaged app started without arguments, as Java does not know them there.
         `GetCommandLineW` through FFM would give them.
-      - [ ] Desktop: where Restart fails to start the app, the report is deleted already. Android saves it again.
+      - [x] Desktop: where Restart fails to start the app, the report stays for the next start, as on Android
+        (`082a7676`).
+      - [ ] Windows: no report is saved, as `kern:fs` answers `Unsupported` there on the JVM. A crash before the window
+        can open is lost. `java.nio` in `FileReportStore` there, or `kern:fs` on Windows.
       - [ ] Web: an app that clears `localStorage` and `sessionStorage` at start and then crashes reloads without end.
       - [ ] Not tried: Restart from an AppImage, a minified Android app, a production web bundle, Copy over plain HTTP.
     - [ ] Left in `EntryQueue` where a full heap ends a step (found by reading, 2027-01-01; the first needs two such

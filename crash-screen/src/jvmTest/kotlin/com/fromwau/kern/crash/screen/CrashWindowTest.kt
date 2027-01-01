@@ -47,7 +47,7 @@ class CrashWindowTest {
         arguments: List<String> = emptyList(),
         jvmArgs: List<String> = emptyList(),
         hasArgumentFile: Boolean = false,
-        display: Map<String, String?>,
+        hasDisplay: Boolean = true,
     ): Ended {
         val settings = mapOf(
             Setting.KERN_TEST_FACTS to factsFile.path,
@@ -59,12 +59,17 @@ class CrashWindowTest {
         // macOS takes the state folder from the home alone; Skia unpacks itself there too, so that goes elsewhere.
         val home = if (hostOs == HostOs.Apple.MacOs) listOf("-Duser.home=$state") else emptyList()
         val skia = listOf("-Dskiko.renderApi=SOFTWARE", "-Dskiko.data.path=${File(folder, "skiko")}")
-        val command = javaCommand(CrashingApp::class, *arguments.toTypedArray(), jvmArgs = home + skia + jvmArgs)
-        return runToEnd(
-            command = if (hasArgumentFile) command.withArgumentFile() else command,
-            timeout = RUN_LIMIT,
-            environment = settings + display + mapOf("XDG_STATE_HOME" to state.path, "LOCALAPPDATA" to state.path),
-        )
+        val headless = if (hasDisplay) emptyList() else listOf("-Djava.awt.headless=true")
+        val allJvmArgs = home + skia + headless + jvmArgs
+        val command = javaCommand(CrashingApp::class, *arguments.toTypedArray(), jvmArgs = allJvmArgs)
+        val start = { display: Map<String, String?> ->
+            runToEnd(
+                command = if (hasArgumentFile) command.withArgumentFile() else command,
+                timeout = RUN_LIMIT,
+                environment = settings + display + mapOf("XDG_STATE_HOME" to state.path, "LOCALAPPDATA" to state.path),
+            )
+        }
+        return if (hasDisplay) withDisplay(start) else start(emptyMap())
     }
 
     private fun List<String>.withArgumentFile(): List<String> {
@@ -72,16 +77,6 @@ class CrashWindowTest {
         file.writeText(drop(1).joinToString("\n") { "\"${it.replace("\\", "\\\\").replace("\"", "\\\"")}\"" })
         return listOf(first(), "@$file")
     }
-
-    private fun runOnDisplay(
-        throwIn: ThrowIn,
-        press: Press = Press.Quit,
-        previous: Previous = Previous.Noting,
-        installs: Int = 1,
-        arguments: List<String> = emptyList(),
-        jvmArgs: List<String> = emptyList(),
-        hasArgumentFile: Boolean = false,
-    ): Ended = withDisplay { run(throwIn, press, previous, installs, arguments, jvmArgs, hasArgumentFile, it) }
 
     private fun assertShownAndQuit(
         ended: Ended,
@@ -97,27 +92,27 @@ class CrashWindowTest {
     }
 
     @Test
-    fun `a throw before the first window`() = assertShownAndQuit(runOnDisplay(ThrowIn.Main))
+    fun `a throw before the first window`() = assertShownAndQuit(run(ThrowIn.Main))
 
     @Test
-    fun `a throw in the first composition`() = assertShownAndQuit(runOnDisplay(ThrowIn.Composition))
+    fun `a throw in the first composition`() = assertShownAndQuit(run(ThrowIn.Composition))
 
     @Test
-    fun `a throw in a later composition`() = assertShownAndQuit(runOnDisplay(ThrowIn.LaterComposition))
+    fun `a throw in a later composition`() = assertShownAndQuit(run(ThrowIn.LaterComposition))
 
     @Test
-    fun `a throw in an effect`() = assertShownAndQuit(runOnDisplay(ThrowIn.Effect))
+    fun `a throw in an effect`() = assertShownAndQuit(run(ThrowIn.Effect))
 
     @Test
-    fun `a throw in launch`() = assertShownAndQuit(runOnDisplay(ThrowIn.Launch))
+    fun `a throw in launch`() = assertShownAndQuit(run(ThrowIn.Launch))
 
     @Test
     fun `a throw on a daemon thread keeps the process for its window`() =
-        assertShownAndQuit(runOnDisplay(ThrowIn.DaemonThread))
+        assertShownAndQuit(run(ThrowIn.DaemonThread))
 
     @Test
     fun `two threads that throw at once get one window and both reach the previous handler`() {
-        val ended = runOnDisplay(ThrowIn.TwoThreads)
+        val ended = run(ThrowIn.TwoThreads)
         val saved = facts.single { it.startsWith("saved") }.removePrefix("saved ")
         assertContains(listOf("$STATE_EXCEPTION one", "$STATE_EXCEPTION two"), saved)
         assertShownAndQuit(ended, saved = saved, previous = listOf("previous one", "previous two"))
@@ -125,14 +120,14 @@ class CrashWindowTest {
 
     @Test
     fun `a full stack`() = assertShownAndQuit(
-        runOnDisplay(ThrowIn.FullStack),
+        run(ThrowIn.FullStack),
         saved = "java.lang.StackOverflowError null",
         previous = listOf("previous null"),
     )
 
     @Test
     fun `a heap that stays full saves the report and ends`() {
-        val ended = runOnDisplay(ThrowIn.FullHeap, jvmArgs = listOf("-Xmx128m"))
+        val ended = run(ThrowIn.FullHeap, jvmArgs = listOf("-Xmx128m"))
         assertEquals(1, ended.code, "$facts\n${ended.output}")
         // Whether a window still fits in the heap is open, and only its Quit deletes the report.
         val wasSaved = isReportOnDisk || facts.any { it.startsWith("saved java.lang.OutOfMemoryError") }
@@ -141,37 +136,37 @@ class CrashWindowTest {
 
     @Test
     fun `a previous handler that throws leaves the trace on standard error and the window shows`() {
-        val ended = runOnDisplay(ThrowIn.Main, previous = Previous.Throwing)
+        val ended = run(ThrowIn.Main, previous = Previous.Throwing)
         assertShownAndQuit(ended)
         assertContains(ended.output, "$STATE_EXCEPTION: boom")
     }
 
     @Test
     fun `a previous handler that never returns does not keep the window away`() =
-        assertShownAndQuit(runOnDisplay(ThrowIn.Effect, previous = Previous.Stuck))
+        assertShownAndQuit(run(ThrowIn.Effect, previous = Previous.Stuck))
 
     @Test
     fun `without a previous handler the trace is on standard error`() {
-        val ended = runOnDisplay(ThrowIn.Main, previous = Previous.None)
+        val ended = run(ThrowIn.Main, previous = Previous.None)
         assertShownAndQuit(ended, previous = emptyList())
         assertContains(ended.output, "Exception in thread \"main\" $STATE_EXCEPTION: boom")
     }
 
     @Test
     fun `a second install neither calls the previous handler twice nor opens a second window`() =
-        assertShownAndQuit(runOnDisplay(ThrowIn.Main, installs = 2))
+        assertShownAndQuit(run(ThrowIn.Main, installs = 2))
 
     @Test
     fun `a state folder that cannot be made still shows the window`() {
         state.writeText("a file where the folder should be")
-        assertShownAndQuit(runOnDisplay(ThrowIn.Main), saved = "null null")
+        assertShownAndQuit(run(ThrowIn.Main), saved = "null null")
     }
 
     @Test
     fun `Restart starts the app again with its arguments once the first process is gone`() {
         assumeTrue(hostOs != HostOs.Windows, "Windows gives no arguments to start the app again with")
         val arguments = listOf("--flag", "", "two words")
-        val ended = runOnDisplay(ThrowIn.Effect, press = Press.Restart, arguments = arguments)
+        val ended = run(ThrowIn.Effect, press = Press.Restart, arguments = arguments)
         assertEquals(0, ended.code, "$facts\n${ended.output}")
         val deadline = TimeSource.Monotonic.markNow() + SECOND_RUN_LIMIT
         while (facts.none { it.startsWith("second run") } && deadline.hasNotPassedNow()) Thread.sleep(50)
@@ -183,15 +178,16 @@ class CrashWindowTest {
     @Test
     fun `a Restart that cannot work any more keeps the report for the next start`() {
         assumeTrue(hostOs != HostOs.Windows, "Windows gives no arguments to start the app again with")
-        val ended = runOnDisplay(ThrowIn.Main, press = Press.RestartWithoutArgumentFile, hasArgumentFile = true)
+        val ended = run(ThrowIn.Main, press = Press.RestartWithoutArgumentFile, hasArgumentFile = true)
         assertEquals(1, ended.code, "$facts\n${ended.output}")
+        assertContains(facts, "windows [$CRASH_WINDOW]")
         assertEquals(1, facts.count { it == "start" }, "$facts")
         assertTrue(isReportOnDisk, "no report for the next start\n${ended.output}")
     }
 
     @Test
     fun `an app window that opens after the crash window stays hidden`() {
-        val ended = runOnDisplay(ThrowIn.SlowStart)
+        val ended = run(ThrowIn.SlowStart)
         val appWindow = facts.filter { it.startsWith("app window") }
         assertEquals(listOf("app window opened", "app window showing false, again true"), appWindow, ended.output)
         assertShownAndQuit(ended)
@@ -199,14 +195,15 @@ class CrashWindowTest {
 
     @Test
     fun `a crash window the app closed ends the process and keeps the report`() {
-        val ended = runOnDisplay(ThrowIn.Main, press = Press.DisposeWindows)
+        val ended = run(ThrowIn.Main, press = Press.DisposeWindows)
         assertEquals(1, ended.code, "$facts\n${ended.output}")
+        assertContains(facts, "windows [$CRASH_WINDOW]")
         assertTrue(isReportOnDisk, "no report for the next start")
     }
 
     @Test
     fun `a throw in the crash window ends the process and keeps the report`() {
-        val ended = runOnDisplay(ThrowIn.Main, press = Press.Throw)
+        val ended = run(ThrowIn.Main, press = Press.Throw)
         assertEquals(1, ended.code, "$facts\n${ended.output}")
         assertEquals(1, facts.count { it == "window about to throw" }, "$facts")
         assertTrue(isReportOnDisk, "no report for the next start")
@@ -214,7 +211,7 @@ class CrashWindowTest {
 
     @Test
     fun `without a display the process ends and keeps the report`() {
-        val ended = run(ThrowIn.Main, jvmArgs = listOf("-Djava.awt.headless=true"), display = emptyMap())
+        val ended = run(ThrowIn.Main, hasDisplay = false)
         assertEquals(1, ended.code, "$facts\n${ended.output}")
         assertEquals(listOf("start", "previous boom"), facts)
         assertTrue(isReportOnDisk, "no report for the next start")
@@ -222,7 +219,7 @@ class CrashWindowTest {
 
     @Test
     fun `the gate shows a waiting report in its own window before the app`() {
-        val ended = runOnDisplay(ThrowIn.Nowhere)
+        val ended = run(ThrowIn.Nowhere)
         assertEquals(0, ended.code, "$facts\n${ended.output}")
         assertEquals(
             listOf(
@@ -237,7 +234,7 @@ class CrashWindowTest {
 
     @Test
     fun `a saved report whose screen throws is gone at the next start`() {
-        val ended = runOnDisplay(ThrowIn.Nowhere, press = Press.Throw)
+        val ended = run(ThrowIn.Nowhere, press = Press.Throw)
         assertEquals(1, ended.code, "$facts\n${ended.output}")
         assertEquals(listOf("start", "window about to throw", "previous the crash window threw"), facts)
         assertFalse(isReportOnDisk, "the next start would throw again")
@@ -245,7 +242,7 @@ class CrashWindowTest {
 
     @Test
     fun `a crash elsewhere while the gate shows a report opens no second window and leaves no report`() {
-        val ended = runOnDisplay(ThrowIn.Nowhere, press = Press.ThrowOnThread)
+        val ended = run(ThrowIn.Nowhere, press = Press.ThrowOnThread)
         assertEquals(1, ended.code, "$facts\n${ended.output}")
         assertEquals(listOf("start", "window shown", "previous elsewhere"), facts)
         assertFalse(isReportOnDisk, "the next start would show a report again")

@@ -1,8 +1,6 @@
 package com.fromwau.kern.crash.screen
 
-import com.fromwau.kern.logger.ConfiguredSink
 import com.fromwau.kern.logger.Log
-import com.fromwau.kern.result.assertSuccess
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -63,16 +61,12 @@ class RecordCrashTest {
     @Test
     fun `a line logged just before the crash is in the report`() {
         val recentLog = RecentLog()
-        Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(recentLog)) }.assertSuccess()
-        try {
+        withSink(recentLog) {
             Log.tag("player").e { "last words" }
 
             val crash = someApp(recentLog).recordCrash(MemoryStore(), IllegalStateException("no track"))
 
             assertEquals("ERROR player: last words", crash.report.recentLog.lastOrNull())
-        } finally {
-            Log.configure { config -> config.copy(sinks = config.sinks.filter { it.sink !== recentLog }) }
-                .assertSuccess()
         }
     }
 }

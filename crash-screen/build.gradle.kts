@@ -78,18 +78,8 @@ kotlin {
             implementation(compose.desktop.currentOs)
         }
 
-        // macosTest and iosTest get it from here.
-        whenPresent("appleTest") {
-            dependencies { implementation(project(":fs-test")) }
-        }
-
         whenPresent("androidDeviceTest") {
             dependencies {
-                implementation(project(":fs-test"))
-                implementation(libs.compose.ui.test.junit4)
-                // The empty activity a test of a composable alone runs in.
-                implementation(libs.androidx.compose.ui.test.manifest)
-                implementation(libs.androidx.test.core)
                 // Sees the crash screen in its own process, which Compose's test rule cannot reach.
                 implementation(libs.androidx.test.uiautomator)
             }

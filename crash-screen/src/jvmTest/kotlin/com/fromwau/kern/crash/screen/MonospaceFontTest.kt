@@ -24,6 +24,10 @@ class MonospaceFontTest {
         val narrow = onNodeWithText("iiiiiiiiii").getUnclippedBoundsInRoot()
         val wide = onNodeWithText("MMMMMMMMMM").getUnclippedBoundsInRoot()
 
-        assertEquals(wide.right - wide.left, narrow.right - narrow.left)
+        assertEquals(
+            expected = wide.right - wide.left,
+            actual = narrow.right - narrow.left,
+            message = "not a monospace font; on Linux this needs one installed, which `fc-match monospace` names",
+        )
     }
 }

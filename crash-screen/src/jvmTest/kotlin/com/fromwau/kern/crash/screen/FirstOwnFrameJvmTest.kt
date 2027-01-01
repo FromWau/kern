@@ -11,6 +11,7 @@ class FirstOwnFrameJvmTest {
         val thrown = thrownAt(
             frame("java.util.ArrayList", "get"),
             frame("com.fromwau.kortex.wayland.KortexShell", "pass"),
+            frame("kotlinx.coroutines.DispatchedTask", "run"),
             frame("androidx.compose.runtime.Recomposer", "run"),
             frame("com.fromwau.kortex.example.shell.BarSurface", "Content"),
             frame("com.fromwau.kortex.example.shell.MainKt", "main"),

@@ -1,21 +1,16 @@
 package com.fromwau.kern.crash.screen
 
 import com.fromwau.kern.dirs.AppId
-import com.fromwau.kern.logger.LogEntry
-import com.fromwau.kern.logger.LogLevel
-import com.fromwau.kern.logger.SinkConfig
-import com.fromwau.kern.result.assertSuccess
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Instant
 
 class CrashReportTest {
     @Test
     fun `the report names the type and message and carries the whole trace and the log lines`() {
         val thrown = IllegalArgumentException("no width")
 
-        val report = app(recentLog = logOf("up", "slow")).reportOf(thrown)
+        val report = someApp(recentLogOf(listOf("up", "slow"))).reportOf(thrown)
 
         assertEquals("echo", report.app)
         assertEquals("IllegalArgumentException", report.type.substringAfterLast('.'))
@@ -66,7 +61,7 @@ class CrashReportTest {
 
     @Test
     fun `a report whose message throws says so`() {
-        val report = app().reportOf(HostileException())
+        val report = someApp().reportOf(HostileException())
 
         assertEquals("HostileException", report.type.substringAfterLast('.'))
         val message = report.message.orEmpty()
@@ -79,8 +74,8 @@ class CrashReportTest {
         // Around its trace the text of this report takes 22 bytes.
         val whole = "x".repeat(MAX_BYTES - 22)
 
-        val atLimit = app().reportOf(type = "Error", message = null, where = null, trace = whole)
-        val over = app().reportOf(type = "Error", message = null, where = null, trace = whole + "x")
+        val atLimit = someApp().reportOf(type = "Error", message = null, where = null, trace = whole)
+        val over = someApp().reportOf(type = "Error", message = null, where = null, trace = whole + "x")
 
         assertEquals(whole, atLimit.trace)
         assertEquals(MAX_BYTES, atLimit.bytes())
@@ -91,7 +86,7 @@ class CrashReportTest {
     fun `a trace over the limit keeps its start and end`() {
         val trace = "first\n${EMOJI.repeat(100_000)}\nlast"
 
-        val report = app().reportOf(type = "Error", message = null, where = null, trace = trace)
+        val report = someApp().reportOf(type = "Error", message = null, where = null, trace = trace)
 
         assertTrue(report.bytes() in MAX_BYTES - 100..MAX_BYTES, "${report.bytes()} bytes")
         assertTrue(report.trace.startsWith("first\n$EMOJI"), report.trace.take(20))
@@ -100,7 +95,7 @@ class CrashReportTest {
 
     @Test
     fun `a cut trace never holds half a character`() {
-        val report = app().reportOf(type = "Error", message = null, where = null, trace = EMOJI.repeat(70_000))
+        val report = someApp().reportOf(type = "Error", message = null, where = null, trace = EMOJI.repeat(70_000))
 
         // 32,757 characters of four bytes are the most that fit in 131,029 bytes.
         val kept = EMOJI.repeat(32_757)
@@ -112,7 +107,7 @@ class CrashReportTest {
         val frames = "\tat x".repeat(30_000)
         val trace = "Error: top\n$frames\nCaused by: Middle\n$frames\nCaused by: Root: why\n$frames"
 
-        val report = app().reportOf(type = "Error", message = "top", where = null, trace = trace)
+        val report = someApp().reportOf(type = "Error", message = "top", where = null, trace = trace)
 
         assertTrue(report.bytes() <= MAX_BYTES, "${report.bytes()} bytes")
         assertTrue(report.trace.startsWith("Error: top\n\tat x"), report.trace.take(20))
@@ -125,7 +120,7 @@ class CrashReportTest {
         val message = "\u00e9".repeat(200_000)
         val trace = "Error: $message\n\tat first\n\tat last"
 
-        val report = app().reportOf(type = "Error", message = message, where = "first", trace = trace)
+        val report = someApp().reportOf(type = "Error", message = message, where = "first", trace = trace)
 
         val start = "\u00e9".repeat(8_160) + " ... 383680 bytes cut here ..."
         assertEquals(start, report.message)
@@ -136,9 +131,9 @@ class CrashReportTest {
     @Test
     fun `huge log lines keep their start and the newest of them stay`() {
         val messages = (10 until 50).map { "$it" + "x".repeat(9_988) }
-        val recent = logOf(*messages.toTypedArray())
 
-        val report = app(recentLog = recent).reportOf(type = "Error", message = null, where = null, trace = "trace")
+        val app = someApp(recentLogOf(messages))
+        val report = app.reportOf(type = "Error", message = null, where = null, trace = "trace")
 
         // Each of the 10,000 bytes "INFO app: 10xxx" has: 4,032 stay, and 16 such lines fit in 64 KiB.
         val newest = (34 until 50).map { "INFO app: $it" + "x".repeat(4_020) + " ... 5968 bytes cut here ..." }
@@ -152,7 +147,7 @@ class CrashReportTest {
         val app = CrashApp(
             id = AppId("com", "fromwau", "echo$huge"),
             ownPackage = "com.fromwau.echo",
-            recentLog = logOf("old", "up$huge"),
+            recentLog = recentLogOf(listOf("old", "up$huge")),
         )
 
         val report = app.reportOf(type = "Type$huge", message = "why$huge", where = "place$huge", trace = "trace$huge")
@@ -171,31 +166,12 @@ class CrashReportTest {
 
     @Test
     fun `showLog false leaves the lines out`() {
-        val report = app(recentLog = logOf("up"), showLog = false).reportOf(IllegalStateException("boom"))
+        val report = someApp(recentLogOf(listOf("up")), showLog = false).reportOf(IllegalStateException("boom"))
 
         assertEquals(emptyList(), report.recentLog)
     }
 
     private fun CrashReport.bytes(): Int = text().encodeToByteArray().size
-
-    private fun app(
-        recentLog: RecentLog? = null,
-        showLog: Boolean = true,
-    ) = CrashApp(
-        id = AppId("com", "fromwau", "echo"),
-        ownPackage = "com.fromwau.echo",
-        recentLog = recentLog,
-        showLog = showLog,
-    )
-
-    private fun logOf(vararg messages: String): RecentLog {
-        val recent = RecentLog()
-        for (message in messages) {
-            val entry = LogEntry(Instant.fromEpochSeconds(0), "app", LogLevel.INFO, message)
-            recent.write(entry, SinkConfig()).assertSuccess()
-        }
-        return recent
-    }
 
     private companion object {
         const val MAX_BYTES = 262_144
@@ -203,12 +179,4 @@ class CrashReportTest {
         /** One character of four bytes in UTF-8. */
         const val EMOJI = "\uD83D\uDE00"
     }
-}
-
-/** An exception whose every description throws, as a broken `toString()` override does. */
-internal class HostileException : Exception() {
-    override val message: String
-        get() = throw IllegalStateException("message")
-
-    override fun toString(): String = throw IllegalStateException("toString")
 }

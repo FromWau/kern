@@ -213,7 +213,6 @@ internal object CrashingApp {
             ThrowIn.SlowStart -> {
                 noteAppWindowOpened()
                 val _ = thread { error("boom") }
-                Thread.sleep(3_000)
                 isCrashWindowShown.await()
                 // Without the gate, which would show the crash that was just saved and not the app.
                 application { Window(onCloseRequest = ::exitApplication, title = APP_WINDOW) { BasicText("echo") } }

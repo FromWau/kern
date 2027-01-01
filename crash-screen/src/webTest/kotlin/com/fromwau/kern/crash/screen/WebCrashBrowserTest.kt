@@ -279,11 +279,8 @@ class WebCrashBrowserTest {
     @Test
     fun `a page that may not use sessionStorage saves the report and is not loaded again`() {
         crashes.install(app("echo"), store)
-        val before = refuseSessionStorage()
-        try {
+        withStorage("sessionStorage", ::refuseStorage) {
             val _ = dispatchError(page, newError("Error", "no mark"))
-        } finally {
-            restoreSessionStorage(before)
         }
 
         assertEquals("no mark", saved.reports.single().message)
@@ -413,17 +410,6 @@ private fun onRejected(
     promise: Promise<JsAny?>,
     onReason: (JsAny) -> Unit,
 ): Unit = js("promise.then(null, reason => onReason(reason))")
-
-private fun refuseSessionStorage(): JsAny? = js(
-    "(() => { const before = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage'); " +
-        "Object.defineProperty(globalThis, 'sessionStorage', " +
-        "{ configurable: true, get: () => { throw new Error('refused') } }); return before || null })()",
-)
-
-private fun restoreSessionStorage(before: JsAny?): Unit = js(
-    "(() => { if (before) { Object.defineProperty(globalThis, 'sessionStorage', before) } " +
-        "else { delete globalThis.sessionStorage } })()",
-)
 
 private fun textValue(text: String): JsAny = js("text")
 
