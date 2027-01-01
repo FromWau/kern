@@ -247,6 +247,8 @@ fun showCrash(thrown: Throwable) {
 - If `Application.onCreate` throws, newer Android versions do not let the screen open: it does on Android 11, and not on
   Android 16. An app that always throws there never shows its report, so move that setup
   [inside the gate](#do-your-setup-inside-the-gate).
+- If another process of your app crashes while the crash screen is open, its report replaces the saved one, and the
+  button the user presses deletes it unseen.
 - In a minified app the trace has the shortened names, and the line of your own code can be missing.
 
 **Desktop**

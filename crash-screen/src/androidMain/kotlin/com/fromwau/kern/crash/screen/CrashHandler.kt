@@ -10,7 +10,7 @@ import android.util.Log
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.system.exitProcess
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Saves the first crash of this process, opens [CrashActivity] for it where this is the app's main process, and hands
@@ -24,27 +24,58 @@ internal class CrashHandler(
     private val isFirst = AtomicBoolean(true)
     private val isHandled = CountDownLatch(1)
 
-    override fun uncaughtException(thread: Thread, thrown: Throwable) {
+    /** Let go at the first throw, so that a full heap has room to save the report and open the screen. */
+    private val reserve = AtomicReference<ByteArray?>(ByteArray(reservedBytes()))
+
+    /** Made ahead, which loads [CrashActivity] and what it is built on while there is memory for that. */
+    private val screen = Intent(context, CrashActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        .putCrashedProcess(Process.myPid())
+
+    // Nullable, as Kotlin checks other parameters first, and that check's text needs memory a full heap may not have.
+    override fun uncaughtException(
+        thread: Thread?,
+        thrown: Throwable?,
+    ) {
+        reserve.set(null)
+        handle(thrown)
+        if (!passOn(thread, thrown)) endProcess()
+    }
+
+    private fun handle(thrown: Throwable?) {
         try {
-            if (isFirst.getAndSet(false)) saveAndShow(thrown) else awaitFirst()
+            if (isFirst.getAndSet(false)) thrown?.let(::saveAndShow) else awaitFirst()
         } catch (e: Throwable) {
             // Whatever fails here, a full heap included, the previous handler still has to end the process.
-            complain("the crash screen could not be opened", e)
+            complain(e) { "the crash screen could not be opened" }
         } finally {
             isHandled.countDown()
         }
-        if (previous != null) {
-            try {
-                previous.uncaughtException(thread, thrown)
-                return
-            } catch (e: Throwable) {
-                // Android ignores it, and the app's next start could land in this process, its main thread dead.
-                complain("the crash handler that was there before failed", e)
-                complain("the crash it was given", thrown)
-            }
+    }
+
+    /** Whether [previous] took the crash, which then decides about the end of the process. */
+    private fun passOn(
+        thread: Thread?,
+        thrown: Throwable?,
+    ): Boolean {
+        if (previous == null) return false
+        return try {
+            previous.uncaughtException(thread, thrown)
+            true
+        } catch (e: Throwable) {
+            // Android ignores it, and the app's next start could land in this process, its main thread dead.
+            complain(e) { "the crash handler that was there before failed" }
+            complain(thrown) { "the crash it was given" }
+            false
         }
-        Process.killProcess(Process.myPid())
-        exitProcess(CRASHED)
+    }
+
+    private fun endProcess() {
+        try {
+            Process.killProcess(Process.myPid())
+        } finally {
+            System.exit(CRASHED)
+        }
     }
 
     private fun saveAndShow(thrown: Throwable) {
@@ -57,14 +88,20 @@ internal class CrashHandler(
         }
         val crash = app.recordCrash(store, thrown)
         val isFullReportSaved = crash.saved === crash.report
-        if (!isFullReportSaved) complain("the full crash report could not be saved")
+        if (!isFullReportSaved) complain { "the full crash report could not be saved" }
         // The screen takes over the app's task, which a crash in another process leaves intact.
         if (!isMainProcess || !mayShow()) return
-        val screen = Intent(context, CrashActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            .putCrashedProcess(Process.myPid())
-        if (!isFullReportSaved) screen.putUnsavedReport(crash.report)
+        if (!isFullReportSaved) handOver(crash.report)
         context.startActivity(screen)
+    }
+
+    private fun handOver(report: CrashReport) {
+        try {
+            screen.putUnsavedReport(report)
+        } catch (e: Throwable) {
+            // Without it the screen shows what the store kept.
+            complain(e) { "the full crash report could not be handed over" }
+        }
     }
 
     /** The previous handler ends the process, which would cut off the thread that still saves the first crash. */
@@ -72,12 +109,13 @@ internal class CrashHandler(
         val _ = isHandled.await(FIRST_CRASH_SECONDS, TimeUnit.SECONDS)
     }
 
-    private fun complain(
-        message: String,
+    // Inline, so that the text is loaded inside the try as well: on a full heap even that can throw.
+    private inline fun complain(
         cause: Throwable? = null,
+        message: () -> String,
     ) {
         try {
-            val _ = Log.e("kern", message, cause)
+            val _ = Log.e("kern", message(), cause)
         } catch (_: Throwable) {
             // Out of memory even for that.
         }
@@ -97,5 +135,11 @@ internal class CrashHandler(
 
         /** The exit status Android's own handler ends a crashed process with. */
         const val CRASHED = 10
+
+        /** What saving the largest report and opening the screen take. */
+        const val WORKING_BYTES = 2 * 1024 * 1024
+
+        /** From Android 12 on an allocation fails while less than 1% of the heap is free, so that comes on top. */
+        fun reservedBytes(): Int = WORKING_BYTES + (Runtime.getRuntime().maxMemory() / 64).toInt()
     }
 }

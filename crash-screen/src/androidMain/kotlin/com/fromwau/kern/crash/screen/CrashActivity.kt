@@ -87,8 +87,11 @@ internal enum class RestartState {
 }
 
 /** What outlives a rotation: the report, and a restart that still waits. */
-internal class CrashViewModel(private val context: Context, intent: Intent) : ViewModel() {
-    private val store = reportStore(context).getOrNull()
+internal class CrashViewModel(
+    private val context: Context,
+    intent: Intent,
+    private val store: ReportStore? = reportStore(context).getOrNull(),
+) : ViewModel() {
     private val crashedProcess = intent.crashedProcessOrNull()
     private val launcher: Intent? = context.packageManager.getLaunchIntentForPackage(context.packageName)
 
@@ -106,14 +109,23 @@ internal class CrashViewModel(private val context: Context, intent: Intent) : Vi
         val _ = viewModelScope.launch {
             // Started earlier, Android would put the app into the process that is about to end.
             crashedProcess?.let { end(it) }
+            val saved = store?.load()
             // Before the start, or the app's CrashGate could still find it.
             discardReport()
             if (startApp(launcher)) {
                 restartState = RestartState.Restarted
             } else {
-                report?.let { val _ = store?.save(it) }
+                putBack(saved)
                 restartState = RestartState.Idle
             }
+        }
+    }
+
+    /** Saves the report shown again, or else [saved], the shorter one a nearly full disk had room for. */
+    private fun putBack(saved: CrashReport?) {
+        val isFullSaved = report != null && store?.save(report) == true
+        if (!isFullSaved && saved != null) {
+            val _ = store?.save(saved)
         }
     }
 
