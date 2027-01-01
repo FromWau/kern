@@ -23,7 +23,7 @@ internal class FileReportStore(folder: Path) : ReportStore {
     override fun load(): CrashReport? {
         val report = when (val read = file.readText(maxBytes = MAX_SAVED_BYTES.toLong())) {
             is Result.Success -> savedReportOrNull(read.value)
-            // Only a file too large is broken; another failure may pass.
+            // Another failure may pass, and a folder or device in the file's place is not ours to delete.
             is Result.Error -> if (read.error is FileError.TooLarge) null else return null
         }
         if (report == null) clear()

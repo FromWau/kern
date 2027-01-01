@@ -23,4 +23,7 @@ public class CrashApp(
     public val name: String = id.application,
     public val recentLog: RecentLog? = null,
     public val showLog: Boolean = true,
-)
+) {
+    /** Made with the app, as a crash may leave no memory to make it, nor to load the code that records one. */
+    internal val bareCrash: RecordedCrash = bareCrashOf(name)
+}

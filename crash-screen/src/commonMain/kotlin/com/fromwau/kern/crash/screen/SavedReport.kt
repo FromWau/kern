@@ -1,16 +1,10 @@
 package com.fromwau.kern.crash.screen
 
-import com.fromwau.kern.text.takeUtf8Bytes
-import com.fromwau.kern.text.utf8Size
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** The most bytes [toSavedText] gives, in UTF-8, so a store need not read more. */
-internal const val MAX_SAVED_BYTES = 4 * 1024 * 1024
-
-// JSON takes up to six bytes for one of text. These and the trace, which its report bounds, stay below the limit so.
-private const val MAX_TEXT_BYTES = 16 * 1024
-private const val MAX_LOG_BYTES = 256 * 1024
+/** The most bytes a store reads. A report of 256 KiB stays below it in JSON, which takes up to six bytes for one. */
+internal const val MAX_SAVED_BYTES = 2 * 1024 * 1024
 
 private const val VERSION = 1
 
@@ -28,17 +22,17 @@ private class SavedReport(
 
 private val json = Json { ignoreUnknownKeys = true }
 
-/** This report as the JSON a store keeps, each long text but the trace cut, and of a long log the newest lines. */
+/** This report as the JSON a store keeps. */
 internal fun CrashReport.toSavedText(): String = json.encodeToString(
     SavedReport.serializer(),
     SavedReport(
         version = VERSION,
-        app = app.cut(),
-        type = type.cut(),
-        message = message?.cut(),
-        where = where?.cut(),
+        app = app,
+        type = type,
+        message = message,
+        where = where,
         trace = trace,
-        recentLog = recentLog.newestThatFit(),
+        recentLog = recentLog,
     ),
 )
 
@@ -58,21 +52,4 @@ internal fun savedReportOrNull(text: String): CrashReport? {
         trace = saved.trace,
         recentLog = saved.recentLog,
     )
-}
-
-private fun String.cut(): String =
-    if (utf8Size() <= MAX_TEXT_BYTES) this else takeUtf8Bytes(MAX_TEXT_BYTES) + " ... cut here"
-
-private fun List<String>.newestThatFit(): List<String> {
-    var left = MAX_LOG_BYTES
-    return asReversed()
-        .asSequence()
-        .map { it.cut() }
-        .takeWhile { line ->
-            // One more for the line's end, so that empty lines run out as well.
-            left -= line.utf8Size() + 1
-            left >= 0
-        }
-        .toList()
-        .asReversed()
 }

@@ -2,23 +2,25 @@
 
 package com.fromwau.kern.crash.screen
 
-private const val KEY = "kern.crash-screen.report"
+import com.fromwau.kern.dirs.AppId
 
 /**
- * Keeps the report in the page's `localStorage`, which every page of its origin shares. Where the browser has none,
- * refuses it, as it may in a private window, or has no room left in it, nothing is kept.
+ * Keeps the report in the page's `localStorage`, which every page of its origin shares, so under a key of the app [id].
+ * Where the browser has none, refuses it, as it may in a private window, or has no room left in it, nothing is kept.
  */
-internal object LocalStorageStore : ReportStore {
-    override fun save(report: CrashReport): Boolean = setItem(KEY, report.toSavedText())
+internal class LocalStorageStore(id: AppId) : ReportStore {
+    private val key = "kern.crash-screen.report/${id.qualifier}/${id.organization}/${id.application}"
+
+    override fun save(report: CrashReport): Boolean = setItem(key, report.toSavedText())
 
     override fun load(): CrashReport? {
-        val text = itemOrNull(KEY) ?: return null
+        val text = itemOrNull(key) ?: return null
         val report = savedReportOrNull(text)
         if (report == null) clear()
         return report
     }
 
-    override fun clear() = removeItem(KEY)
+    override fun clear() = removeItem(key)
 }
 
 // The catch is JavaScript's, as reading the localStorage property itself may throw.
