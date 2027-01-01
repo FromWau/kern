@@ -300,6 +300,21 @@ class WebCrashBrowserTest {
     }
 
     @Test
+    fun `apps whose ids read the same once joined have marks of their own`() {
+        val marks = listOf(
+            AppId("com", "foo.bar", "app"),
+            AppId("com.foo", "bar", "app"),
+            AppId("com", "foo/bar", "app"),
+            AppId("com/foo", "bar", "app"),
+        ).map(::ReloadMark)
+        try {
+            assertEquals(listOf(true, true, true, true), marks.map { it.set() })
+        } finally {
+            marks.forEach { it.remove() }
+        }
+    }
+
+    @Test
     fun `a second install replaces the first and listens once`() {
         val listened = countListeners(page)
         crashes.install(app("echo"), store)

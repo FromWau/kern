@@ -25,7 +25,7 @@ internal class WebReportStore(
  * `sessionStorage`: an app that empties `localStorage` in its setup and then crashes would otherwise reload forever.
  */
 internal class ReloadMark(id: AppId) {
-    private val key = "kern.crash-screen.reloaded.${id.qualifier}.${id.organization}.${id.application}"
+    private val key = storageKey("reloaded", id)
 
     /** False where the mark stands already, and where the browser does not keep it. */
     fun set(): Boolean = setMark(key)
