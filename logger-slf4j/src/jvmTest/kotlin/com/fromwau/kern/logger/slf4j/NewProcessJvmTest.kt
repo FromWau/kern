@@ -13,6 +13,7 @@ import kotlin.concurrent.thread
 import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.seconds
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
@@ -21,6 +22,9 @@ import org.slf4j.helpers.SubstituteLogger
 private const val THREADS = 8
 private const val PROCESSES = 4
 private const val OVERFLOWS = 8
+
+// The default of 5 seconds is too little where several new JVMs share a busy machine.
+private val PATIENCE = 40.seconds
 
 /** Uses SLF4J for the first time on several threads at once, with the sinks `Log` starts with. */
 internal object FirstUseProgram {
@@ -39,7 +43,7 @@ internal object FirstUseProgram {
                 if (log.isForgotten()) println("forgotten t$id") else log.info("late")
             }
         }.forEach { it.join() }
-        Log.close().assertSuccess()
+        Log.close(PATIENCE).assertSuccess()
     }
 
     // SLF4J never connects a logger that a thread asks for in the instant its start ends.
@@ -70,7 +74,7 @@ internal object OverflowProgram {
             deep.join()
             log.error("after {}", round)
             log.atError().addKeyValue("round", round).log("fluent after {}", round)
-            val _ = Log.flush()
+            val _ = Log.flush(PATIENCE)
             val last = sink.received.takeLast(2).map { it.message }
             check(last == listOf("after $round", "fluent after $round")) { "after overflow $round: $last" }
         }

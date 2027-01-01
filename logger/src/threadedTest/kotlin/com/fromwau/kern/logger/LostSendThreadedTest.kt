@@ -11,6 +11,9 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -62,6 +65,30 @@ class LostSendThreadedTest {
         assertEquals(true, hasConfigured.value)
         eventually { "held" in remote.landed }
         logger.removeAll()
+    }
+
+    @Test
+    fun `an entry logged while a send that the library cancelled still begins is written without a further call`() = runTest {
+        val isCancelled = atomic(false)
+        val isLogged = Gate()
+        val remote = SendRecorder(batch = 1, gather = Duration.ZERO) { call, _ ->
+            if (call == 1) {
+                generateSequence(currentCoroutineContext()[Job]) { it.parent }.last().cancel()
+                isCancelled.value = true
+                isLogged.await(3.seconds)
+                withContext(NonCancellable) { awaitCancellation() }
+            }
+            null
+        }
+        val test = RunnerUnderTest(remote.sink)
+        test.log("1")
+        eventually { isCancelled.value }
+
+        test.log("2")
+        isLogged.open()
+
+        eventually { "2" in remote.landed }
+        assertEquals(mapOf(DropCause.FAILED to 1L), test.health.droppedBy)
     }
 
     @Test

@@ -271,6 +271,14 @@ All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer
       one held up longer is rightly sent again. The second counted on 8 dispatches where 7 can do, and on a line logged
       just as a dispatch fails being written without another log call, which the logger leaves to the next call.
 
+- [x] Run 53144506219 (a88a9646): `LostSendTest`, `a sink goes on after a send that the library cancelled and never ends`
+      on the JVM of macOS. A fault of the logger, older than L5: a send cancelled while the worker still began it was
+      seen neither by a log call in that moment nor by the worker, so the entry waited for the next call. The worker
+      now looks once more before it leaves. `LostSendThreadedTest` holds the moment open and failed before.
+- [x] Run 53144506352 (a88a9646, AMD EPYC 7763): `NewProcessJvmTest` of `logger-slf4j`, `a first use on several threads at
+      once`. The machine was so slow that the 5 seconds of `Log.close()` ran out, and the logger named its 15 entries.
+      The same on Linux with 50 programs on one core, before L5 and after. The test now allows 40 seconds.
+
 ### Windows: a full stack ends the JVM
 
 Almost certainly the AMX state of newer Intel servers: Windows saves about 11 KB of registers on the thread's own stack
