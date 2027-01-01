@@ -1,12 +1,9 @@
 package com.fromwau.kern.crash.screen
 
-import com.fromwau.kern.fs.deleteRecursively
-import com.fromwau.kern.fs.test.scratchDir
 import com.fromwau.kern.logger.Log
 import com.fromwau.kern.logger.LogSink
 import com.fromwau.kern.path.Path
 import com.fromwau.kern.result.Ok
-import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.runToEnd
 import java.util.concurrent.CountDownLatch
@@ -24,13 +21,13 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
 class RecordCrashJvmTest {
-    private val scratch = scratchDir()
-    private val store = FileReportStore(scratch)
+    private val scratch = scratchFolder()
+    private val store = FileReportStore(scratch.toKernPath())
     private val thrown = IllegalStateException("no track")
 
     @AfterTest
     fun cleanUp() {
-        scratch.deleteRecursively().assertSuccess()
+        assertTrue(scratch.deleteRecursively())
     }
 
     /** What [recordCrash] answers in the handler of a thread that [crash] ends. */
@@ -64,7 +61,7 @@ class RecordCrashJvmTest {
 
     private fun lastLineOf(program: KClass<*>): List<String> {
         val jvmArgs = listOf("-Xmx48m", "-XX:+UseSerialGC", "--enable-native-access=ALL-UNNAMED")
-        val ended = runToEnd(javaCommand(program, scratch.toString(), jvmArgs = jvmArgs))
+        val ended = runToEnd(javaCommand(program, scratch.path, jvmArgs = jvmArgs))
         return ended.output.lines().filter { it.isNotBlank() }.takeLast(1)
     }
 

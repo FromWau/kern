@@ -72,7 +72,6 @@ kotlin {
         }
 
         jvmTest.dependencies {
-            implementation(project(":fs-test"))
             implementation(libs.compose.ui.test)
             // Skia's native library for this machine. Only for the tests: an app brings the one of its own platform.
             implementation(compose.desktop.currentOs)
