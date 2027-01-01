@@ -247,6 +247,8 @@ fun showCrash(thrown: Throwable) {
 - In a minified app the trace has the shortened names, and the line of your own code can be missing.
 - To save a report when the memory is full, each process that calls `install` keeps 2 MB and 1/64 of its heap limit
   back, 10 MB of 512. It counts toward the limit, and a heap dump shows it as one large `byte[]`.
+- With the memory completely full, Android can end the process itself before any handler runs, and then there is no
+  report.
 
 **Desktop**
 
