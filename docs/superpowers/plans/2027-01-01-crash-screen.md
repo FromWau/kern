@@ -53,7 +53,7 @@ src/commonMain/.../CrashReport.kt      the report and its text
                    CrashTheme.kt       internal plain theme
                    CrashGate.kt        the gate and its state
                    CrashScreens.kt     expect class
-src/fileMain/      FileReportStore.kt  Android, JVM and Apple, by kern:fs
+src/androidAppleMain/  FileReportStore.kt  by kern:fs; the JVM has its own in jvmMain, by java.nio
 src/androidMain/   AndroidManifest.xml, CrashActivity.kt, CrashScreens.android.kt
 src/jvmMain/       CrashScreens.jvm.kt, CrashWindow.kt, Relaunch.kt
 src/appleMain/     CrashScreens.apple.kt

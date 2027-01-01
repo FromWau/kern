@@ -26,6 +26,7 @@ Pick a module from the table. The last column says what it brings along.
 | [`logger-sentry`](logger-sentry/README.md) | `SentrySink`: entries as Sentry events, breadcrumbs and logs, each from its own level | `logger`; at runtime the Sentry KMP SDK |
 | [`logger-slf4j`](logger-slf4j/README.md) | an SLF4J 2.0 provider: what a library logs through SLF4J reaches the sinks of `Log`, with the MDC, markers, key-value pairs and the thread's name as fields | at runtime `logger`, slf4j-api |
 | [`logger-test`](logger-test/README.md) | test sinks: `TestSink` waits for what your code logs, `RecordingSink` records each write of a sink of your own | `logger`, coroutines, kotlin-test; at runtime atomicfu |
+| [`crash-screen`](crash-screen/README.md) | a crash screen for a Compose app: catches a crash, saves its report and shows it with the trace, the last log lines and a button to start the app again | `logger`, `dirs`, `result`, Compose; at runtime `host`, `text`, Material 3, serialization-json; on Android, iOS and macOS `fs`; on Android `androidx.activity` |
 | [`dirs`](dirs/README.md) | where an app's config, data, state, cache and temp belong, as `Path`s read from the environment without a text step | `env`, `path`, `result`; at runtime `host`, `text` |
 | [`fs`](fs/README.md) | calls on kern's `Path` that return typed errors: read, write by rename or in place, append, list, walk, move, delete and lock, a name that is not UTF-8 included; `mayExecute()` and `currentUserId()`; also on Node.js and WASI; a browser answers `Unsupported` | `dirs`, `path`, `result`, `host`, kotlinx-io; at runtime `ffm`, `env`, `text` |
 | [`fs-test`](fs-test/README.md) | test helpers for `fs`: `scratchDir()`, and `symlinkTo`, `hardLinkTo`, `chmod` and `mkfifo` failing with `fs`'s `FileError` | `fs`, `result-test` |
@@ -76,6 +77,8 @@ These modules differ:
   browsers for JS and Wasm, and wasmtime for WASI.
 - `logger-slf4j` builds for the JVM and Android only.
 - `logger-sentry` has no watchosDeviceArm64, which Sentry's own library does not publish.
+- `crash-screen` builds for the JVM, Android, js, wasmJs, macosArm64, iosArm64 and iosSimulatorArm64, the targets
+  Compose has a UI for.
 - `exec`, `exec-coroutines`, `exec-test` and `socket` build for the JVM, linuxX64 and linuxArm64 only.
 - `fs` and `fs-test` build the web targets too, and make files on Node.js and under WASI, in the folders the host
   pre-opened; a browser answers `Unsupported`.

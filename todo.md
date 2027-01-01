@@ -621,8 +621,22 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       that works well in iOS apps, from Swift too. Check that no platform log cuts an entry off.
       **C1 decided** (2027-01-01, the owner): the crash screen comes first, Crashlytics waits until an app needs it. Then
       most likely as CrashKiOS does it: Google's classes looked up at run time (`NSClassFromString`), no Swift to copy.
-      Research: `handoff/crashlytics/research.md`. A crash screen with a restart button (owner, 2027-01-01) is a module
-      of its own.
+      Research: `handoff/crashlytics/research.md`. The crash screen is the next item.
+    - [x] **A crash screen with a restart button** (owner, 2027-01-01): `kern:crash-screen`, a module of its own for
+      Android, desktop, iOS, native macOS and web. Design: `docs/superpowers/specs/2027-01-01-crash-screen-design.md`.
+      Left open in it:
+      - [ ] Windows: Restart only for a packaged app started without arguments, as Java does not know them there.
+        `GetCommandLineW` through FFM would give them.
+      - [x] Desktop: where Restart fails to start the app, the report stays for the next start, as on Android
+        (`082a7676`).
+      - [x] Windows: no report was saved, as `kern:fs` answers `Unsupported` there on the JVM. The JVM's
+        `FileReportStore` uses `java.nio` now, on every system.
+      - [ ] Web: an app that clears `localStorage` and `sessionStorage` at start and then crashes reloads without end.
+      - [ ] For the owner: should the report say when the app crashed? Only its log lines have a time now (ruling 23), so
+        one without a `RecentLog` has none, which matters where it is shown at the next start.
+      - [ ] A save that the end of the process cut off leaves a file that can hold log lines: on the desktop until the
+        next report is dismissed, on Android and Apple for good, as `kern:fs` names it `.crash.json.<uuid>.tmp`.
+      - [ ] Not tried: Restart from an AppImage, a minified Android app, a production web bundle, Copy over plain HTTP.
     - [ ] Left in `EntryQueue` where a full heap ends a step (found by reading, 2027-01-01; the first needs two such
       breaks, the others are older than L5):
       - [x] `callers.remove` left a null head: a call behind it never got room. The line is linked by hand now
