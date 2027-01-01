@@ -4,6 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.Process
+import android.system.ErrnoException
+import android.system.Os
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
@@ -18,7 +22,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.fromwau.kern.result.getOrNull
-import java.io.File
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
@@ -92,27 +96,57 @@ internal class CrashViewModel(private val context: Context, intent: Intent) : Vi
         if (launcher == null || restarting != null) return
         restarting = viewModelScope.launch {
             // Started earlier, Android would put the app into the process that is about to end.
-            crashedProcess?.let { awaitEnd(it) }
+            crashedProcess?.let { end(it) }
+            // Before the start, or the app's CrashGate could still find it.
             discardReport()
-            context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-            isRestarted = true
+            isRestarted = startApp(launcher)
+            if (!isRestarted) {
+                report?.let { val _ = store?.save(it) }
+                restarting = null
+            }
         }
+    }
+
+    private fun startApp(launcher: Intent): Boolean = try {
+        context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        true
+    } catch (e: RuntimeException) {
+        // ActivityNotFoundException or SecurityException, where the app changed its launcher activity since.
+        val _ = Log.e("kern", "the app could not be started again", e)
+        false
     }
 
     fun discardReport() {
         store?.clear()
     }
 
-    // Android hides the processes of other apps in /proc, so an id one of them was given since reads as ended.
-    private suspend fun awaitEnd(pid: Int) = withContext(Dispatchers.IO) {
-        val process = File("/proc/$pid")
-        val _ = withTimeoutOrNull(OLD_PROCESS_TIMEOUT) {
-            while (process.exists()) delay(POLL_INTERVAL)
-        }
+    /** Waits for the process to end by itself, as a crash reporter may still run in it, and then ends it. */
+    private suspend fun end(pid: Int) = withContext(Dispatchers.IO) {
+        if (endsWithin(OLD_PROCESS_TIMEOUT, pid)) return@withContext
+        Process.killProcess(pid)
+        val _ = endsWithin(KILL_TIMEOUT, pid)
+    }
+
+    private suspend fun endsWithin(
+        timeout: Duration,
+        pid: Int,
+    ): Boolean = withTimeoutOrNull(timeout) {
+        while (isAlive(pid)) delay(POLL_INTERVAL)
+        true
+    } ?: false
+
+    // Not by /proc, which hides a release app's processes even from each other. An id another app was given since is
+    // refused (EPERM) and so reads as ended too.
+    private fun isAlive(pid: Int): Boolean = try {
+        Os.kill(pid, 0)
+        true
+    } catch (_: ErrnoException) {
+        false
     }
 
     private companion object {
         val OLD_PROCESS_TIMEOUT = 5.seconds
+        val KILL_TIMEOUT = 1.seconds
         val POLL_INTERVAL = 50.milliseconds
     }
 }

@@ -17,7 +17,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Shows a crash in an activity in a process of its own, `:crash`. Create it first in your `Application.onCreate`, and
- * do nothing more there where [isCrashProcess] is true:
+ * do nothing more there where [isCrashProcess] is true. `:crash` runs your Application class too, so what comes
+ * before that line, such as `attachBaseContext`, its fields and what `super.onCreate()` injects, runs there as well.
  *
  * ```kotlin
  * class App : Application() {
@@ -43,14 +44,25 @@ public actual class CrashScreens(context: Context) {
     /**
      * Catches the first crash of this process from now on. The handler that was there before still runs after it, so a
      * crash reporter keeps working. In the process of the crash screen this does nothing.
+     *
+     * A crash in your app's main process is shown at once. One in any other process of it leaves the app on the screen
+     * alone, and [CrashGate] shows its report at the next start.
      */
-    public actual fun install(app: CrashApp): EmptyResult<CrashScreenError> {
+    public actual fun install(app: CrashApp): EmptyResult<CrashScreenError> =
+        install(app, mainProcess = appContext.applicationInfo.processName)
+
+    /** The tests name a [mainProcess] of their own, as a crash in the package's real one would end the test run. */
+    internal fun install(
+        app: CrashApp,
+        mainProcess: String,
+    ): EmptyResult<CrashScreenError> {
         if (isCrashProcess) return Ok(Unit)
         return reportStore(appContext).map { store ->
             Installed.set(app, store)
             if (!isHandlerSet.getAndSet(true)) {
+                val isMain = appContext.processNameOrNull() == mainProcess
                 val previous = Thread.getDefaultUncaughtExceptionHandler()
-                Thread.setDefaultUncaughtExceptionHandler(CrashHandler(appContext, previous))
+                Thread.setDefaultUncaughtExceptionHandler(CrashHandler(appContext, isMain, previous))
             }
         }
     }

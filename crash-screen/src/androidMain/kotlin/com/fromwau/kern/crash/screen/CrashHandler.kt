@@ -6,14 +6,19 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Process
+import android.util.Log
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
-/** Saves the first crash of this process and opens [CrashActivity] for it, then hands every crash to [previous]. */
+/**
+ * Saves the first crash of this process, opens [CrashActivity] for it where this is the app's main process, and hands
+ * every crash to [previous].
+ */
 internal class CrashHandler(
     private val context: Context,
+    private val isMainProcess: Boolean,
     private val previous: Thread.UncaughtExceptionHandler?,
 ) : Thread.UncaughtExceptionHandler {
     private val isFirst = AtomicBoolean(true)
@@ -22,8 +27,9 @@ internal class CrashHandler(
     override fun uncaughtException(thread: Thread, thrown: Throwable) {
         try {
             if (isFirst.getAndSet(false)) saveAndShow(thrown) else awaitFirst()
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             // Whatever fails here, a full heap included, the previous handler still has to end the process.
+            complain("the crash screen could not be opened", e)
         } finally {
             isHandled.countDown()
         }
@@ -38,8 +44,15 @@ internal class CrashHandler(
     private fun saveAndShow(thrown: Throwable) {
         val app = Installed.app ?: return
         val store = Installed.store ?: return
-        val crash = recordCrash(store) { app.reportOf(thrown) }
-        if (!mayShow()) return
+        if (Installed.isShowingReport) {
+            // Kept, a report that crashes the gate would do so at every start.
+            store.clear()
+            return
+        }
+        val crash = app.recordCrash(store, thrown)
+        if (!crash.isSaved) complain("the crash report could not be saved")
+        // The screen takes over the app's task, which a crash in another process leaves intact.
+        if (!isMainProcess || !mayShow()) return
         val screen = Intent(context, CrashActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             .putCrashedProcess(Process.myPid())
@@ -50,6 +63,17 @@ internal class CrashHandler(
     /** The previous handler ends the process, which would cut off the thread that still saves the first crash. */
     private fun awaitFirst() {
         val _ = isHandled.await(FIRST_CRASH_SECONDS, TimeUnit.SECONDS)
+    }
+
+    private fun complain(
+        message: String,
+        cause: Throwable? = null,
+    ) {
+        try {
+            val _ = Log.e("kern", message, cause)
+        } catch (_: Throwable) {
+            // Out of memory even for that.
+        }
     }
 
     // From Android 10 on the system itself refuses an activity to an app the user does not see.
