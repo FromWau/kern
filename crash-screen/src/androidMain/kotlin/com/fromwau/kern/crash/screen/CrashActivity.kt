@@ -26,7 +26,6 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,9 +53,9 @@ public class CrashActivity : ComponentActivity() {
         enableEdgeToEdge()
         val _ = onBackPressedDispatcher.addCallback(this) { quit() }
         setContent {
-            LaunchedEffect(crash.isRestarted) {
+            LaunchedEffect(crash.restartState) {
                 // Not finishAndRemoveTask: the restarted app may already live in this task.
-                if (crash.isRestarted) finish()
+                if (crash.restartState == RestartState.Restarted) finish()
             }
             CrashTheme {
                 CrashScreen(
@@ -77,32 +76,43 @@ public class CrashActivity : ComponentActivity() {
         resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 }
 
+internal enum class RestartState {
+    Idle,
+
+    /** The user pressed Restart, and the crashed process may still have to end. */
+    Waiting,
+
+    /** The app was started again, so the screen can go. */
+    Restarted,
+}
+
 /** What outlives a rotation: the report, and a restart that still waits. */
 internal class CrashViewModel(private val context: Context, intent: Intent) : ViewModel() {
     private val store = reportStore(context).getOrNull()
     private val crashedProcess = intent.crashedProcessOrNull()
     private val launcher: Intent? = context.packageManager.getLaunchIntentForPackage(context.packageName)
-    private var restarting: Job? = null
 
     val report: CrashReport? = intent.unsavedReportOrNull() ?: store?.load()
 
     val canRestart: Boolean = launcher != null
 
-    /** Whether the app was started again, so that the screen can go. */
-    var isRestarted: Boolean by mutableStateOf(false)
+    var restartState: RestartState by mutableStateOf(RestartState.Idle)
         private set
 
     fun restart() {
-        if (launcher == null || restarting != null) return
-        restarting = viewModelScope.launch {
+        if (launcher == null || restartState != RestartState.Idle) return
+        // Before the launch, whose block may be done when it returns.
+        restartState = RestartState.Waiting
+        val _ = viewModelScope.launch {
             // Started earlier, Android would put the app into the process that is about to end.
             crashedProcess?.let { end(it) }
             // Before the start, or the app's CrashGate could still find it.
             discardReport()
-            isRestarted = startApp(launcher)
-            if (!isRestarted) {
+            if (startApp(launcher)) {
+                restartState = RestartState.Restarted
+            } else {
                 report?.let { val _ = store?.save(it) }
-                restarting = null
+                restartState = RestartState.Idle
             }
         }
     }

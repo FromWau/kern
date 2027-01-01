@@ -66,6 +66,16 @@ class CrashActivityTest {
         await("the crashed process ended") { !isAlive(crashed.pid) }
     }
 
+    // On another thread: a process whose main thread is dead might be ended by Android as not responding.
+    @Test
+    fun `a previous handler that throws does not keep the crashed process alive`() {
+        val crashed = crash(TestActivity.ON_THREAD, previousThrows = true)
+
+        assertShows("boom ${TestActivity.ON_THREAD}")
+        await("the previous handler ran") { PREVIOUS_RAN in events.all() }
+        await("the crashed process ended") { !isAlive(crashed.pid) }
+    }
+
     @Test
     fun `two crashes at once show one screen and end the app`() {
         val crashed = crash(TestActivity.ON_TWO_THREADS)
@@ -270,9 +280,15 @@ class CrashActivityTest {
     }
 
     /** Starts the app, which crashes once it is visible, and answers the start of the process that did. */
-    private fun crash(how: String, previousTakes: Long = 0): Start {
+    private fun crash(
+        how: String,
+        previousTakes: Long = 0,
+        previousThrows: Boolean = false,
+    ): Start {
         start(TestActivity::class) {
-            val _ = putExtra(TestActivity.CRASH, how).putExtra(TestActivity.PREVIOUS_TAKES, previousTakes)
+            val _ = putExtra(TestActivity.CRASH, how)
+                .putExtra(TestActivity.PREVIOUS_TAKES, previousTakes)
+                .putExtra(TestActivity.PREVIOUS_THROWS, previousThrows)
         }
         await("the app started") { events.starts().any { it.process == APP } }
         return events.starts().first { it.process == APP }

@@ -20,6 +20,7 @@ import com.fromwau.kern.dirs.AppId
 import com.fromwau.kern.result.assertSuccess
 import java.io.File
 import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
@@ -93,6 +94,7 @@ class TestApp : Application() {
         Thread.setDefaultUncaughtExceptionHandler { crashed, thrown ->
             Thread.sleep(previousTakes.get())
             events.add(PREVIOUS_RAN)
+            if (previousThrows.get()) error("the previous handler failed")
             before!!.uncaughtException(crashed, thrown)
         }
         if (process == APP) {
@@ -106,6 +108,9 @@ class TestApp : Application() {
     companion object {
         /** How long the handler that was there before takes, in milliseconds. */
         val previousTakes = AtomicLong()
+
+        /** Whether that handler throws instead of ending the process. */
+        val previousThrows = AtomicBoolean()
     }
 }
 
@@ -114,6 +119,7 @@ class TestActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TestApp.previousTakes.set(intent.getLongExtra(PREVIOUS_TAKES, 0))
+        TestApp.previousThrows.set(intent.getBooleanExtra(PREVIOUS_THROWS, false))
         val content = ComposeView(this)
         content.setContent {
             CrashGate { AndroidView(factory = { TextView(it).apply { text = APP_TEXT } }) }
@@ -148,6 +154,7 @@ class TestActivity : ComponentActivity() {
         const val APP_TEXT = "the app"
         const val CRASH = "crash"
         const val PREVIOUS_TAKES = "previousTakes"
+        const val PREVIOUS_THROWS = "previousThrows"
         const val ON_MAIN = "on main"
         const val ON_THREAD = "on a thread"
         const val ON_TWO_THREADS = "on two threads"
