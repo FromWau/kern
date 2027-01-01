@@ -35,6 +35,41 @@ class RecordCrashTest {
     }
 
     @Test
+    fun `a report too large for the store is answered and a bare one is saved`() {
+        val large = someReport(message = "long".repeat(1_000))
+        val isSmall = { report: CrashReport -> report.message.orEmpty().length < 1_000 }
+        val stores = listOf(
+            MemoryStore(onSave = isSmall),
+            MemoryStore(onSave = { isSmall(it) || throw Error("no memory") }),
+        )
+
+        for (store in stores) {
+            val crash = someApp().recordCrash(store, type = { "no.Track" }) { large }
+
+            assertTrue(crash.isSaved)
+            assertEquals(large, crash.report)
+            assertEquals("echo", store.load()?.app)
+            assertEquals("no.Track", store.load()?.type)
+        }
+    }
+
+    @Test
+    fun `a bare report the store refuses is not saved again`() {
+        var saves = 0
+        val store = MemoryStore(
+            onSave = {
+                saves++
+                false
+            },
+        )
+
+        val crash = someApp().recordCrash(store, type = { "no.Track" }) { throw Error("no memory") }
+
+        assertFalse(crash.isSaved)
+        assertEquals(1, saves)
+    }
+
+    @Test
     fun `a report that cannot be built still names the app and the type of the crash`() {
         val store = MemoryStore()
 
@@ -72,10 +107,10 @@ class RecordCrashTest {
 }
 
 /** Keeps one report, unless [onSave] answers false or throws. */
-private class MemoryStore(private val onSave: () -> Boolean = { true }) : ReportStore {
+private class MemoryStore(private val onSave: (CrashReport) -> Boolean = { true }) : ReportStore {
     private var kept: CrashReport? = null
 
-    override fun save(report: CrashReport): Boolean = onSave().also { if (it) kept = report }
+    override fun save(report: CrashReport): Boolean = onSave(report).also { if (it) kept = report }
 
     override fun load(): CrashReport? = kept
 
