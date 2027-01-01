@@ -33,18 +33,20 @@ internal class CrashHandler(
         .putCrashedProcess(Process.myPid())
 
     // Nullable, as Kotlin checks other parameters first, and that check's text needs memory a full heap may not have.
+    @Suppress("WRONG_TYPE_FOR_JAVA_OVERRIDE")
     override fun uncaughtException(
         thread: Thread?,
         thrown: Throwable?,
     ) {
         reserve.set(null)
+        if (thread == null || thrown == null) return
         handle(thrown)
         if (!passOn(thread, thrown)) endProcess()
     }
 
-    private fun handle(thrown: Throwable?) {
+    private fun handle(thrown: Throwable) {
         try {
-            if (isFirst.getAndSet(false)) thrown?.let(::saveAndShow) else awaitFirst()
+            if (isFirst.getAndSet(false)) saveAndShow(thrown) else awaitFirst()
         } catch (e: Throwable) {
             // Whatever fails here, a full heap included, the previous handler still has to end the process.
             complain(e) { "the crash screen could not be opened" }
@@ -55,8 +57,8 @@ internal class CrashHandler(
 
     /** Whether [previous] took the crash, which then decides about the end of the process. */
     private fun passOn(
-        thread: Thread?,
-        thrown: Throwable?,
+        thread: Thread,
+        thrown: Throwable,
     ): Boolean {
         if (previous == null) return false
         return try {
