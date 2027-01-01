@@ -65,6 +65,9 @@ val iosTargets = flag("kern.iosTargets", default = true)
 // A module whose dependency has no watchosDeviceArm64, the 64-bit watch, sets `kern.watchosDeviceTarget=false`.
 val watchosDeviceTarget = flag("kern.watchosDeviceTarget", default = true)
 
+// A module whose dependency has neither tvOS nor watchOS, as Compose's UI, sets `kern.tvosAndWatchosTargets=false`.
+val tvosAndWatchosTargets = flag("kern.tvosAndWatchosTargets", default = true)
+
 // A module with no Windows or no Apple code sets these to false. Their own names, as a `-P` switching the group on
 // for the whole build would win over a module's `kern.mingwTarget=false`.
 val mingwSupported = flag("kern.mingwSupported", default = true)
@@ -122,7 +125,7 @@ kotlin {
 
     if (optIn.apple && appleSupported) {
         val ios = if (iosTargets) listOf(iosArm64(), iosSimulatorArm64()) else emptyList()
-        if (iosTargets) kernTvosAndWatchos(watchosDeviceTarget)
+        if (iosTargets && tvosAndWatchosTargets) kernTvosAndWatchos(watchosDeviceTarget)
         (listOf(macosArm64()) + ios).forEach { appleTarget ->
             appleTarget.binaries.framework {
                 baseName = "Kern$frameworkName"

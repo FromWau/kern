@@ -10,6 +10,9 @@ android-minSdk = "26"
 # The NDK env's JNI library is built with, installed under the SDK (sdkmanager "ndk;<this>"). The multiplatform
 # Android DSL has no ndkVersion, so this pin is the only one.
 android-ndk = "30.0.16248370"
+compose-multiplatform = "1.12.0"
+# Material 3 has a release line of its own, apart from Compose Multiplatform's.
+compose-material3 = "1.9.0"
 dotenv-gradle = "0.1.0"
 # The JDK Gradle compiles with, and the one a consumer needs: the JVM and Android artifacts are Java 17 bytecode,
 # and -Xjdk-release refuses any JDK API newer than that.
@@ -34,8 +37,14 @@ wasmtime = "52.0.0"
 
 [libraries]
 androidx-activity = { module = "androidx.activity:activity", version.ref = "androidx-activity" }
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 android-gradlePlugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 dotenv-gradlePlugin = { module = "com.fromwau:dotenv-gradle", version.ref = "dotenv-gradle" }
+compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose-multiplatform" }
+compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose-material3" }
+compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose-multiplatform" }
+compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose-multiplatform" }
+compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test", version.ref = "compose-multiplatform" }
 kotlin-gradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
@@ -53,6 +62,8 @@ sentry-kotlin-multiplatform = { module = "io.sentry:sentry-kotlin-multiplatform"
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 
 [plugins]
+composeCompiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "compose-multiplatform" }
 kotlinAllOpen = { id = "org.jetbrains.kotlin.plugin.allopen", version.ref = "kotlin" }
 kotlinxBenchmark = { id = "org.jetbrains.kotlinx.benchmark", version.ref = "kotlinx-benchmark" }
 kotlinSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
