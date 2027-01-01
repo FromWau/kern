@@ -23,7 +23,10 @@ class EntryQueueTest {
 
     private fun EntryQueue.drained(): List<LogEntry> {
         var drained = emptyList<LogEntry>()
-        drain { drained = it }
+        drain(LongArray(1), 0) { entries ->
+            drained = entries
+            0
+        }
         return drained
     }
 
@@ -46,9 +49,23 @@ class EntryQueueTest {
     fun `a drain whose entries could not be counted leaves them in the queue`() {
         val queue = queue(DropPolicy.Newest, "a", "b")
 
-        val _ = assertFailsWith<RanOut> { queue.drain { throw RanOut() } }
+        val lost = LongArray(1)
 
+        val _ = assertFailsWith<RanOut> { queue.drain(lost, 0) { throw RanOut() } }
+
+        assertEquals(0L, lost[0])
         assertEquals(listOf("a", "b"), queue.drained().messages())
+    }
+
+    @Test
+    fun `a drain puts its count at the place it was given and leaves nothing in the queue`() {
+        val queue = queue(DropPolicy.Newest, "a", "b")
+        val lost = longArrayOf(5, 7)
+
+        queue.drain(lost, 1) { entries -> lost[1] + entries.size }
+
+        assertEquals(listOf(5L, 9L), lost.toList())
+        assertEquals(0, queue.size)
     }
 
     /** What a log call still owes once this queue was offered an entry, where it owes 7 once the queue has that. */

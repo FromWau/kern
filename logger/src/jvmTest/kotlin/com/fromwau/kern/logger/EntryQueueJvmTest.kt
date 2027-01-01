@@ -2,13 +2,18 @@ package com.fromwau.kern.logger
 
 import com.sun.management.ThreadMXBean
 import java.lang.management.ManagementFactory
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.TimeSource
 
 class EntryQueueJvmTest {
     private val threads = ManagementFactory.getThreadMXBean() as ThreadMXBean
@@ -16,27 +21,33 @@ class EntryQueueJvmTest {
     private fun entry(message: String) =
         LogEntry(Instant.fromEpochSeconds(1), "app", LogLevel.INFO, message)
 
+    /** Runs [attempt] with each number below [TRIES] on a stack that is full or nearly so, and says which broke off. */
+    private fun refusedOnFullStack(attempt: (Int) -> Unit): BooleanArray {
+        val isRefused = BooleanArray(TRIES)
+        val begun = IntArray(1)
+        repeat(THREADS) {
+            onFullStack(innermost = TRIES / THREADS) {
+                val index = begun[0]
+                if (index < TRIES) {
+                    begun[0] = index + 1
+                    try {
+                        attempt(index)
+                    } catch (_: StackOverflowError) {
+                        isRefused[index] = true
+                    }
+                }
+            }
+        }
+        return isRefused
+    }
+
     @Test
     fun `a step on a full stack loses no entry and gives none out twice`() {
         QueueStep.entries.forEach { step ->
             // The first loads classes.
             TriedStep(step).apply { run() }.assertNoneLost("with room")
             val tries = Array(TRIES) { TriedStep(step) }
-            val isRefused = BooleanArray(TRIES)
-            val begun = IntArray(1)
-            repeat(THREADS) {
-                onFullStack(innermost = TRIES / THREADS) {
-                    val index = begun[0]
-                    if (index < TRIES) {
-                        begun[0] = index + 1
-                        try {
-                            tries[index].run()
-                        } catch (_: StackOverflowError) {
-                            isRefused[index] = true
-                        }
-                    }
-                }
-            }
+            val isRefused = refusedOnFullStack { tries[it].run() }
 
             assertTrue(isRefused.count { it } >= THREADS, "$step: ${isRefused.count { it }} broke off")
             assertTrue(isRefused.any { !it }, "every $step broke off")
@@ -111,17 +122,19 @@ class EntryQueueJvmTest {
         val queue = EntryQueue(capacity = 1, DropPolicy.Wait(1.minutes))
         val _ = queue.offer(entry("written"))
         caller(assertIs<Offered.Waiting>(queue.offer(entry("waits"))))
-        @Suppress("UNCHECKED_CAST")
-        val callers = EntryQueue::class.java.getDeclaredField("callers").apply { isAccessible = true }
-            .get(queue) as ArrayDeque<Offered.Waiting>
-        val inLine = callers.removeFirst()
+        // With nobody in line, as far as the worker sees.
+        val inLine = queue.get("firstCaller")
+        queue.set("firstCaller", null)
         queue.settle(assertNotNull(queue.take(limit = 1)))
-        callers.addLast(inLine)
+        queue.set("firstCaller", inLine)
         return queue
     }
 
-    private fun EntryQueue.set(field: String, value: Any) =
-        EntryQueue::class.java.getDeclaredField(field).apply { isAccessible = true }.set(this, value)
+    private fun Any.declared(name: String) = javaClass.getDeclaredField(name).apply { isAccessible = true }
+
+    private fun Any.get(field: String): Any? = declared(field).get(this)
+
+    private fun Any.set(field: String, value: Any?) = declared(field).set(this, value)
 
     /** Leaves this queue of two as a worker does that breaks off with both counted as taken and still linked. */
     private fun EntryQueue.takeBothAndBreakOff() {
@@ -175,6 +188,98 @@ class EntryQueueJvmTest {
 
         assertEquals("waits", queue.takeMessage())
         assertEquals(0, queue.size)
+    }
+
+    @Test
+    fun `calls in line get their room from the next step where one on a full stack breaks off`() {
+        fun lineOfTwo() = EntryQueue(capacity = 1, DropPolicy.Wait(1.minutes)).also { queue ->
+            val _ = queue.offer(entry("a"))
+            listOf("b", "c").forEach { assertIs<Offered.Waiting>(queue.offer(entry(it))) }
+        }
+
+        fun EntryQueue.assertAllComeOut(tried: String) {
+            val inHand = unsettledBatch?.also(::settle)?.entries.orEmpty().map { it.message }
+            assertEquals(listOf("a", "b", "c"), inHand + generateSequence { takeMessage() }.toList(), tried)
+            assertEquals(0, waitingCalls, tried)
+        }
+        // The first loads classes.
+        lineOfTwo().apply { val _ = take(limit = 1) }.assertAllComeOut("with room")
+        val queues = Array(TRIES) { lineOfTwo() }
+
+        val isRefused = refusedOnFullStack { val _ = queues[it].take(limit = 1) }
+
+        assertTrue(isRefused.any { it } && isRefused.any { !it }, "${isRefused.count { it }} broke off")
+        queues.forEachIndexed { index, queue -> queue.assertAllComeOut("try $index broke off: ${isRefused[index]}") }
+    }
+
+    @Test
+    fun `calls that leave from the middle and the end of the line keep the order of the rest`() {
+        val queue = EntryQueue(capacity = 1, DropPolicy.Wait(1.minutes))
+        val _ = queue.offer(entry("queued"))
+        val inLine = listOf("a", "b", "c").map { assertIs<Offered.Waiting>(queue.offer(entry(it))) }
+
+        val _ = queue.leaveLine(inLine[1])
+        val _ = queue.leaveLine(inLine[2])
+        assertIs<Offered.Waiting>(queue.offer(entry("d")))
+
+        assertEquals(2, queue.waitingCalls)
+        assertEquals(listOf("c", "a", "d"), generateSequence { queue.takeMessage() }.toList())
+        assertEquals(0, queue.waitingCalls)
+    }
+
+    @Test
+    fun `a call whose entry got the last place as the step broke off leaves the line with the next step`() {
+        val queue = EntryQueue(capacity = 1, DropPolicy.Wait(1.minutes))
+        val _ = queue.offer(entry("written"))
+        val caller = assertIs<Offered.Waiting>(queue.offer(entry("waits")))
+        assertEquals("written", queue.takeMessage())
+        caller.set("outcome", null)
+        queue.set("firstCaller", caller)
+        queue.set("lastCaller", caller)
+
+        assertNotNull(queue.view.oldest)
+
+        assertEquals(Offered.Outcome.Queued, caller.outcome)
+        assertEquals(0, queue.waitingCalls)
+        assertEquals("waits", queue.takeMessage())
+        assertNull(queue.takeMessage())
+    }
+
+    @Test
+    fun `a call still in line after it was told its outcome keeps that`() {
+        val queue = EntryQueue(capacity = 1, DropPolicy.Wait(1.minutes))
+        val _ = queue.offer(entry("queued"))
+        val caller = assertIs<Offered.Waiting>(queue.offer(entry("waits")))
+        assertEquals(Offered.Outcome.DroppedFirst, queue.leaveLine(caller))
+        queue.set("firstCaller", caller)
+        queue.set("lastCaller", caller)
+
+        assertEquals(Offered.Outcome.DroppedFirst, queue.awaitRoom(caller, TimeSource.Monotonic.markNow()))
+        assertEquals(0, queue.waitingCalls)
+    }
+
+    /** A thread that is never woken, as where a step broke off before it got to that. */
+    private class NeverWoken(private val thread: ParkableThread) : ParkableThread by thread {
+        override fun unpark() = Unit
+    }
+
+    @Test
+    fun `a call in line whose wake was lost goes on long before its time is over`() {
+        val queue = EntryQueue(capacity = 1, DropPolicy.Wait(1.minutes))
+        val _ = queue.offer(entry("written"))
+        val outcome = AtomicReference<Offered.Outcome?>(null)
+        val waits = thread(isDaemon = true) {
+            val caller = queue.offer(entry("waits")) as Offered.Waiting
+            caller.set("thread", NeverWoken(caller.thread))
+            outcome.set(queue.awaitRoom(caller, TimeSource.Monotonic.markNow()))
+        }
+        val begun = TimeSource.Monotonic.markNow()
+        while (waits.state != Thread.State.TIMED_WAITING && begun.elapsedNow() < 20.seconds) Thread.sleep(1)
+
+        assertEquals("written", queue.takeMessage())
+        waits.join(20_000)
+
+        assertEquals(Offered.Outcome.Queued, outcome.get())
     }
 
     private companion object {
