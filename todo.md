@@ -623,6 +623,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       - [ ] Web: an app that clears `localStorage` and `sessionStorage` at start and then crashes reloads without end.
       - [ ] For the owner: should the report say when the app crashed? Only its log lines have a time now (ruling 23), so
         one without a `RecentLog` has none, which matters where it is shown at the next start.
+      - [ ] A save that the end of the process cut off leaves a file that can hold log lines: on the desktop until the
+        next report is dismissed, on Android and Apple for good, as `kern:fs` names it `.crash.json.<uuid>.tmp`.
       - [ ] Not tried: Restart from an AppImage, a minified Android app, a production web bundle, Copy over plain HTTP.
     - [ ] Left in `EntryQueue` where a full heap ends a step (found by reading, 2027-01-01; the first needs two such
       breaks, the others are older than L5):

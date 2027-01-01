@@ -112,6 +112,9 @@ fun main() {
 }
 ```
 
+Every error that nothing caught counts as a crash, one from a script you only include as well, such as an analytics one.
+Without this library the page would just go on.
+
 ## What your user sees
 
 | | When | Buttons |
@@ -242,6 +245,8 @@ fun showCrash(thrown: Throwable) {
 - If another process of your app crashes while the crash screen is open, its report replaces the saved one, and the
   button the user presses deletes it unseen.
 - In a minified app the trace has the shortened names, and the line of your own code can be missing.
+- To save a report when the memory is full, each process that calls `install` keeps 2 MB and 1/64 of its heap limit
+  back, 10 MB of 512. It counts toward the limit, and a heap dump shows it as one large `byte[]`.
 
 **Desktop**
 

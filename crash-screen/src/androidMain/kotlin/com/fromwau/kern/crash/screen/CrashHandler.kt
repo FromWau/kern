@@ -141,7 +141,7 @@ internal class CrashHandler(
         /** What saving the largest report and opening the screen take. */
         const val WORKING_BYTES = 2 * 1024 * 1024
 
-        /** From Android 12 on an allocation fails while less than 1% of the heap is free, so that comes on top. */
+        /** From Android 12 on, one that had to collect garbage fails with under 1% of the heap free: that on top. */
         fun reservedBytes(): Int = WORKING_BYTES + (Runtime.getRuntime().maxMemory() / 64).toInt()
     }
 }

@@ -104,7 +104,7 @@ internal class FileReportStore(folder: Path) : ReportStore {
                 val name = file.fileName.toString()
                 val pid = name.removeSurrounding(TEMPORARY_PREFIX, TEMPORARY_SUFFIX).toLongOrNull() ?: continue
                 // One with this process's own name is of an earlier process with the same id, or not wanted any more.
-                if (name == temporaryName || ProcessHandle.of(pid).isEmpty) delete(file)
+                if (name == temporaryName || !isRunning(pid)) delete(file)
             }
         }
     }
@@ -124,6 +124,14 @@ private fun ownerOnly(permissions: String): Array<FileAttribute<*>> =
     } else {
         emptyArray()
     }
+
+/** Whether a process [pid] runs, true where the system does not say. */
+private fun isRunning(pid: Long): Boolean = try {
+    ProcessHandle.of(pid).isPresent
+} catch (_: RuntimeException) {
+    // The JDK throws a plain one where a system call for the process fails.
+    true
+}
 
 /** What [block] gives, or [other] where the system refuses a file. */
 private inline fun <T> orElse(
