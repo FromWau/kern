@@ -1,0 +1,23 @@
+@file:OptIn(kotlin.js.ExperimentalWasmJsInterop::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+import androidx.compose.ui.window.ComposeViewport
+import kotlin.js.js
+
+fun listen(): Unit = js("""{
+  const put = (kind, e) => {
+    const list = JSON.parse(localStorage.getItem('log') || '[]');
+    list.push({kind: kind, isError: e instanceof Error, type: e && e.name, ctor: e && e.constructor && e.constructor.name, message: e && e.message, stack: e && String(e.stack).slice(0, 700)});
+    localStorage.setItem('log', JSON.stringify(list));
+  };
+  window.addEventListener('error', ev => put('error', ev.error));
+  window.addEventListener('unhandledrejection', ev => put('rejection', ev.reason));
+}""")
+fun mode(): String = js("location.hash.slice(1)")
+fun later(f: () -> Unit): Unit = js("setTimeout(f, 500)")
+
+fun main() {
+    listen()
+    val mode = mode()
+    if (mode == "main") boom("main")
+    if (mode == "timer") later { boom("timer") }
+    ComposeViewport("root") { App(mode) }
+}

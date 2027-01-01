@@ -175,16 +175,35 @@ second screen opens. Nothing restarts without a button, so there is no loop.
 - kern's rules: explicit API, no throwing, public API in `commonMain`, `checkTestNames`.
 - `where`, the first frame of the app's own code, is null on Apple, whose traces have no structured frames.
 
-## Shown first, before the rest is built
+## Shown by a throwaway build (2027-01-01)
 
-Three things rest on reading and not on a run. A throwaway build answers them on the emulator and here:
+Code in `handoff/crash-screen/spike`. Run on Android 11 and 16 (emulator), a packaged and a plain Java desktop app on Linux,
+and JS and Wasm in Chromium and Firefox. Not run: Apple, Windows, WebKit.
 
-1. Android: with a previous handler that takes seconds, as Crashlytics does, does Restart work, and is a crash in
-   `Application.onCreate` shown? Does the system's own crash dialog cover the screen, and does the activity start in
-   time on API 30 and newer?
-2. Web: does an uncaught throw from Wasm reach the page as an error object with a usable message and trace, and one from
-   inside Compose at all?
-3. Desktop: can a Gradle run and a packaged app each start themselves again? Java may not know its own arguments.
+**Android**
+- The activity in `:crash` shows in 10 of 10 first crashes, on the main thread and on another, without any wait, also
+  with a previous handler that takes 4 seconds.
+- Restart has to wait for the old process. Without that the app was started in the dying process and died with it.
+- A second crash within Android's crash interval (1 minute on Android 11, 2 on 16) brings the system's "keeps stopping"
+  dialog, once, over the screen. It comes from the previous handler, which crash reporters need, so it stays.
+- A throw in `Application.onCreate` shows at once on Android 11. Android 16 blocks that start, as it does for an app that
+  is not visible. An app whose `onCreate` throws every time therefore never shows its report there: a limit, in the
+  README, with the advice to set up inside `CrashGate`.
+
+**Desktop**
+- With Compose's own exception dialog in place the process ended under the crash window; with the factory replaced the
+  window stayed, for a throw in composition, in an effect, in a coroutine and in the first composition.
+- Restart works for the packaged app and for `java -cp`, each with its own arguments:
+  - the command is `ProcessHandle.current().info()`. Java gives no arguments where the command line is long, as with a
+    Gradle class path; on Linux `/proc/self/cmdline` has them. Where neither does, there is no Restart button.
+  - `_JPACKAGE_LAUNCHER` must be taken out of the new process's environment, or a packaged app does not start.
+  - a packaged app has no `java.management`, so nothing may use `ManagementFactory`.
+- A throw in the crash window reached the handler again and looped, so the handler takes the first crash only.
+
+**Web**
+- All six kinds of throw (main, timer, first composition, later composition, effect, `launch`) arrive once, as an `Error`
+  with type, message and trace, from JS and from Wasm. Some come as `error`, some as `unhandledrejection`.
+- The type is `IllegalStateException` or `kotlin.IllegalStateException`, by the way it came.
 
 ## Tests
 

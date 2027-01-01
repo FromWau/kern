@@ -1,0 +1,68 @@
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.*
+import androidx.compose.ui.window.*
+import java.awt.Window as AwtWindow
+import java.io.File
+import kotlin.concurrent.thread
+
+val out = File(System.getenv("SPIKE_OUT") ?: "/tmp/spike.out")
+fun say(s: String) = out.appendText("${ProcessHandle.current().pid()} $s\n")
+
+fun restart() {
+    val info = ProcessHandle.current().info()
+    say("command=${info.command().orElse(null)}")
+    say("arguments=${info.arguments().orElse(null)?.toList()?.map { it.take(90) }}")
+    say("jpackage.app-path=${System.getProperty("jpackage.app-path")}")
+    say("sun.java.command=${System.getProperty("sun.java.command")}")
+    say("launcher env=${System.getenv().keys.filter { "JPACKAGE" in it }}")
+    say("cmdline bytes=${File("/proc/self/cmdline").readBytes().size} count=${File("/proc/self/cmdline").readText().trimEnd('\u0000').split('\u0000').size}")
+    val given = info.arguments().orElse(null)?.toList()
+    val line = listOf(info.command().get()) + (given ?: File("/proc/self/cmdline").readText().trimEnd('\u0000').split('\u0000').drop(1))
+    say("java knows its arguments: ${given != null}")
+    val b = ProcessBuilder(line).redirectErrorStream(true).redirectOutput(File(out.path + ".child"))
+    b.environment().keys.removeAll { it.startsWith("_JPACKAGE") }
+    b.environment()["SPIKE_RUN"] = "second"
+    b.environment()["SPIKE_WAIT"] = ProcessHandle.current().pid().toString()
+    say("started ${b.start().pid()}")
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+fun main(args: Array<String>) {
+    val run = System.getenv("SPIKE_RUN") ?: "first"
+    System.getenv("SPIKE_WAIT")?.toLong()?.let { pid ->
+        ProcessHandle.of(pid).ifPresent { it.onExit().get(5, java.util.concurrent.TimeUnit.SECONDS) }
+        say("waited for $pid, alive=${ProcessHandle.of(pid).isPresent}")
+    }
+    say("run=$run args=${args.toList()}")
+    if (run == "second") { say("second run reached main"); return }
+    val mode = System.getenv("SPIKE_MODE") ?: "compose"
+    val own = System.getenv("SPIKE_GATE") != null
+    val once = java.util.concurrent.atomic.AtomicBoolean()
+    Thread.setDefaultUncaughtExceptionHandler { t, e ->
+        if (!once.compareAndSet(false, true)) { say("second: $e"); Runtime.getRuntime().halt(3) }
+        say("uncaught on ${t.name}: $e")
+        thread(name = "crash", isDaemon = false) {
+            javax.swing.SwingUtilities.invokeAndWait { AwtWindow.getWindows().forEach { it.isVisible = false } }
+            say("windows hidden")
+            application(exitProcessOnExit = false) {
+                Window(onCloseRequest = ::exitApplication, title = "crash") {
+                    BasicText("crashed: $e")
+                    LaunchedEffect(Unit) {
+                        kotlinx.coroutines.delay(4000)
+                        say("showing: " + AwtWindow.getWindows().filter { it.isVisible }.map { it.javaClass.simpleName + ":" + ((it as? java.awt.Frame)?.title ?: (it as? java.awt.Dialog)?.title) })
+                        restart()
+                        exitApplication()
+                    }
+                }
+            }
+            say("crash window over")
+            Runtime.getRuntime().halt(0)
+        }
+    }
+    application {
+        val content = @Composable { Window(onCloseRequest = ::exitApplication, title = "app") { App(mode) } }
+        if (own) CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides WindowExceptionHandlerFactory { WindowExceptionHandler { throw it } }) { content() }
+        else content()
+    }
+    say("application returned")
+}

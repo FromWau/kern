@@ -1,0 +1,79 @@
+package spike
+import android.app.*
+import android.content.*
+import android.os.*
+import android.util.Log
+import android.widget.*
+import java.io.File
+
+fun say(s: String) { Log.i("SPIKE", "${Process.myPid()} $s") }
+fun mode(c: Context) = File(c.filesDir, "mode").takeIf { it.exists() }?.readText()?.trim().orEmpty()
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        val name = if (Build.VERSION.SDK_INT >= 28) getProcessName() else "?"
+        say("onCreate $name")
+        if (!name.endsWith(":crash")) File(filesDir, "shown").delete()
+        if (name.endsWith(":crash")) return
+        val before = Thread.getDefaultUncaughtExceptionHandler()!!
+        val slow = Thread.UncaughtExceptionHandler { t, e ->
+            say("previous handler begins"); if (!mode(this).startsWith("fast")) Thread.sleep(4000); say("previous handler ends"); before.uncaughtException(t, e)
+        }
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            say("uncaught on ${t.name}: ${e.message}")
+            File(filesDir, "report").writeText(e.stackTraceToString())
+            try {
+                startActivity(Intent(this, Crash::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("pid", Process.myPid()))
+                say("activity asked for")
+            } catch (x: Throwable) { say("activity refused: $x") }
+            if (mode(this).startsWith("fast")) {
+                val from = SystemClock.elapsedRealtime(); val am = getSystemService(ActivityManager::class.java)
+                fun importance() = am.runningAppProcesses?.firstOrNull { it.pid == Process.myPid() }?.importance ?: 1000
+                while (mode(this@App).endsWith("wait") && importance() <= 200 && SystemClock.elapsedRealtime() < from + 3000) Thread.sleep(20)
+                val shown = File("importance " + importance())
+                say("crash screen seen after ${SystemClock.elapsedRealtime() - from} ms: $shown")
+            }
+            slow.uncaughtException(t, e)
+        }
+        if (mode(this) == "create") error("boom in onCreate")
+    }
+}
+
+class Main : Activity() {
+    override fun onCreate(s: Bundle?) {
+        super.onCreate(s)
+        say("main shown, report=${File(filesDir, "report").exists()}")
+        setContentView(TextView(this).apply { text = "app" })
+        when (mode(this)) {
+            "main", "fast" -> Handler(mainLooper).postDelayed({ error("boom on main") }, 1500)
+            "thread" -> kotlin.concurrent.thread { Thread.sleep(1500); error("boom on thread") }
+            "fastthread" -> kotlin.concurrent.thread { Thread.sleep(1500); error("boom on thread") }
+            "hidden" -> Handler(mainLooper).postDelayed({ error("boom hidden") }, 15000)
+        }
+    }
+}
+
+class Crash : Activity() {
+    private fun alive(pid: Int) = File("/proc/$pid").exists()
+    override fun onCreate(s: Bundle?) {
+        super.onCreate(s)
+        val pid = intent.getIntExtra("pid", 0)
+        say("crash screen created, old $pid alive=${alive(pid)}")
+        setContentView(TextView(this).apply { text = File(filesDir, "report").readText() })
+        // As a user who presses Restart after a second.
+        Handler(mainLooper).postDelayed({ restart(pid, mode(this) in listOf("main", "fast", "fastthread")) }, 5000)
+    }
+    override fun onWindowFocusChanged(f: Boolean) { if (f) File(filesDir, "shown").writeText(""); say("crash screen focus=$f") }
+    private fun restart(pid: Int, wait: Boolean) {
+        say("restart pressed, old alive=${alive(pid)} wait=$wait")
+        kotlin.concurrent.thread {
+            if (wait) { val end = SystemClock.elapsedRealtime() + 8000; while (alive(pid) && SystemClock.elapsedRealtime() < end) Thread.sleep(50) }
+            say("starting app, old alive=${alive(pid)}")
+            File(filesDir, "mode").writeText("")
+            File(filesDir, "report").delete()
+            startActivity(packageManager.getLaunchIntentForPackage(packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            runOnUiThread { finish() }
+        }
+    }
+}
