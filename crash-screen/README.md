@@ -1,15 +1,255 @@
 # crash-screen
 
-The report of a crash, for a Compose Multiplatform app: what was thrown, where in the app's own code, the whole stack
-trace and the app's last log lines. `CrashReport.text()` is the report as plain text, and `RecentLog` is the
-[`kern:logger`](../logger/README.md) sink that keeps the log lines.
+An app that crashes just disappears. With `crash-screen` its user sees what happened instead: the error, where in your
+code it was thrown, the whole stack trace and your last log lines, with buttons to copy the report and to start the app
+again. It works in any Compose Multiplatform app, on Android, the desktop, iOS and the web.
+
+```
+echo stopped because of a bug
+
+java.lang.IllegalStateException: no track selected
+at com.fromwau.echo.player.Queue.next(Queue.kt:42)
++--------------------------------------------+
+| the report, to scroll and select           |
++--------------------------------------------+
+[ Restart ]  [ Copy report ]  [ Quit ]
+```
+
+The report stays on the device. To send crashes somewhere, add a crash reporter: it
+[keeps working](#with-a-crash-reporter) beside this.
 
 **Targets:** JVM, Android, js, wasmJs. A release also has macosArm64, iosArm64 and iosSimulatorArm64. Compose has no UI
 for any other target.
 
-**Not on Node.js:** a js or wasmJs program on Node.js cannot load this module. Compose draws with Skia, which loads only
-in a browser and ends a program on Node.js as it starts, your own tests there included. Where the module does load but
-there is no page to show a report on, as in a web worker, `install` answers `Unsupported`.
+## Quick start
+
+It takes two steps: `install` before any other setup, and `CrashGate` around your UI. `install` catches crashes.
+`CrashGate` shows a report that could not be shown when the app crashed, and then your app.
+
+Describe your app once, in common code:
+
+```kotlin
+import com.fromwau.kern.crash.screen.CrashApp
+import com.fromwau.kern.crash.screen.CrashScreens
+import com.fromwau.kern.dirs.AppId
+import com.fromwau.kern.logger.Log
+import com.fromwau.kern.result.onError
+
+val echo = CrashApp(AppId("com", "fromwau", "echo"), ownPackage = "com.fromwau.echo")
+
+fun installCrashScreen(crashScreens: CrashScreens) {
+    crashScreens.install(echo)
+        .onError { error -> Log.tag("App").w(error) { "no crash screen" } }
+}
+```
+
+`ownPackage` is the package all of your code is under. The report uses it to name the line of the trace to start reading
+at: the first one in your code or in a library you added. `CrashApp(..., name = "Echo")` changes what the screen calls
+your app.
+
+Then start it on each platform. `App()` is your own UI.
+
+### Android
+
+```kotlin
+class EchoApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        val crashScreens = CrashScreens(this)
+        if (crashScreens.isCrashProcess) return
+        installCrashScreen(crashScreens)
+        // The rest of your setup.
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { CrashGate { App() } }
+    }
+}
+```
+
+The screen runs in a process of its own, `:crash`, and Android creates your `Application` there too. Return where
+`isCrashProcess` is true, so that setup that crashes cannot take the crash screen with it. The activity comes with the
+library's manifest.
+
+### Desktop
+
+```kotlin
+fun main() {
+    installCrashScreen(CrashScreens())
+    application {
+        CrashGate {
+            Window(onCloseRequest = ::exitApplication) { App() }
+        }
+    }
+}
+```
+
+Put `CrashGate` around the windows, not inside one. There it also turns off the error dialog Compose shows for a throw
+in a window, which would end the process under the crash window.
+
+A throw that nothing caught counts as a crash on every thread. Without this library the JVM would only end that thread
+and your app would go on.
+
+### iOS
+
+```kotlin
+fun MainViewController(): UIViewController {
+    installCrashScreen(CrashScreens())
+    return ComposeUIViewController { CrashGate { App() } }
+}
+```
+
+### Web
+
+```kotlin
+@OptIn(ExperimentalComposeUiApi::class)
+fun main() {
+    installCrashScreen(CrashScreens())
+    ComposeViewport { CrashGate { App() } }
+}
+```
+
+## What your user sees
+
+| | When | Buttons |
+|---|---|---|
+| Android, app on the screen | at once | Restart, Copy report, Quit |
+| Android, app in the background, or a crash outside its main process | at the next start | Continue, Copy report |
+| Desktop | at once, in a window of its own, with the app's windows hidden | Restart, Copy report, Quit |
+| Web | at once: the page loads again and shows the report before your app | Restart, Copy report |
+| iOS and native macOS | at the next start | Continue, Copy report |
+
+- A report is saved before anything is shown. If the screen cannot open, or the user leaves it on Android without
+  pressing a button, `CrashGate` shows it at the next start.
+- Nothing starts again until the user presses a button. Only the web page loads again by itself, once.
+- The report is deleted when the user presses Restart, Continue or Quit, or closes the window.
+- One report is kept. A newer crash replaces it, except on the web, where the first one stays until it was seen.
+- On the web, a promise that was rejected because it was cancelled is no crash. Only errors count, so a rejection with a
+  plain text is none either.
+
+## Do your setup inside the gate
+
+If setup that runs before `CrashGate` crashes, it crashes again at the next start, before the report can be shown.
+On iOS the next start is the only chance to show it. So let as much setup as you can run inside the gate:
+
+```kotlin
+private val services by lazy { startServices() }   // yours: opens the database, logs in
+
+@Composable
+fun EchoUi() = CrashGate { App(services) }         // startServices() runs here, after the report was seen
+```
+
+`lazy` keeps it to one run where Android creates your activity again.
+
+## Keep the last log lines
+
+`RecentLog` is a [`kern:logger`](../logger/README.md) sink that keeps the newest entries in memory for the report. Add
+it to your logger and pass it to `CrashApp`:
+
+```kotlin
+val recentLog = RecentLog(lines = 40)
+
+val echo = CrashApp(
+    id = AppId("com", "fromwau", "echo"),
+    ownPackage = "com.fromwau.echo",
+    recentLog = recentLog,
+)
+
+fun setUpLog() {
+    Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(recentLog, SinkConfig(level = LogLevel.DEBUG))) }
+        .onError { error -> Log.tag("App").w(error) { "no log lines for a crash report" } }
+}
+```
+
+**Log lines can hold private data**, and a user may paste the report into a public place. `showLog = false` leaves them
+out of every report. The message of an exception can hold private data too, and it is always shown.
+
+A report takes at most 256 KiB as text. Of a larger one you get the start of the message, the start of the trace with
+its last cause or its end, and the newest log lines. Each cut says what is missing.
+
+## With a crash reporter
+
+Whatever handled crashes before `install` is still called, after the report was saved. A reporter you set up later works
+as well, if it calls the handler it found.
+
+- **Android:** the old process gets five seconds to end after the user pressed Restart. Then it is ended, along with a
+  reporter that is still sending.
+- **Desktop:** the crash window opens after two seconds at most. The reporter goes on behind it until the user is done.
+- **Web:** the page loads again right after the reporter was told, which can cut off a request it has just started.
+
+## Show the report in your own window
+
+An app that catches its crashes itself can use the two parts alone, without `install`. `reportOf` makes the report and
+`CrashScreen` draws it, in the `MaterialTheme` around it:
+
+```kotlin
+fun showCrash(thrown: Throwable) {
+    val _ = Log.flush(1.seconds)   // or the last log lines can be missing
+    val report = echo.reportOf(thrown)
+
+    application {
+        Window(onCloseRequest = ::exitApplication, title = "Echo stopped") {
+            MaterialTheme {
+                CrashScreen(report, onClose = ::exitApplication)
+            }
+        }
+    }
+}
+```
+
+- Each of `onRestart` and `onClose` adds its button, and there is none where you leave it out. `closeLabel` names the
+  closing one, `Quit` by default.
+- `onCopy` replaces how the report is copied. It gets the text and returns whether that worked.
+- `report.text()` is the whole report as plain text, to save or send yourself.
+- For a `MaterialTheme` of your own, add Material 3 to your build. It comes along at runtime only.
+
+## What does not work
+
+**Crashes it does not see**
+
+- Crashes before `install`.
+- Crashes outside Kotlin: Swift and Objective-C, native code, signals, and a process the system ends, as for memory.
+- On the web, errors of scripts from another origin, which the browser hides from the page.
+
+**Everywhere**
+
+- If the app crashes while `CrashGate` shows a report, that report is deleted and the new crash is not saved. Otherwise
+  a report that cannot be drawn would stop every start.
+- The report names the line to start reading at on the JVM and Android only. Elsewhere look for it in the trace.
+- The screen is in English.
+
+**Android**
+
+- After a second crash within a minute or two, Android shows its own "keeps stopping" dialog over the screen.
+- If `Application.onCreate` throws, newer Android versions do not let the screen open: it does on Android 11, and not on
+  Android 16. An app that always throws there never shows its report, so move that setup
+  [inside the gate](#do-your-setup-inside-the-gate).
+- In a minified app the trace has the shortened names, and the line of your own code can be missing.
+
+**Desktop**
+
+- Restart runs the command your app was started with, and there is no Restart button where that is not known. On Windows
+  it is known only for a packaged app that was started without arguments.
+- On X11, a copied report is gone once the user presses Quit or Restart, unless a clipboard manager runs.
+- Without a display there is no window. The app ends with status 1 and the report waits for the next start.
+
+**Web**
+
+- Where the browser refuses `localStorage`, as it can in a private window, no crash is shown. `install` cannot tell.
+- If your app clears `localStorage` when it starts, a report that was not shown yet is lost. If it clears
+  `sessionStorage` as well and then crashes, the page loads again without end.
+- All tabs of your app share one report. While it waits, a crash in another tab is not saved.
+- Copy report works only on a page served over HTTPS or from localhost. Elsewhere the button says `Not copied`, and the
+  text can still be selected.
+- In a web worker `install` answers `CrashScreenError.Unsupported`, as there is no page.
+
+**Node.js**
+
+- A js or wasmJs program on Node.js cannot load this module, and your own tests there cannot either. Compose draws with
+  Skia, which loads only in a browser and ends the program as it starts.
 
 ## Add to your build
 
@@ -26,19 +266,5 @@ dependencies {
 ```
 
 - KMP consumers put it in `commonMain`.
+- `logger`, `dirs`, `result` and Compose's `runtime` and `ui` come along as `api`.
 - Needs what [every kern module needs](../README.md#requirements), with JDK 22 or newer on the JVM.
-
-## Keep the last log lines
-
-```kotlin
-val recentLog = RecentLog(lines = 40)
-Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(recentLog, SinkConfig(level = LogLevel.DEBUG))) }
-    .onError { error -> Log.tag("App").w(error) { "no log lines for a crash report" } }
-
-val app = CrashApp(AppId("com", "fromwau", "echo"), ownPackage = "com.fromwau.echo", recentLog = recentLog)
-```
-
-A report takes at most 256 KiB as text. Of a larger one you get the start of the message, the start of the trace with
-its last cause, and the newest log lines, and each cut says what is missing.
-
-Log lines can hold private data. `CrashApp(..., showLog = false)` leaves them out of the report.
