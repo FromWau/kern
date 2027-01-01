@@ -75,26 +75,94 @@ class CrashReportTest {
     }
 
     @Test
-    fun `a trace over the limit keeps its start and end`() {
-        // Four bytes each, so a cut by bytes alone would fall inside one.
-        val long = "\uD83D\uDE00".repeat(100_000)
+    fun `a report at the limit stays whole and one byte more cuts its trace in the middle`() {
+        // Around its trace the text of this report takes 22 bytes.
+        val whole = "x".repeat(MAX_BYTES - 22)
 
-        val trace = app().reportOf(type = "Error", message = null, where = null, trace = "x first\n$long\nlast").trace
+        val atLimit = app().reportOf(type = "Error", message = null, where = null, trace = whole)
+        val over = app().reportOf(type = "Error", message = null, where = null, trace = whole + "x")
 
-        val bytes = trace.encodeToByteArray()
-        assertTrue(bytes.size <= 262_144, "${bytes.size} bytes")
-        assertTrue(bytes.size > 260_000, "${bytes.size} bytes")
-        assertTrue(trace.startsWith("x first\n"), trace.take(20))
-        assertTrue(trace.endsWith("\nlast"), trace.takeLast(20))
-        assertTrue("bytes of the trace cut here" in trace, "no word of the cut")
-        assertEquals(trace, bytes.decodeToString())
+        assertEquals(whole, atLimit.trace)
+        assertEquals(MAX_BYTES, atLimit.bytes())
+        assertEquals("x".repeat(131_029) + "\n... 65 bytes cut here ...\n" + "x".repeat(131_029), over.trace)
     }
 
     @Test
-    fun `a trace at the limit stays whole`() {
-        val trace = "x".repeat(262_144)
+    fun `a trace over the limit keeps its start and end`() {
+        val trace = "first\n${EMOJI.repeat(100_000)}\nlast"
 
-        assertEquals(trace, app().reportOf(type = "Error", message = null, where = null, trace = trace).trace)
+        val report = app().reportOf(type = "Error", message = null, where = null, trace = trace)
+
+        assertTrue(report.bytes() in MAX_BYTES - 100..MAX_BYTES, "${report.bytes()} bytes")
+        assertTrue(report.trace.startsWith("first\n$EMOJI"), report.trace.take(20))
+        assertTrue(report.trace.endsWith("$EMOJI\nlast"), report.trace.takeLast(20))
+    }
+
+    @Test
+    fun `a cut trace never holds half a character`() {
+        val report = app().reportOf(type = "Error", message = null, where = null, trace = EMOJI.repeat(70_000))
+
+        // 32,757 characters of four bytes are the most that fit in 131,029 bytes.
+        val kept = EMOJI.repeat(32_757)
+        assertEquals("$kept\n... 17944 bytes cut here ...\n$kept", report.trace)
+    }
+
+    @Test
+    fun `a cut trace keeps the start of its last cause`() {
+        val frames = "\tat x".repeat(30_000)
+        val trace = "Error: top\n$frames\nCaused by: Middle\n$frames\nCaused by: Root: why\n$frames"
+
+        val report = app().reportOf(type = "Error", message = "top", where = null, trace = trace)
+
+        assertTrue(report.bytes() <= MAX_BYTES, "${report.bytes()} bytes")
+        assertTrue(report.trace.startsWith("Error: top\n\tat x"), report.trace.take(20))
+        assertTrue(" bytes cut here ...\nCaused by: Root: why\n\tat x" in report.trace, "no last cause")
+    }
+
+    @Test
+    fun `a huge message keeps its start and leaves the trace its frames`() {
+        // Two bytes each.
+        val message = "\u00e9".repeat(200_000)
+        val trace = "Error: $message\n\tat first\n\tat last"
+
+        val report = app().reportOf(type = "Error", message = message, where = "first", trace = trace)
+
+        val start = "\u00e9".repeat(8_160) + " ... 383680 bytes cut here ..."
+        assertEquals(start, report.message)
+        assertEquals("Error: $start\n\tat first\n\tat last", report.trace)
+        assertEquals("first", report.where)
+    }
+
+    @Test
+    fun `huge log lines keep their start and the newest of them stay`() {
+        val messages = (10 until 50).map { "$it" + "x".repeat(9_988) }
+        val recent = logOf(*messages.toTypedArray())
+
+        val report = app(recentLog = recent).reportOf(type = "Error", message = null, where = null, trace = "trace")
+
+        // Each of the 10,000 bytes "INFO app: 10xxx" has: 4,032 stay, and 16 such lines fit in 64 KiB.
+        val newest = (34 until 50).map { "INFO app: $it" + "x".repeat(4_020) + " ... 5968 bytes cut here ..." }
+        assertEquals(listOf("... 24 older lines cut here ...") + newest, report.recentLog)
+        assertEquals("trace", report.trace)
+    }
+
+    @Test
+    fun `a report with every part huge stays within the limit and keeps the start of each`() {
+        val huge = EMOJI.repeat(100_000)
+        val app = CrashApp(AppId("com", "fromwau", "echo$huge"), "com.fromwau.echo", recentLog = logOf("old", "up$huge"))
+
+        val report = app.reportOf(type = "Type$huge", message = "why$huge", where = "place$huge", trace = "trace$huge")
+
+        val text = report.text()
+        val bytes = text.encodeToByteArray()
+        assertTrue(bytes.size in 200_000..MAX_BYTES, "${bytes.size} bytes")
+        assertEquals(text, bytes.decodeToString())
+        assertTrue(report.app.startsWith("echo$EMOJI"), report.app.take(20))
+        assertTrue(report.type.startsWith("Type$EMOJI"), report.type.take(20))
+        assertTrue(report.message.orEmpty().startsWith("why$EMOJI"), report.message.orEmpty().take(20))
+        assertTrue(report.where.orEmpty().startsWith("place$EMOJI"), report.where.orEmpty().take(20))
+        assertTrue(report.trace.startsWith("trace$EMOJI"), report.trace.take(20))
+        assertTrue(report.recentLog.last().startsWith("INFO app: up$EMOJI"), report.recentLog.last().take(20))
     }
 
     @Test
@@ -103,6 +171,8 @@ class CrashReportTest {
 
         assertEquals(emptyList(), report.recentLog)
     }
+
+    private fun CrashReport.bytes(): Int = text().encodeToByteArray().size
 
     private fun app(
         recentLog: RecentLog? = null,
@@ -121,6 +191,13 @@ class CrashReportTest {
             recent.write(entry, SinkConfig()).assertSuccess()
         }
         return recent
+    }
+
+    private companion object {
+        const val MAX_BYTES = 262_144
+
+        /** One character of four bytes in UTF-8. */
+        const val EMOJI = "\uD83D\uDE00"
     }
 }
 

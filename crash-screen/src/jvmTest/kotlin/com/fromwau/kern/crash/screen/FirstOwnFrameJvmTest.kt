@@ -50,6 +50,23 @@ class FirstOwnFrameJvmTest {
     }
 
     @Test
+    fun `the frames of the JDK and of Compose itself are passed over`() {
+        val thrown = thrownAt(
+            frame("com.sun.java.swing.SwingUtilities3", "paint"),
+            frame("org.jetbrains.compose.resources.ResourceReader", "read"),
+        )
+
+        assertNull(whereOf(thrown))
+    }
+
+    @Test
+    fun `a trace that throws says so in its place`() {
+        val expected = "${HostileException::class.java.name}: <the stack trace threw java.lang.IllegalStateException>"
+
+        assertEquals(expected, APP.reportOf(HostileException()).trace)
+    }
+
+    @Test
     fun `a throw whose message throws still shows its frame`() {
         val thrown = HostileException().apply { stackTrace = arrayOf(frame("org.example.parser.Parser", "parse")) }
 
