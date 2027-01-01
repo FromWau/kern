@@ -27,9 +27,14 @@ internal class ScopeFailures {
 
     /**
      * [recorder]'s sink, whose sends with these [numbers] fail as the library makes the [scope] of that number: the
-     * first is that of the send's time.
+     * first is that of the send's time. Each send after the first may take [laterTimeout].
      */
-    fun losing(recorder: SendRecorder, vararg numbers: Int, scope: Int = 1): LogSink {
+    fun losing(
+        recorder: SendRecorder,
+        vararg numbers: Int,
+        scope: Int = 1,
+        laterTimeout: Duration = recorder.timeout,
+    ): LogSink {
         val sink = recorder.sink as SuspendingSink
         return object : SuspendingSink by sink {
             private var reads = 0
@@ -38,7 +43,7 @@ internal class ScopeFailures {
             override val timeout: Duration
                 get() {
                     if (++reads % 2 == 0 && begun.incrementAndGet() in numbers) failAt(scope)
-                    return sink.timeout
+                    return if (reads > 2) laterTimeout else sink.timeout
                 }
         }
     }

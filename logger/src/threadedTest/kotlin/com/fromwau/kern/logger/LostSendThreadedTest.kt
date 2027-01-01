@@ -75,17 +75,34 @@ class LostSendThreadedTest {
             val test = RunnerUnderTest(remote.sink) {
                 FailingDispatcher({ dispatches.incrementAndGet() == failing + 1 }) { throw Error(NO_MEMORY) }
             }
-            test.log("1")
-            eventually { dispatches.value > failing || remote.landed == listOf("1") }
-            test.log("2")
-            eventually { dispatches.value > failing }
+            var logged = emptyList<String>()
+            fun log(): String {
+                val message = "${logged.size + 1}"
+                logged = logged + message
+                test.log(message)
+                return message
+            }
+            // How many dispatches an entry takes depends on whether the worker still looks as it comes.
+            eventually(timeout = 30.seconds) {
+                val hasFailed = dispatches.value > failing
+                if (!hasFailed && remote.landed.size == logged.size) {
+                    val _ = log()
+                }
+                hasFailed
+            }
 
-            // One that woke the worker leaves the entry to the next call.
-            test.log("3")
+            val last = log()
 
-            eventually { "3" in remote.landed }
-            assertEquals(FlushEnd.Settled, test.flush())
-            assertEquals(3, remote.landed.count { it in listOf("1", "2", "3") } + test.health.dropped)
+            // Logged while the dispatch is still failing, or woken by the one that fails, it is left to the next call.
+            eventually(timeout = 30.seconds) {
+                val isWritten = last in remote.landed
+                if (!isWritten) {
+                    val _ = log()
+                }
+                isWritten
+            }
+            assertEquals(FlushEnd.Settled, test.flush(30.seconds))
+            assertEquals(logged.size.toLong(), remote.landed.count { it in logged } + test.health.dropped)
         }
     }
 }

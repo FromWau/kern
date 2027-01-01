@@ -264,9 +264,12 @@ All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer
 
 ### macOS CI: two tests of a lost send
 
-- [ ] Run 53137830855 (bb37f668): `LostSendTest`, `the end of its time and the removal of the sink wake nothing of a lost
-      send` on macosArm64 (line 114, the lines sent are not the lines logged), and `LostSendThreadedTest`, `a sink goes on
-      whichever dispatch of a send fails` on the tvOS simulator. Cause open: 5f04fcab or a slow Mac.
+- [x] Run 53137830855 (bb37f668): `LostSendTest`, `the end of its time and the removal of the sink wake nothing of a lost
+      send` on macosArm64, and `LostSendThreadedTest`, `a sink goes on whichever dispatch of a send fails` on the tvOS
+      simulator. Both tests were wrong, the logger was not; the build before 5f04fcab failed the second just as often
+      (11 of 180). Reproduced on Linux with hundreds of runs crowded onto two cores. The first gave every send 200 ms, and
+      one held up longer is rightly sent again. The second counted on 8 dispatches where 7 can do, and on a line logged
+      just as a dispatch fails being written without another log call, which the logger leaves to the next call.
 
 ### Windows: a full stack ends the JVM
 

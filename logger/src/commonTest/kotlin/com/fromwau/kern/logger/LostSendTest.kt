@@ -12,6 +12,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
@@ -101,7 +102,11 @@ class LostSendTest {
             sending.decrementAndGet()
             null
         }
-        val test = RunnerUnderTest(failures.losing(remote, 1), context = failures::failing)
+        val test = RunnerUnderTest(
+            // One that a busy machine holds up for longer would rightly be sent again.
+            failures.losing(remote, 1, laterTimeout = 1.minutes),
+            context = failures::failing,
+        )
         val messages = List(30) { "$it" }
 
         // Their sends go on while the time of the lost one ends.

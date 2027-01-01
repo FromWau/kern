@@ -19,7 +19,7 @@ internal class SendRecorder(
     capacity: Int = 10_000,
     batch: Int = 256,
     gather: Duration = 1.minutes,
-    timeout: Duration = 10.seconds,
+    val timeout: Duration = 10.seconds,
     private val onClose: () -> Unit = {},
     private val onSend: suspend (call: Int, entries: List<LogEntry>) -> SinkError? = { _, _ -> null },
 ) {
