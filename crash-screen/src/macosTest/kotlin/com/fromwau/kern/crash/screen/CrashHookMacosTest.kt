@@ -86,7 +86,8 @@ class CrashHookMacosTest {
         assertAborted(crashed)
         assertEquals(2, crashed.timesPrinted(ABOUT_TO_THROW), crashed.exit.output)
         assertEquals(1, crashed.timesPrinted(PREVIOUS_HOOK), crashed.exit.output)
-        assertEquals("one of two", crashed.report.message)
+        // The hook was given the first crash, so a report of the second would name another message.
+        assertEquals(1, crashed.timesPrinted(PREVIOUS_HOOK + crashed.report.message), crashed.exit.output)
     }
 
     @Test
@@ -97,6 +98,25 @@ class CrashHookMacosTest {
         assertEquals("plain", crashed.report.message)
         val uncaught = "Uncaught Kotlin exception: kotlin.IllegalStateException: plain"
         assertTrue(uncaught in crashed.exit.output, crashed.exit.output)
+        assertTrue(PREVIOUS_HOOK_FAILURE in crashed.exit.output, crashed.exit.output)
+    }
+
+    @Test
+    fun `a previous hook whose coroutine throws still runs to its end`() {
+        val crashed = runUntil(Crash.PreviousHookLaunchesThrow)
+
+        assertAborted(crashed)
+        assertEquals("plain", crashed.report.message)
+        assertEquals(1, crashed.timesPrinted(PREVIOUS_HOOK + "plain"), crashed.exit.output)
+    }
+
+    @Test
+    fun `the report is saved before a previous hook that ends the process`() {
+        val crashed = runUntil(Crash.PreviousHookEndsProcess)
+
+        assertAborted(crashed)
+        assertEquals("plain", crashed.report.message)
+        assertEquals(1, crashed.timesPrinted(PREVIOUS_HOOK + "plain"), crashed.exit.output)
     }
 
     @Test

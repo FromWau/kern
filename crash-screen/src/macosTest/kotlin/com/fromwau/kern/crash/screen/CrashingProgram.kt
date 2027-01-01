@@ -5,11 +5,15 @@ package com.fromwau.kern.crash.screen
 import com.fromwau.kern.dirs.AppId
 import com.fromwau.kern.result.assertSuccess
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.toKString
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import platform.Foundation.NSBlockOperation
+import platform.darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_global_queue
 import platform.posix.getenv
 import platform.posix.sleep
 import kotlin.experimental.ExperimentalNativeApi
@@ -24,6 +28,9 @@ internal const val CRASHING_APP = "KERN_CRASH_SCREEN_APP"
 /** What the hook set before kern's prints, followed by the message of the crash. */
 internal const val PREVIOUS_HOOK = "the previous hook saw "
 
+/** The message of what the previous hook throws for [Crash.PreviousHookThrows]. */
+internal const val PREVIOUS_HOOK_FAILURE = "the previous hook failed"
+
 /** What a hook set after kern's prints, followed by the message of the crash. */
 internal const val LATER_HOOK = "the later hook saw "
 
@@ -36,6 +43,8 @@ internal enum class Crash {
     ThrowInLaunch,
     TwoThreads,
     PreviousHookThrows,
+    PreviousHookLaunchesThrow,
+    PreviousHookEndsProcess,
     InstalledTwice,
     LaterHook,
 }
@@ -50,19 +59,31 @@ class CrashingProgram {
         val app = appIdOf(getenv(CRASHING_APP)?.toKString() ?: error("no $CRASHING_APP"))
 
         setUnhandledExceptionHook { thrown ->
-            // Long enough for the second thread to end the process first, were it let go.
-            if (crash == Crash.TwoThreads) sleep(1u)
+            when (crash) {
+                // Long enough for the second thread to end the process first, were it let go.
+                Crash.TwoThreads -> sleep(1u)
+                Crash.PreviousHookLaunchesThrow -> throwInLaunch("nested", Dispatchers.Unconfined)
+                else -> {}
+            }
             println(PREVIOUS_HOOK + thrown.message)
-            if (crash == Crash.PreviousHookThrows) error("the previous hook failed")
+            when (crash) {
+                Crash.PreviousHookThrows -> error(PREVIOUS_HOOK_FAILURE)
+                Crash.PreviousHookEndsProcess -> terminateWithUnhandledException(thrown)
+                else -> {}
+            }
         }
         install(app, name = "first")
 
         when (crash) {
-            Crash.PlainThrow, Crash.PreviousHookThrows -> throwPlainly()
+            Crash.PlainThrow,
+            Crash.PreviousHookThrows,
+            Crash.PreviousHookLaunchesThrow,
+            Crash.PreviousHookEndsProcess,
+            -> throwPlainly()
             Crash.ThrowInLaunch -> throwInLaunch("launched")
             Crash.TwoThreads -> {
-                throwInLaunch("one of two")
-                throwInLaunch("one of two")
+                throwInLaunch("one")
+                throwInLaunch("two")
             }
             Crash.InstalledTwice -> {
                 install(app, name = "second")
@@ -86,13 +107,16 @@ class CrashingProgram {
             .assertSuccess()
     }
 
-    // The test runner catches what a test throws, but nothing can catch what a block throws into Foundation.
+    // On a thread of the system's: from this one the throw would pass native code back to the test runner's catch.
     private fun throwPlainly() {
-        NSBlockOperation.blockOperationWithBlock { error("plain") }.start()
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT.convert(), 0u)) { error("plain") }
     }
 
-    private fun throwInLaunch(message: String) {
-        val _ = CoroutineScope(Dispatchers.Default).launch {
+    private fun throwInLaunch(
+        message: String,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ) {
+        val _ = CoroutineScope(dispatcher).launch {
             println(ABOUT_TO_THROW)
             error(message)
         }
