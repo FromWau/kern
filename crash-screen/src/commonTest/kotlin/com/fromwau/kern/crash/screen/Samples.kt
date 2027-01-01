@@ -41,6 +41,11 @@ internal fun recentLogOf(messages: List<String>): RecentLog {
     return recent
 }
 
+/** The lines without the time each starts with, which is in the zone of the machine the test runs on. */
+internal fun RecentLog.linesWithoutTime(): List<String> = lines().map { it.withoutTime() }
+
+internal fun String.withoutTime(): String = substringAfter(' ')
+
 /** Runs [block] with [sink] added to the app-wide [Log]. */
 internal fun withSink(
     sink: LogSink,

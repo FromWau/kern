@@ -39,6 +39,52 @@ class FirstOwnFrameJvmTest {
     }
 
     @Test
+    fun `a throw that Android wrapped is shown at the frame of its cause`() {
+        val inOnCreate = thrownAt(frame("com.fromwau.kortex.example.shell.MainActivity", "onCreate"))
+        val wrapped = thrownAt(
+            frame("android.app.ActivityThread", "performLaunchActivity"),
+            frame("com.android.internal.os.ZygoteInit", "main"),
+            cause = thrownAt(frame("java.lang.reflect.Method", "invoke"), cause = inOnCreate),
+        )
+
+        assertEquals("com.fromwau.kortex.example.shell.MainActivity.onCreate(MainActivity.kt:7)", whereOf(wrapped))
+    }
+
+    @Test
+    fun `a frame of the throw itself comes before one of its cause`() {
+        val thrown = thrownAt(
+            frame("com.fromwau.kortex.example.shell.BarSurface", "Content"),
+            cause = thrownAt(frame("com.fromwau.kortex.example.shell.Library", "read")),
+        )
+
+        assertEquals("com.fromwau.kortex.example.shell.BarSurface.Content(BarSurface.kt:7)", whereOf(thrown))
+    }
+
+    @Test
+    fun `causes that go round in a circle name no frame`() {
+        val outer = thrownAt(frame("java.lang.Thread", "run"))
+        val _ = outer.initCause(thrownAt(frame("java.lang.Thread", "run"), cause = outer))
+
+        assertNull(whereOf(outer))
+    }
+
+    @Test
+    fun `a throw whose stack trace throws is shown at the frame of its cause`() {
+        val cause = thrownAt(frame("com.fromwau.kortex.example.shell.Library", "read"))
+
+        assertEquals("com.fromwau.kortex.example.shell.Library.read(Library.kt:7)", whereOf(NoStackTrace(cause)))
+    }
+
+    @Test
+    fun `a throw whose cause throws is still shown at its own frame and names none without one`() {
+        val own = NoCause().apply { stackTrace = arrayOf(frame("org.example.parser.Parser", "parse")) }
+        val platform = NoCause().apply { stackTrace = arrayOf(frame("java.lang.Thread", "run")) }
+
+        assertEquals("org.example.parser.Parser.parse(Parser.kt:7)", whereOf(own))
+        assertNull(whereOf(platform))
+    }
+
+    @Test
     fun `the frames of the Android framework are passed over`() {
         val thrown = thrownAt(
             frame("android.os.Handler", "dispatchMessage"),
@@ -84,11 +130,25 @@ class FirstOwnFrameJvmTest {
 
     private fun whereOf(thrown: Throwable): String? = APP.reportOf(thrown).where
 
-    private fun thrownAt(vararg frames: StackTraceElement) =
-        IllegalStateException("boom").apply { stackTrace = arrayOf(*frames) }
+    private fun thrownAt(
+        vararg frames: StackTraceElement,
+        cause: Throwable? = null,
+    ): Throwable {
+        // Made without a cause where there is none, as initCause refuses one that was given as null.
+        val thrown = if (cause == null) IllegalStateException("boom") else IllegalStateException("boom", cause)
+        return thrown.apply { stackTrace = arrayOf(*frames) }
+    }
 
     private fun frame(className: String, method: String) =
         StackTraceElement(className, method, "${className.substringAfterLast('.').substringBefore("Kt")}.kt", 7)
+
+    private class NoStackTrace(cause: Throwable) : Exception(cause) {
+        override fun getStackTrace(): Array<StackTraceElement> = throw IllegalStateException("stack trace")
+    }
+
+    private class NoCause : Exception() {
+        override val cause: Throwable get() = throw IllegalStateException("cause")
+    }
 
     private companion object {
         val APP = CrashApp(AppId("com", "fromwau", "kortex"), ownPackage = "com.fromwau.kortex.example.shell")

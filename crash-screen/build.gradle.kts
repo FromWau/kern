@@ -78,6 +78,10 @@ kotlin {
             implementation(compose.desktop.currentOs)
         }
 
+        webTest.dependencies {
+            implementation(libs.compose.ui.test)
+        }
+
         whenPresent("androidDeviceTest") {
             dependencies {
                 // Sees the crash screen in its own process, which Compose's test rule cannot reach.

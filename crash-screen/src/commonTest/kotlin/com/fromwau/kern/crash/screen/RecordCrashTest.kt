@@ -66,7 +66,7 @@ class RecordCrashTest {
 
             val crash = someApp(recentLog).recordCrash(MemoryStore(), IllegalStateException("no track"))
 
-            assertEquals("ERROR player: last words", crash.report.recentLog.lastOrNull())
+            assertEquals("ERROR   player - last words", crash.report.recentLog.lastOrNull()?.withoutTime())
         }
     }
 }

@@ -4,6 +4,7 @@ import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.result.ResultError
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Instant
 
 class RecentLogTest {
     @Test
@@ -12,7 +13,7 @@ class RecentLogTest {
 
         for (message in listOf("one", "two", "three")) recent.log(infoEntry(message))
 
-        assertEquals(listOf("INFO app: two", "INFO app: three"), recent.lines())
+        assertEquals(listOf("INFO    app - two", "INFO    app - three"), recent.linesWithoutTime())
     }
 
     @Test
@@ -21,7 +22,7 @@ class RecentLogTest {
 
         repeat(50) { recent.log(infoEntry("$it")) }
 
-        assertEquals((10 until 50).map { "INFO app: $it" }, recent.lines())
+        assertEquals((10 until 50).map { "INFO    app - $it" }, recent.linesWithoutTime())
     }
 
     @Test
@@ -47,7 +48,7 @@ class RecentLogTest {
             ),
         )
 
-        assertEquals(listOf("WARN app: slow surface=bar error=TooSlow ($late)"), recent.lines())
+        assertEquals(listOf("WARN    app - slow surface=bar error=TooSlow ($late)"), recent.linesWithoutTime())
     }
 
     @Test
@@ -56,7 +57,18 @@ class RecentLogTest {
 
         recent.log(infoEntry("slow").copy(throwable = HostileException()))
 
-        assertEquals(listOf("INFO app: slow (<toString() threw IllegalStateException>)"), recent.lines())
+        val expected = listOf("INFO    app - slow (<toString() threw IllegalStateException>)")
+        assertEquals(expected, recent.linesWithoutTime())
+    }
+
+    @Test
+    fun `a line starts with the time of its entry`() {
+        val recent = RecentLog()
+        val at = Instant.parse("2026-12-31T20:15:01.123Z")
+
+        recent.log(infoEntry("up").copy(timestamp = at))
+
+        assertEquals(at, Instant.parseOrNull(recent.lines().single().substringBefore(' ')))
     }
 
     private data object TooSlow : ResultError

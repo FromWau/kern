@@ -16,7 +16,7 @@ class CrashReportTest {
         assertEquals("IllegalArgumentException", report.type.substringAfterLast('.'))
         assertEquals("no width", report.message)
         assertEquals(thrown.stackTraceToString(), report.trace)
-        assertEquals(listOf("INFO app: up", "INFO app: slow"), report.recentLog)
+        assertEquals(listOf("INFO    app - up", "INFO    app - slow"), report.recentLog.map { it.withoutTime() })
     }
 
     @Test
@@ -132,11 +132,11 @@ class CrashReportTest {
     fun `huge log lines keep their start and the newest of them stay`() {
         val messages = (10 until 50).map { "$it" + "x".repeat(9_988) }
 
-        val app = someApp(recentLogOf(messages))
-        val report = app.reportOf(type = "Error", message = null, where = null, trace = "trace")
+        val recent = recentLogOf(messages)
+        val report = someApp(recent).reportOf(type = "Error", message = null, where = null, trace = "trace")
 
-        // Each of the 10,000 bytes "INFO app: 10xxx" has: 4,032 stay, and 16 such lines fit in 64 KiB.
-        val newest = (34 until 50).map { "INFO app: $it" + "x".repeat(4_020) + " ... 5968 bytes cut here ..." }
+        // Of each line 4,032 bytes stay, and 16 such lines fit in 64 KiB.
+        val newest = recent.lines().takeLast(16).map { "${it.take(4_032)} ... ${it.length - 4_032} bytes cut here ..." }
         assertEquals(listOf("... 24 older lines cut here ...") + newest, report.recentLog)
         assertEquals("trace", report.trace)
     }
@@ -161,7 +161,8 @@ class CrashReportTest {
         assertTrue(report.message.orEmpty().startsWith("why$EMOJI"), report.message.orEmpty().take(20))
         assertTrue(report.where.orEmpty().startsWith("place$EMOJI"), report.where.orEmpty().take(20))
         assertTrue(report.trace.startsWith("trace$EMOJI"), report.trace.take(20))
-        assertTrue(report.recentLog.last().startsWith("INFO app: up$EMOJI"), report.recentLog.last().take(20))
+        val newest = report.recentLog.last().withoutTime()
+        assertTrue(newest.startsWith("INFO    app - up$EMOJI"), newest.take(20))
     }
 
     @Test
