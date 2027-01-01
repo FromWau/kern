@@ -366,6 +366,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-build
+      # Skia, which draws the crash screen, loads it; the x64 image has it, as its browsers do.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1
       - run: >-
           ./gradlew jvmTest jvmTestOnTarget :fs:jvmTestWithoutTempFolder
           -x :exec:jvmTest -x :exec:jvmTestOnTarget
