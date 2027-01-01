@@ -46,6 +46,7 @@ class CrashWindowTest {
         installs: Int = 1,
         arguments: List<String> = emptyList(),
         jvmArgs: List<String> = emptyList(),
+        hasArgumentFile: Boolean = false,
         display: Map<String, String?>,
     ): Ended {
         val settings = mapOf(
@@ -58,11 +59,18 @@ class CrashWindowTest {
         // macOS takes the state folder from the home alone; Skia unpacks itself there too, so that goes elsewhere.
         val home = if (hostOs == HostOs.Apple.MacOs) listOf("-Duser.home=$state") else emptyList()
         val skia = listOf("-Dskiko.renderApi=SOFTWARE", "-Dskiko.data.path=${File(folder, "skiko")}")
+        val command = javaCommand(CrashingApp::class, *arguments.toTypedArray(), jvmArgs = home + skia + jvmArgs)
         return runToEnd(
-            command = javaCommand(CrashingApp::class, *arguments.toTypedArray(), jvmArgs = home + skia + jvmArgs),
+            command = if (hasArgumentFile) command.withArgumentFile() else command,
             timeout = RUN_LIMIT,
             environment = settings + display + mapOf("XDG_STATE_HOME" to state.path, "LOCALAPPDATA" to state.path),
         )
+    }
+
+    private fun List<String>.withArgumentFile(): List<String> {
+        val file = File(folder, ARGUMENT_FILE)
+        file.writeText(drop(1).joinToString("\n") { "\"${it.replace("\\", "\\\\").replace("\"", "\\\"")}\"" })
+        return listOf(first(), "@$file")
     }
 
     private fun runOnDisplay(
@@ -72,7 +80,8 @@ class CrashWindowTest {
         installs: Int = 1,
         arguments: List<String> = emptyList(),
         jvmArgs: List<String> = emptyList(),
-    ): Ended = withDisplay { run(throwIn, press, previous, installs, arguments, jvmArgs, it) }
+        hasArgumentFile: Boolean = false,
+    ): Ended = withDisplay { run(throwIn, press, previous, installs, arguments, jvmArgs, hasArgumentFile, it) }
 
     private fun assertShownAndQuit(
         ended: Ended,
@@ -169,6 +178,29 @@ class CrashWindowTest {
         assertEquals("second run, first alive false, arguments $arguments", facts.last(), ended.output)
         assertEquals(2, facts.count { it == "start" })
         assertFalse(isReportOnDisk, "the report is still there after Restart")
+    }
+
+    @Test
+    fun `a Restart that cannot work any more keeps the report for the next start`() {
+        assumeTrue(hostOs != HostOs.Windows, "Windows gives no arguments to start the app again with")
+        val ended = runOnDisplay(ThrowIn.Main, press = Press.RestartWithoutArgumentFile, hasArgumentFile = true)
+        assertEquals(1, ended.code, "$facts\n${ended.output}")
+        assertEquals(1, facts.count { it == "start" }, "$facts")
+        assertTrue(isReportOnDisk, "no report for the next start\n${ended.output}")
+    }
+
+    @Test
+    fun `an app window that opens after the crash window stays hidden`() {
+        val ended = runOnDisplay(ThrowIn.SlowStart)
+        assertContains(facts, "app window shown again", ended.output)
+        assertShownAndQuit(ended)
+    }
+
+    @Test
+    fun `a crash window the app closed ends the process and keeps the report`() {
+        val ended = runOnDisplay(ThrowIn.Main, press = Press.DisposeWindows)
+        assertEquals(1, ended.code, "$facts\n${ended.output}")
+        assertTrue(isReportOnDisk, "no report for the next start")
     }
 
     @Test

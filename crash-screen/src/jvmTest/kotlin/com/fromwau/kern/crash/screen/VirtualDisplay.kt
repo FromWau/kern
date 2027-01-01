@@ -10,17 +10,20 @@ import kotlin.time.TimeSource
 
 private val START_LIMIT = 20.seconds
 private const val TRIES = 5
+private const val NO_XVFB = "no Xvfb to show a window on"
 
 /** Far above the numbers real sessions, `xvfb-run` and ssh take, which count up from 0, 99 and 10. */
 private val DISPLAY_NUMBERS = 20_000..50_000
 
 /**
  * Runs [block] with the environment that puts a child's windows on a display of its own, never on the one of whoever
- * runs the tests: an Xvfb on Linux. Skips the test where there is none. macOS and Windows have just the one display.
+ * runs the tests: an Xvfb on Linux. Where there is none the test is skipped, and fails in CI. macOS and Windows have
+ * just the one display.
  */
 internal fun <T> withDisplay(block: (Map<String, String?>) -> T): T {
     if (hostOs != HostOs.Linux) return block(emptyMap())
-    assumeTrue(isInstalled("Xvfb"), "no Xvfb to show a window on")
+    val hasXvfb = isInstalled("Xvfb")
+    if (System.getenv("CI") == null) assumeTrue(hasXvfb, NO_XVFB) else check(hasXvfb) { NO_XVFB }
 
     repeat(TRIES) {
         val number = freeDisplayNumber()
