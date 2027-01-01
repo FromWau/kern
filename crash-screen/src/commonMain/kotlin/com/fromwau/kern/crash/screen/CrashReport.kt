@@ -6,12 +6,15 @@ import com.fromwau.kern.text.utf8Size
 /**
  * What a crash screen shows of a crash.
  *
+ * The report of a crash takes at most 256 KiB as [text], in UTF-8. Of a larger one the start of the message, the start
+ * of the trace with its last cause or its end, and the newest log lines are kept, and each cut says what is missing.
+ *
  * @property app what the app is called.
  * @property type the class of what was thrown, by its qualified name where the platform keeps one.
  * @property message the message of what was thrown, or null where it had none.
  * @property where the first frame of the trace in the app's own code, or in a library it added, which is where to start
  *   reading. Null where the trace has none, and always on Apple's platforms and the web.
- * @property trace the whole stack trace, causes included. One over 256 KiB is cut in the middle and says so there.
+ * @property trace the stack trace, causes included.
  * @property recentLog the app's last log lines before the crash, oldest first.
  */
 public data class CrashReport(
@@ -60,9 +63,9 @@ internal fun CrashApp.reportOf(
     type = type,
     message = message,
     where = where,
-    trace = trace.cutInTheMiddle(),
+    trace = trace,
     recentLog = recentLog?.takeIf { showLog }?.lines().orEmpty(),
-)
+).bounded()
 
 /**
  * The first frame of this trace in code under [ownPackage], or in a library that is neither kern's nor the platform's;
@@ -83,19 +86,66 @@ private inline fun <T> readOr(
     instead(e)
 }
 
-private const val MAX_TRACE_BYTES = 256 * 1024
+private const val MAX_REPORT_BYTES = 256 * 1024
 
-/** More than the line that stands for the missing part takes. */
-private const val CUT_LINE_BYTES = 100
+// The most each part may take of a report that is over the limit; the trace gets what the others leave.
+private const val MAX_NAME_BYTES = 1024
+private const val MAX_MESSAGE_BYTES = 16 * 1024
+private const val MAX_LINE_BYTES = 4 * 1024
+private const val MAX_LOG_BYTES = 64 * 1024
 
-private fun String.cutInTheMiddle(): String {
+/** At least what a note of something cut takes. */
+private const val NOTE_BYTES = 64
+
+private fun CrashReport.bounded(): CrashReport {
+    if (text().utf8Size() <= MAX_REPORT_BYTES) return this
+    val withoutTrace = copy(
+        app = app.startWithin(MAX_NAME_BYTES),
+        type = type.startWithin(MAX_NAME_BYTES),
+        message = message?.startWithin(MAX_MESSAGE_BYTES),
+        where = where?.startWithin(MAX_NAME_BYTES),
+        trace = "",
+        recentLog = recentLog.newestWithin(MAX_LOG_BYTES),
+    )
+    // A trace repeats the message ahead of its frames, where a huge one would leave them no room.
+    val shortened = message?.let { trace.replace(it, it.startWithin(MAX_MESSAGE_BYTES)) } ?: trace
+    return withoutTrace.copy(
+        trace = shortened.cutInTheMiddle(MAX_REPORT_BYTES - withoutTrace.text().utf8Size()),
+    )
+}
+
+/** This text if it takes at most [maxBytes] in UTF-8, or else its start and how much is missing. */
+private fun String.startWithin(maxBytes: Int): String {
     val size = utf8Size()
-    if (size <= MAX_TRACE_BYTES) return this
-    val half = (MAX_TRACE_BYTES - CUT_LINE_BYTES) / 2
+    if (size <= maxBytes) return this
+    val start = takeUtf8Bytes(maxBytes - NOTE_BYTES)
+    return "$start ... ${size - start.utf8Size()} bytes cut here ..."
+}
+
+/** The newest of these lines that take at most [maxBytes] together, each cut by itself first. */
+private fun List<String>.newestWithin(maxBytes: Int): List<String> {
+    var bytes = NOTE_BYTES
+    val newest = map { it.startWithin(MAX_LINE_BYTES) }.takeLastWhile { line ->
+        bytes += line.utf8Size() + 1
+        bytes <= maxBytes
+    }
+    val missing = size - newest.size
+    return if (missing == 0) newest else listOf("... $missing older lines cut here ...") + newest
+}
+
+/**
+ * This trace if it takes at most [maxBytes], or else its start with its last cause, or with its end where that holds
+ * the last cause or there is none.
+ */
+private fun String.cutInTheMiddle(maxBytes: Int): String {
+    if (utf8Size() <= maxBytes) return this
+    val half = (maxBytes - NOTE_BYTES) / 2
     val start = takeUtf8Bytes(half)
-    val end = takeLastUtf8Bytes(half)
-    val missing = size - start.utf8Size() - end.utf8Size()
-    return "$start\n... $missing bytes of the trace cut here ...\n$end"
+    val tailAt = length - takeLastUtf8Bytes(half).length
+    val causeAt = lastIndexOf("\nCaused by: ") + 1
+    val endAt = if (causeAt in start.length until tailAt) causeAt else tailAt
+    val missing = substring(start.length, endAt).utf8Size()
+    return "$start\n... $missing bytes cut here ...\n${substring(endAt).startWithin(half)}"
 }
 
 /** The longest end of this text that takes at most [maxBytes] bytes in UTF-8, never cutting a surrogate pair in two. */
