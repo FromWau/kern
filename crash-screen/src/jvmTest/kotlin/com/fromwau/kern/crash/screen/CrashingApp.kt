@@ -23,7 +23,9 @@ import java.awt.event.WindowEvent
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
+import javax.swing.Timer
 import kotlin.concurrent.thread
+import kotlin.time.measureTime
 import java.awt.Window as AwtWindow
 
 /** Sleeps for the milliseconds it is given, as a process to wait for. */
@@ -46,6 +48,9 @@ internal enum class ThrowIn {
     FullStack,
     FullHeap,
 
+    /** On the UI thread, again and again, as a timer of the app's that stays broken. */
+    Timer,
+
     /** On a thread of its own, while the app is slow to open its first window. */
     SlowStart,
 
@@ -54,7 +59,15 @@ internal enum class ThrowIn {
 }
 
 /** The handler [CrashingApp] has before the crash screen is installed. */
-internal enum class Previous { Noting, Throwing, Stuck, None }
+internal enum class Previous {
+    Noting,
+    Throwing,
+    Stuck,
+    None,
+
+    /** Throws like [Throwing], but set after the crash screen was installed, without calling that one. */
+    ThrowingInFront,
+}
 
 /** What [CrashingApp] does once the crash window shows. */
 internal enum class Press {
@@ -89,6 +102,10 @@ internal enum class Setting {
 internal const val CRASH_WINDOW = "echo stopped"
 private const val APP_WINDOW = "echo"
 
+/** Before the milliseconds the UI thread took for [UI_EVENTS] events. */
+internal const val ANSWERED = "UI thread answered in "
+private const val UI_EVENTS = 10
+
 /** The file beside the facts that `java` may have its arguments from. */
 internal const val ARGUMENT_FILE = "arguments.txt"
 
@@ -116,8 +133,10 @@ internal object CrashingApp {
             note("second run, first alive ${ProcessHandle.of(pid).isPresent}, arguments ${args.toList()}")
             return
         }
-        setPrevious(Previous.valueOf(Setting.KERN_TEST_PREVIOUS.read()))
+        val previous = Previous.valueOf(Setting.KERN_TEST_PREVIOUS.read())
+        if (previous != Previous.ThrowingInFront) setPrevious(previous)
         repeat(Setting.KERN_TEST_INSTALLS.read().toInt()) { CrashScreens().install(app).assertSuccess() }
+        if (previous == Previous.ThrowingInFront) setPrevious(previous)
         onWindowShown.set(::pressWhenShown)
         crash(ThrowIn.valueOf(Setting.KERN_TEST_THROW.read()))
     }
@@ -127,7 +146,7 @@ internal object CrashingApp {
         Thread.setDefaultUncaughtExceptionHandler { _, thrown ->
             note("previous ${thrown.message}")
             when (previous) {
-                Previous.Throwing -> error("the previous handler threw")
+                Previous.Throwing, Previous.ThrowingInFront -> error("the previous handler threw")
                 Previous.Stuck -> CountDownLatch(1).await()
                 Previous.Noting, Previous.None -> Unit
             }
@@ -147,7 +166,11 @@ internal object CrashingApp {
             return
         }
         thread(isDaemon = true) {
-            if (ThrowIn.valueOf(Setting.KERN_TEST_THROW.read()) == ThrowIn.SlowStart) showAppWindowAgain()
+            when (ThrowIn.valueOf(Setting.KERN_TEST_THROW.read())) {
+                ThrowIn.SlowStart -> showAppWindowAgain()
+                ThrowIn.Timer -> noteAnswers()
+                else -> Unit
+            }
             // Long enough for a second window, or an end of the process, to show up.
             Thread.sleep(1_000)
             val titles = AwtWindow.getWindows().filter { it.isShowing }.map { it.title() }
@@ -189,6 +212,12 @@ internal object CrashingApp {
         }
     }
 
+    /** Notes how long the UI thread takes for as many events, one after the other, as a few clicks are. */
+    private fun noteAnswers() {
+        val took = measureTime { repeat(UI_EVENTS) { EventQueue.invokeAndWait {} } }
+        note("$ANSWERED${took.inWholeMilliseconds}")
+    }
+
     private fun AwtWindow.title(): String? = when (this) {
         is java.awt.Frame -> title
         is java.awt.Dialog -> title
@@ -210,6 +239,14 @@ internal object CrashingApp {
             }
             ThrowIn.FullStack -> thread { println(recurse(0)) }.join()
             ThrowIn.FullHeap -> thread { while (true) held += ByteArray(1 shl 20) }.join()
+            ThrowIn.Timer -> {
+                val timer = Timer(100) { error("tick") }
+                // A coalescing timer forgets its last event only where that did not throw, so it would tick just once.
+                timer.isCoalesce = false
+                timer.start()
+                // Swing's timer thread is a daemon, so the process would end before the first tick.
+                isCrashWindowShown.await()
+            }
             ThrowIn.SlowStart -> {
                 noteAppWindowOpened()
                 val _ = thread { error("boom") }

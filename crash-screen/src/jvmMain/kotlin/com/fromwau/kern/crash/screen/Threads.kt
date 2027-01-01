@@ -8,12 +8,18 @@ import kotlin.time.Duration.Companion.seconds
 /** How long the app's shutdown hooks get, less than a restarted app waits for this process. */
 private val SHUTDOWN_LIMIT = 4.seconds
 
+/** A thread of this module's. They run only after a throw, so what is thrown or passed on there is being handled. */
+internal class CrashThread(
+    name: String,
+    block: () -> Unit,
+) : Thread(block, name)
+
 /** A thread that runs [block], not started. Left unset, its daemon flag would be that of the thread that makes it. */
 internal fun newThread(
     name: String,
     keepsProcess: Boolean,
     block: () -> Unit,
-): Thread = Thread(block, name).apply { isDaemon = !keepsProcess }
+): Thread = CrashThread(name, block).apply { isDaemon = !keepsProcess }
 
 /**
  * Runs [block] on a thread of its own and waits for it for at most [limit], after which it is left running. What it

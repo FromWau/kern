@@ -146,6 +146,21 @@ class CrashWindowTest {
         assertShownAndQuit(run(ThrowIn.Effect, previous = Previous.Stuck))
 
     @Test
+    fun `a UI thread that goes on throwing at a stuck previous handler leaves the window usable`() {
+        val ended = run(ThrowIn.Timer, previous = Previous.Stuck)
+        val all = "$facts\n${ended.output}"
+        assertEquals(1, ended.code, all)
+        assertEquals(listOf("windows [$CRASH_WINDOW]"), facts.filter { it.startsWith("windows") }, all)
+        // One wait for the previous handler is 2 seconds, so a UI thread that waits even twice is over this.
+        val answeredIn = facts.single { it.startsWith(ANSWERED) }.removePrefix(ANSWERED).toLong()
+        assertTrue(answeredIn < 3_000, all)
+        val reached = facts.count { it == "previous tick" }
+        assertTrue(reached > 1, "the later throws did not reach the previous handler: $all")
+        assertTrue(reached < 50, "a thread stays behind for each throw: $all")
+        assertFalse(isReportOnDisk, "the report is still there after Quit")
+    }
+
+    @Test
     fun `without a previous handler the trace is on standard error`() {
         val ended = run(ThrowIn.Main, previous = Previous.None)
         assertShownAndQuit(ended, previous = emptyList())
@@ -237,6 +252,15 @@ class CrashWindowTest {
         val ended = run(ThrowIn.Nowhere, press = Press.Throw)
         assertEquals(1, ended.code, "$facts\n${ended.output}")
         assertEquals(listOf("start", "window about to throw", "previous the crash window threw"), facts)
+        assertFalse(isReportOnDisk, "the next start would throw again")
+    }
+
+    @Test
+    fun `a saved report whose screen throws leaves its trace where the handler in front throws too`() {
+        val ended = run(ThrowIn.Nowhere, press = Press.Throw, previous = Previous.ThrowingInFront)
+        assertEquals(1, ended.code, "$facts\n${ended.output}")
+        assertContains(ended.output, "$STATE_EXCEPTION: the crash window threw")
+        assertContains(ended.output, "$STATE_EXCEPTION: the previous handler threw")
         assertFalse(isReportOnDisk, "the next start would throw again")
     }
 
