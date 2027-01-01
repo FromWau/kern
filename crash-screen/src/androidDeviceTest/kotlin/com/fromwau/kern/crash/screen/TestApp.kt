@@ -133,6 +133,9 @@ class TestActivity : ComponentActivity() {
         when (intent.getStringExtra(CRASH)) {
             ON_MAIN -> error("boom $ON_MAIN")
             ON_THREAD -> crashOnThread(CyclicBarrier(1))
+            ON_FULL_HEAP -> {
+                val _ = thread { FullHeap.fillAndThrow() }
+            }
             ON_TWO_THREADS -> {
                 val together = CyclicBarrier(2)
                 repeat(2) { crashOnThread(together) }
@@ -157,8 +160,28 @@ class TestActivity : ComponentActivity() {
         const val PREVIOUS_THROWS = "previousThrows"
         const val ON_MAIN = "on main"
         const val ON_THREAD = "on a thread"
+        const val ON_FULL_HEAP = "on a full heap"
         const val ON_TWO_THREADS = "on two threads"
         const val IN_OTHER_PROCESS = "in another process"
+    }
+}
+
+/** Fills the heap of this process for good, down to the last few bytes. */
+private object FullHeap {
+    private class Link(val bytes: ByteArray, val before: Link?)
+
+    private var held: Link? = null
+
+    fun fillAndThrow() {
+        var last: OutOfMemoryError? = null
+        for (size in listOf(1 shl 20, 1 shl 14, 1 shl 8, 0)) {
+            try {
+                while (true) held = Link(ByteArray(size), held)
+            } catch (e: OutOfMemoryError) {
+                last = e
+            }
+        }
+        last?.let { throw it }
     }
 }
 

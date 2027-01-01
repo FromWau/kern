@@ -77,6 +77,16 @@ class CrashActivityTest {
     }
 
     @Test
+    fun `a heap that stays full still gets its report saved and shown and the process ended`() {
+        val crashed = crash(TestActivity.ON_FULL_HEAP)
+
+        await("the crashed process ended") { !isAlive(crashed.pid) }
+        assertEquals("java.lang.OutOfMemoryError", store.load()?.type)
+        assertShows("java.lang.OutOfMemoryError")
+        assertShows("Quit")
+    }
+
+    @Test
     fun `two crashes at once show one screen and end the app`() {
         val crashed = crash(TestActivity.ON_TWO_THREADS)
 
