@@ -1,0 +1,2 @@
+# Shipped in the jars, and compared as written: the same on every system, where git on Windows would add a CR.
+reachability-metadata.json text eol=lf
