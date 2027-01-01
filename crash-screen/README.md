@@ -235,8 +235,6 @@ fun showCrash(thrown: Throwable) {
 
 - Restart runs the command your app was started with, and there is no Restart button where that is not known. On Windows
   it is known only for a packaged app that was started without arguments.
-- On Windows no report is saved, as [`fs`](../fs/README.md) has no files there on the JVM yet. The crash window still
-  shows at once, but a report that it could not show is lost.
 - On X11, a copied report is gone once the user presses Quit or Restart, unless a clipboard manager runs.
 - Without a display there is no window. The app ends with status 1, and a saved report waits for the next start.
 

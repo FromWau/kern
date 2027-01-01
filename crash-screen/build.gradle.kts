@@ -28,7 +28,13 @@ kotlin {
         val fileMain = create("fileMain") {
             dependsOn(commonMain.get())
         }
-        whenPresent("appleMain") { dependsOn(fileMain) }
+
+        // Saves by kern:fs. The JVM has a store of its own, as kern:fs has no files there on Windows.
+        val androidAppleMain = create("androidAppleMain") {
+            dependsOn(fileMain)
+        }
+        androidMain.get().dependsOn(androidAppleMain)
+        whenPresent("appleMain") { dependsOn(androidAppleMain) }
 
         // The JVM and Android read a stack trace frame by frame the same way.
         val jvmAndroidMain = create("jvmAndroidMain") {
@@ -55,7 +61,7 @@ kotlin {
             implementation(libs.kotlinx.serialization.json)
         }
 
-        fileMain.dependencies {
+        androidAppleMain.dependencies {
             implementation(project(":fs"))
         }
 

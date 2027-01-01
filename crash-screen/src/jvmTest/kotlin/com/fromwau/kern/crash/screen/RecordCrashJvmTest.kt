@@ -60,7 +60,7 @@ class RecordCrashJvmTest {
     }
 
     private fun lastLineOf(program: KClass<*>): List<String> {
-        val jvmArgs = listOf("-Xmx48m", "-XX:+UseSerialGC", "--enable-native-access=ALL-UNNAMED")
+        val jvmArgs = listOf("-Xmx48m", "-XX:+UseSerialGC")
         val ended = runToEnd(javaCommand(program, scratch.path, jvmArgs = jvmArgs))
         return ended.output.lines().filter { it.isNotBlank() }.takeLast(1)
     }
