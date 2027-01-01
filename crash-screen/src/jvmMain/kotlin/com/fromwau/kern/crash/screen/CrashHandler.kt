@@ -50,7 +50,7 @@ internal class CrashHandler private constructor(
         thread: Thread?,
         thrown: Throwable?,
     ) {
-        reserve.set(null)
+        freeReserve()
         if (thread == null || thrown == null) return
         if (Thread.currentThread() is CrashThread) {
             // A handler in front of this one passes on a throw that is already being handled, with a time limit for
@@ -146,6 +146,8 @@ internal class CrashHandler private constructor(
         /** Let go at the first throw, so that a full heap has room to save the report. */
         private val reserve = AtomicReference<ByteArray?>(ByteArray(RESERVED_BYTES))
 
+        fun freeReserve() = reserve.set(null)
+
         /**
          * Puts a handler in front of the current one, unless that is one already. Where another library's handler came
          * in between, the older one stays behind it and only passes on, since the crash is claimed by then.
@@ -186,7 +188,10 @@ private fun Thread.startOr(work: () -> Unit) {
 }
 
 /** Ends the process after the window of a saved report threw [thrown], as [CrashHandler] does for any other thread. */
-internal fun endAfterSavedReportFailed(thrown: Throwable) {
+internal fun endAfterSavedReportFailed(thrown: Throwable?) {
+    // Before anything that needs memory, and [thrown] is nullable for the same reason as in [CrashHandler].
+    CrashHandler.freeReserve()
+    if (thrown == null) return
     val thread = Thread.currentThread()
     val passOn = { passOn(Thread.getDefaultUncaughtExceptionHandler(), thread, thrown) }
     val work = { if (CrashHandler.claim()) endWithoutReport(passOn) }
