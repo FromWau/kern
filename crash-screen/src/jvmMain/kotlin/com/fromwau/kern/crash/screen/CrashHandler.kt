@@ -1,6 +1,7 @@
 package com.fromwau.kern.crash.screen
 
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -17,6 +18,9 @@ private val RECORD_LIMIT = 4.seconds
 private val PREVIOUS_LIMIT = 2.seconds
 private val CLEAR_LIMIT = 2.seconds
 
+/** How many later throws the handler before this one may hold at a time, each on a thread it may never let go. */
+private const val MOST_PASSED_ON = 16
+
 private const val RESERVED_BYTES = 2 * 1024 * 1024
 
 private const val RESTARTED = 0
@@ -32,7 +36,8 @@ private const val FAILED = 1
  * 4. start the app again where the user wants that, delete the report and end the process.
  *
  * Without a window, or where the app does not start, the report stays for the next start. Every later throw just goes
- * to [previous]. A crash while [CrashGate] shows a saved report only gets step 2, see [endWithoutReport].
+ * to [previous], and its thread does not wait: it may be the UI thread, which the crash window needs. A crash while
+ * [CrashGate] shows a saved report only gets step 2, see [endWithoutReport].
  */
 internal class CrashHandler private constructor(
     private val previous: Thread.UncaughtExceptionHandler?,
@@ -44,6 +49,12 @@ internal class CrashHandler private constructor(
         thread: Thread,
         thrown: Throwable,
     ) {
+        if (Thread.currentThread() is CrashThread) {
+            // A handler in front of this one passes on a throw that is already being handled, with a time limit for
+            // both. Returning before [previous] did could end the process under it.
+            passOn(previous, thread, thrown)
+            return
+        }
         reserve.set(null)
         val handling = firstHandling.getAndSet(null) ?: Handling()
         handling.start(thread, thrown)
@@ -74,19 +85,19 @@ internal class CrashHandler private constructor(
         isDealtWith: CountDownLatch,
     ) {
         if (!claim()) {
-            val _ = within(PREVIOUS_LIMIT) { passOn(thread, thrown) }
             isDealtWith.countDown()
+            passOnLater(thread, thrown)
             return
         }
         if (Installed.isShowingReport) {
             isDealtWith.countDown()
-            endWithoutReport { passOn(thread, thrown) }
+            endWithoutReport { passOn(previous, thread, thrown) }
             return
         }
         val status = try {
             val report = record(thrown)
             isDealtWith.countDown()
-            val _ = within(PREVIOUS_LIMIT) { passOn(thread, thrown) }
+            val _ = within(PREVIOUS_LIMIT) { passOn(previous, thread, thrown) }
             report?.let(::showAndAct) ?: FAILED
         } catch (_: Throwable) {
             FAILED
@@ -108,25 +119,27 @@ internal class CrashHandler private constructor(
         return built.get() ?: app.reportOf(type = name, message = null, where = null, trace = name)
     }
 
-    private fun passOn(
+    /** Passes on a throw after the crash, or just prints it where [previous] holds on to too many already. */
+    private fun passOnLater(
         thread: Thread,
         thrown: Throwable,
     ) {
-        if (previous == null) {
+        if (!passedOn.tryAcquire()) {
             printAsTheJvmDoes(thread, thrown)
             return
         }
         try {
-            previous.uncaughtException(thread, thrown)
-        } catch (failed: Throwable) {
-            printAsTheJvmDoes(thread, thrown)
-            printAsTheJvmDoes(Thread.currentThread(), failed)
+            passOn(previous, thread, thrown)
+        } finally {
+            passedOn.release()
         }
     }
 
     companion object {
         /** Whether the crash of this process has happened, for every handler in the chain. */
         private val isCrashed = AtomicBoolean()
+
+        private val passedOn = Semaphore(MOST_PASSED_ON)
 
         /** Let go at the first throw, so that a full heap has room to save the report. */
         private val reserve = AtomicReference<ByteArray?>(ByteArray(RESERVED_BYTES))
@@ -173,10 +186,7 @@ private fun Thread.startOr(work: () -> Unit) {
 /** Ends the process after the window of a saved report threw [thrown], as [CrashHandler] does for any other thread. */
 internal fun endAfterSavedReportFailed(thrown: Throwable) {
     val thread = Thread.currentThread()
-    val passOn = {
-        val handler = Thread.getDefaultUncaughtExceptionHandler()
-        if (handler == null) printAsTheJvmDoes(thread, thrown) else handler.uncaughtException(thread, thrown)
-    }
+    val passOn = { passOn(Thread.getDefaultUncaughtExceptionHandler(), thread, thrown) }
     val work = { if (CrashHandler.claim()) endWithoutReport(passOn) }
     newCrashThread(work).startOr(work)
 }
@@ -190,6 +200,24 @@ private fun showAndAct(report: CrashReport): Int {
         val _ = within(CLEAR_LIMIT) { Installed.store?.clear() }
     }
     return if (isRestarted) RESTARTED else FAILED
+}
+
+/** Calls [handler], or prints the trace as the JVM does where there is none or it throws itself. */
+private fun passOn(
+    handler: Thread.UncaughtExceptionHandler?,
+    thread: Thread,
+    thrown: Throwable,
+) {
+    if (handler == null) {
+        printAsTheJvmDoes(thread, thrown)
+        return
+    }
+    try {
+        handler.uncaughtException(thread, thrown)
+    } catch (failed: Throwable) {
+        printAsTheJvmDoes(thread, thrown)
+        printAsTheJvmDoes(Thread.currentThread(), failed)
+    }
 }
 
 private fun printAsTheJvmDoes(
