@@ -1,7 +1,6 @@
 # kern:crash-screen, design
 
 Status: approved by the owner on 2027-01-01, after an independent check. Research: `handoff/crashlytics/research.md`.
-`handoff/crashlytics/research.md`.
 "Owner" marks what the owner decided, "call" what this design fills in.
 
 ## Intent
@@ -141,9 +140,9 @@ at com.fromwau.echo.player.Queue.next(Queue.kt:42)
    - **Apple:** call the previous hook, then `terminateWithUnhandledException`. A hook that only returns would keep the
      app running after a throw in a coroutine, which ends it without a hook.
    - **Web (JS and Wasm):** save the report in `localStorage` and load the page again, where `CrashGate` shows it
-     before the app. Restart then starts the app in that fresh page. Drawing over the crashed page would rest on a Compose that may
-     be what broke. Where a report is still waiting to be shown, the page is not loaded again, so an app that crashes
-     in its setup cannot loop.
+     before the app. Restart then starts the app in that fresh page. Drawing over the crashed page would rest on a
+     Compose that may be what broke. Where a report is still waiting to be shown, the page is not loaded again, so an app
+     that crashes in its setup cannot loop.
 4. The file is deleted once the user pressed a button or closed the screen, not before.
 
 **Compose's own error dialog (desktop).** By default Compose shows a dialog of its own for a throw in a window and then
