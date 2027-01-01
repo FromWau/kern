@@ -262,6 +262,12 @@ All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer
 - [ ] The owner: a function missing from the image's metadata is a case of its own, decided once in `host` (pick); or
       `NativeAccessDenied`; or left, in which case `exec` and `socket` let a `LinkageError` escape.
 
+### macOS CI: two tests of a lost send
+
+- [ ] Run 53137830855 (bb37f668): `LostSendTest`, `the end of its time and the removal of the sink wake nothing of a lost
+      send` on macosArm64 (line 114, the lines sent are not the lines logged), and `LostSendThreadedTest`, `a sink goes on
+      whichever dispatch of a send fails` on the tvOS simulator. Cause open: 5f04fcab or a slow Mac.
+
 ### Windows: a full stack ends the JVM
 
 Almost certainly the AMX state of newer Intel servers: Windows saves about 11 KB of registers on the thread's own stack
@@ -272,8 +278,7 @@ Sources and an unused CI probe are in `handoff/audit-2026-12-30/`.
   `NewProcessJvmTest` of `logger-slf4j`, all 8 programs.
 - Again on 2027-01-01 (5f04fcab, run 53135105650, Intel Xeon 6973P-C): those two, `FlushStackOverflowJvmTest` and
   `WakeStackOverflowJvmTest`. The next run (bb37f668, AMD EPYC 9V45) was green.
-- [ ] The owner: give the child programs that fill their stack `-XX:StackShadowPages=20` on Windows (pick; the default
-      on Linux x64); or leave them red on such runners. Tell apps on Windows of the flag in `full-memory.md`.
+- [ ] Decided by the owner (2027-01-01): no `-XX:StackShadowPages` for the tests; the bug itself is to be found.
 
 ## Handoff: `logger` (work in progress, 2026-12-23)
 
