@@ -262,6 +262,17 @@ All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer
 - [ ] The owner: a function missing from the image's metadata is a case of its own, decided once in `host` (pick); or
       `NativeAccessDenied`; or left, in which case `exec` and `socket` let a `LinkageError` escape.
 
+### The saved unified log on Apple
+
+- [x] `log show` printed `<compose failure>` for every line, as the format was not in the program's file. Fixed with a
+      C helper (`logger`'s cinterop `oslog`); all logger tests passed on a Mac on 2027-01-01.
+- [ ] Owner: may the remote publish run on a host other than a Mac? Only a Mac builds that helper; a Linux host compiles
+      a stand-in with the old fault, and the local publish warns. `release.yml` publishes from a Mac, but nothing stops
+      `publishAllPublicationsToVpsRepository` on Linux. One `require` in `kern-publish.gradle.kts` would.
+- [ ] Before the first release through `release.yml`: `publishToMavenLocal --dry-run` on a Mac with the Apple, mingw and
+      linuxArm64 flags. `logger` has a commonized cinterop now, so it may meet the circular dependency `fs` has there.
+- [ ] Read the saved log of a release build on an iPhone once (`log collect`); tests cover macOS only.
+
 ### macOS CI: two tests of a lost send
 
 - [x] Run 53137830855 (bb37f668): `LostSendTest`, `the end of its time and the removal of the sink wake nothing of a lost

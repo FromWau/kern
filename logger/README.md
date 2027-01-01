@@ -9,6 +9,9 @@ failing network holds up only that one destination.
 **Targets:** JVM, Android, linuxX64, js, wasmJs. A release also has
 linuxArm64, mingwX64, macosArm64, and iOS, tvOS and watchOS with their simulators.
 
+For Apple, use a release, which is built on a Mac. With a copy you publish from Linux or Windows yourself, `log show`
+prints `<compose failure>` in place of your log lines. The live stream shows them either way.
+
 ```kotlin
 implementation("com.fromwau.kern:logger:$kernVersion")
 ```

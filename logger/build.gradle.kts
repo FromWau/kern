@@ -1,3 +1,6 @@
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.konan.target.HostManager
+
 plugins {
     id("kern-module")
     alias(libs.plugins.kotlinSerialization)
@@ -28,6 +31,16 @@ kotlin {
 
     kernLoggerTargets()
     kernThreadedTest()
+
+    // The unified log wants its format as a constant in the program's file, which takes C, from
+    // src/nativeInterop/cinterop/oslog.def. Only a Mac can build that C, and elsewhere Kotlin would leave out this
+    // module for Apple, with every module that uses it. So another host compiles a stand-in; releases come from a Mac.
+    val isMac = HostManager.hostIsMac
+    if (isMac) {
+        targets.withType<KotlinNativeTarget>()
+            .matching { it.konanTarget.family.isAppleFamily }
+            .configureEach { compilations.getByName("main").cinterops.create("oslog") }
+    }
 
     // The tests that start Node.js processes of their own, which take over Mocha's 2 seconds on a busy machine, get a
     // run with a limit above the 20 seconds of such a process. Every other test keeps the 2 seconds.
@@ -62,7 +75,10 @@ kotlin {
             dependsOn(nativeMain.get())
         }
         linuxMain.get().dependsOn(posixMain)
-        whenPresent("appleMain") { dependsOn(posixMain) }
+        whenPresent("appleMain") {
+            dependsOn(posixMain)
+            kotlin.srcDir(if (isMac) "src/appleOnMac/kotlin" else "src/appleElsewhere/kotlin")
+        }
 
         // Where a program owns a terminal: StdoutSink and StderrSink. Android and iOS route both streams nowhere a
         // user reads, so they are left out.
@@ -101,3 +117,14 @@ kotlin {
 
 // A run added by hand is part of no other task, so CI would leave it out.
 tasks.named("jsTest") { dependsOn("jsNodeChildProcessTest") }
+
+// Nothing in a build against such a publish shows it, only the saved log on a device.
+if (!HostManager.hostIsMac) {
+    tasks.withType<PublishToMavenLocal>()
+        .matching { it.name.contains("MacosArm64") || it.name.contains("IosArm64") }
+        .configureEach {
+            doFirst {
+                logger.warn("$path was not built on a Mac: `log show` prints <compose failure> for its log lines.")
+            }
+        }
+}
