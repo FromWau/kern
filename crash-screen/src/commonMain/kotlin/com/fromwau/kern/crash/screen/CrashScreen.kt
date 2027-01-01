@@ -27,15 +27,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Shows [report] to the user of the app that crashed: what happened, the whole report to scroll and select, and the
@@ -51,7 +55,8 @@ import kotlinx.coroutines.launch
  * @param onClose called when the user is done with the report. There is no such button where it is null.
  * @param closeLabel what the button for [onClose] reads, such as `Continue` where the app goes on behind it.
  * @param onCopy copies the report's text, which it is given, and returns whether that worked; the button then says so.
- *   Null copies through Compose's clipboard. A throw from it is not caught.
+ *   Null copies to the system's clipboard, so pass this where your app has a clipboard of its own, even one it
+ *   provides as Compose's `LocalClipboard`. A throw from it is not caught.
  */
 @Composable
 public fun CrashScreen(
@@ -167,7 +172,7 @@ private fun Headline(report: CrashReport) {
             Text(
                 text = "at $where",
                 style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = MonospaceFont,
             )
         }
     }
@@ -192,7 +197,7 @@ private fun ReportBlock(
     Text(
         text = block,
         style = MaterialTheme.typography.bodySmall,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = MonospaceFont,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
             .fillMaxWidth()
@@ -213,26 +218,43 @@ private fun CopyButton(
 ) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    var copied by remember(text) { mutableStateOf<Boolean?>(null) }
+    var shown by remember(text) { mutableStateOf(CopyLabel.Ready) }
+    var lastCopy by remember(text) { mutableStateOf<Job?>(null) }
 
     OutlinedButton(
         onClick = {
-            // Undispatched: a browser lets a page write to the clipboard only while it handles the click.
-            val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                copied = if (onCopy != null) onCopy(text) else clipboard.putText(text)
+            val isRepeated = lastCopy != null
+            lastCopy?.cancel()
+            shown = CopyLabel.Ready
+            // Undispatched: a browser may refuse to write to the clipboard unless a click came just before.
+            lastCopy = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                val worked = if (onCopy != null) onCopy(text) else clipboard.putText(text)
+                // The same outcome again would look like a dead button.
+                if (isRepeated) delay(REPEATED_COPY_PAUSE)
+                shown = if (worked) CopyLabel.Copied else CopyLabel.Failed
             }
         },
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     ) {
-        Text(
-            when (copied) {
-                null -> "Copy report"
-                true -> "Copied"
-                false -> "Not copied"
-            },
-        )
+        // As wide as the widest label, or Quit would move under the pointer after a copy.
+        Box(contentAlignment = Alignment.Center) {
+            CopyLabel.entries.forEach { label ->
+                Text(
+                    text = label.text,
+                    modifier = if (label == shown) Modifier else Modifier.alpha(0f).clearAndSetSemantics {},
+                )
+            }
+        }
     }
 }
+
+private enum class CopyLabel(val text: String) {
+    Ready("Copy report"),
+    Copied("Copied"),
+    Failed("Not copied"),
+}
+
+private val REPEATED_COPY_PAUSE = 400.milliseconds
 
 /** A message can be of any length, and the box below the headline has all of it. */
 private fun String.shortened(): String =
