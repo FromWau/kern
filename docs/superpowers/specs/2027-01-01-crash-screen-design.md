@@ -1,6 +1,6 @@
 # kern:crash-screen, design
 
-Status: draft of 2027-01-01, waiting for the owner's approval. Research: `handoff/crashlytics/research.md`.
+Status: 2027-01-01, checked by an independent reader, waiting for the owner's approval. Research: `handoff/crashlytics/research.md`.
 "Owner" marks what the owner decided, "call" what this design fills in.
 
 ## Intent
@@ -19,7 +19,7 @@ handles a crash today) and kortex, whose Linux-only `kortex-crash-window` is the
 ## Not goals
 
 - Sending reports anywhere. That is `logger-sentry`, and Crashlytics later.
-- Crashes outside Kotlin: Swift, signals, native code, a process killed by the system. No hook sees them.
+- Crashes before `install`, and crashes outside Kotlin: Swift, signals, native code, a process killed by the system. No hook sees them.
 - Keeping an app running after a crash.
 - Web, in the first version (call). The screen would work there and no app needs it yet; a `todo.md` item.
 
@@ -41,18 +41,24 @@ the saved report is shown at the next start.
 ## What an app writes
 
 ```kotlin
-// Android, in Application.onCreate, before any other setup. Elsewhere CrashScreens() at the start of main.
-val crashScreens = CrashScreens(this)
-if (crashScreens.isCrashProcess) return          // this process only shows the screen: skip the app's setup
-crashScreens.install(CrashApp(name = "echo", ownPackage = "com.fromwau.echo"))
+// 1. Before any other setup: Android's Application.onCreate, main() on desktop, the top of MainViewController() on iOS.
+val crashScreens = CrashScreens(this)            // the Context on Android; CrashScreens() elsewhere
+if (crashScreens.isCrashProcess) return          // Android only: this process just shows the screen, skip the setup
+crashScreens.install(CrashApp(AppId("com", "fromwau", "echo"), ownPackage = "com.fromwau.echo"))
+    .onError { error -> log.w(error) { "no crash screen" } }
 
-// The root of the app, on every platform: a saved report comes first, then the app.
-CrashGate { App() }
+// 2. Around the app: a saved report comes first, then the app.
+CrashGate { App() }                                          // Android and iOS
+application { CrashGate { Window(::exitApplication) { App() } } }   // desktop: around the windows, not inside one
 
-// Optional: the last log lines in the report.
+// 3. Optional: the last log lines in the report, passed as CrashApp(..., recentLog = recentLog).
 val recentLog = RecentLog()
-Log.add(recentLog)                               // and CrashApp(..., recentLog = recentLog)
+Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(recentLog, SinkConfig(level = LogLevel.DEBUG))) }
 ```
+
+Setup that runs inside `CrashGate`, such as starting Koin, runs only after a saved report was shown. So an app that crashes
+in its setup still shows its report at the next start, where setup before the gate would crash again first. The README
+recommends it, for iOS above all, where the gate is the only way to the screen.
 
 ## API (commonMain)
 
@@ -69,7 +75,13 @@ public fun CrashScreen(
     onCopy: (suspend (String) -> Boolean)? = null, // null copies through Compose's clipboard; kortex passes its own
 )
 
-public class CrashApp(name: String, ownPackage: String, recentLog: RecentLog? = null, showLog: Boolean = true)
+public class CrashApp(
+    id: AppId,                                   // kern:dirs: names the folder of the saved report
+    ownPackage: String,
+    name: String = id.application,               // what the screen calls the app
+    recentLog: RecentLog? = null,
+    showLog: Boolean = true,
+)
 
 public expect class CrashScreens {               // Android's takes a Context, as BaseDirsFactory does
     public val isCrashProcess: Boolean           // false everywhere but in Android's :crash process
@@ -120,10 +132,20 @@ at com.fromwau.echo.player.Queue.next(Queue.kt:42)
 3. Show it, by platform:
    - **Android:** start the activity, which reads the file, then call the previous handler. That one ends the process
      and lets Crashlytics or Sentry record the crash. Restart starts the app's launch intent and ends `:crash`.
-   - **Desktop:** call the previous handler, close the app's windows, open the crash window. Restart starts the app's
-     own command again and exits with 0; where the command is unknown there is no Restart button. Quit exits with 1.
-   - **Apple:** call the previous hook; the process ends as it would have.
+   - **Desktop:** call the previous handler, hide the app's windows, open the crash window. Hide, not close: Compose's
+     `application()` ends the process once its last window is gone. Restart starts the app's own command again and exits
+     with 0; where the command is unknown there is no Restart button. Quit exits with 1.
+   - **Apple:** call the previous hook, then `terminateWithUnhandledException`. A hook that only returns would keep the
+     app running after a throw in a coroutine, which ends it without a hook.
 4. The file is deleted once the user pressed a button or closed the screen, not before.
+
+**Compose's own error dialog (desktop).** By default Compose shows a dialog of its own for a throw in a window and then
+asks that window to close, which can end the process under the crash window. `CrashGate` provides
+`LocalWindowExceptionHandlerFactory` instead, which is why it goes around the windows.
+
+**Restart waits for the old process (Android and desktop).** The new process gets the old one's id, and the app starts
+once that one is gone, or after five seconds (call). Otherwise it could meet a lock the old one still holds, as echo's
+control lockfile, or on Android be started in the process that is about to end.
 
 A throw on any thread that nothing caught counts as a crash, on desktop too, where the JVM would only end that thread
 (call: the same rule as Android's, so no bug stays hidden).
@@ -143,7 +165,8 @@ second screen opens. Nothing restarts without a button, so there is no loop.
 
 Two things rest on reading and not on a run. A throwaway build answers them on the emulator and here:
 
-1. Android: does the system's own crash dialog cover the screen, and does the activity start in time on API 30 and newer?
+1. Android: with a previous handler that takes seconds, as Crashlytics does, does Restart work, and is a crash in
+   `Application.onCreate` shown? Does the system's own crash dialog cover the screen, and does the activity start in time on API 30 and newer?
 2. Desktop: can a Gradle run and a packaged app each start themselves again? Java may not know its own arguments.
 
 ## Tests
@@ -151,7 +174,8 @@ Two things rest on reading and not on a run. A throwaway build answers them on t
 - Common: the report's text, the saved file read back (also a broken one), the gate's choice, the screen's buttons.
 - Android on the emulator: a real crash in a small test app, the screen, Restart, the previous handler called.
 - JVM: a child process that crashes, its saved report, its exit status.
-- Apple, in CI: a child process that ends through the hook and leaves a report.
+- JVM: a throw in a Compose window shows no dialog of Compose's, and the process lives until a button is pressed.
+- Apple, in CI: a child process ends through the hook and leaves a report, for a plain throw and for one in `launch`.
 
 ## Left to the builder
 
