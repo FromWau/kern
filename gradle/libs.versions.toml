@@ -3,6 +3,8 @@ kernVersion = "0.7.0"
 
 agp = "9.5.3"
 androidx-activity = "1.13.1"
+androidx-test-core = "1.7.0"
+androidx-test-uiautomator = "2.4.1"
 android-compileSdk = "37"
 # 26 is where Android got `java.nio.file`, which is how kotlinx-io moves a file, so below it a failed write
 # cannot put its backup back and reports a damaged file instead. Lower it and that case stops working.
@@ -10,6 +12,9 @@ android-minSdk = "26"
 # The NDK env's JNI library is built with, installed under the SDK (sdkmanager "ndk;<this>"). The multiplatform
 # Android DSL has no ndkVersion, so this pin is the only one.
 android-ndk = "30.0.16248370"
+compose-multiplatform = "1.12.0"
+# Material 3 has a release line of its own, apart from Compose Multiplatform's.
+compose-material3 = "1.9.0"
 dotenv-gradle = "0.1.0"
 # The JDK Gradle compiles with, and the one a consumer needs: the JVM and Android artifacts are Java 17 bytecode,
 # and -Xjdk-release refuses any JDK API newer than that.
@@ -34,8 +39,18 @@ wasmtime = "52.0.0"
 
 [libraries]
 androidx-activity = { module = "androidx.activity:activity", version.ref = "androidx-activity" }
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
+androidx-compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest", version.ref = "compose-multiplatform" }
+androidx-test-core = { module = "androidx.test:core", version.ref = "androidx-test-core" }
+androidx-test-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "androidx-test-uiautomator" }
 android-gradlePlugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 dotenv-gradlePlugin = { module = "com.fromwau:dotenv-gradle", version.ref = "dotenv-gradle" }
+compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose-multiplatform" }
+compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose-material3" }
+compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose-multiplatform" }
+compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose-multiplatform" }
+compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test", version.ref = "compose-multiplatform" }
+compose-ui-test-junit4 = { module = "org.jetbrains.compose.ui:ui-test-junit4", version.ref = "compose-multiplatform" }
 kotlin-gradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
@@ -53,6 +68,8 @@ sentry-kotlin-multiplatform = { module = "io.sentry:sentry-kotlin-multiplatform"
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 
 [plugins]
+composeCompiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "compose-multiplatform" }
 kotlinAllOpen = { id = "org.jetbrains.kotlin.plugin.allopen", version.ref = "kotlin" }
 kotlinxBenchmark = { id = "org.jetbrains.kotlinx.benchmark", version.ref = "kotlinx-benchmark" }
 kotlinSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
