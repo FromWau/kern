@@ -23,6 +23,7 @@ import java.awt.event.WindowEvent
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
 import javax.swing.Timer
 import kotlin.concurrent.thread
 import kotlin.time.measureTime
@@ -72,6 +73,18 @@ internal enum class Previous {
     ThrowingInFront,
 }
 
+/** When the disk of [CrashingApp] takes the report of its crash. */
+internal enum class Save {
+    AtOnce,
+
+    /** Later than the crash handler waits before it goes on. */
+    Late,
+
+    /** Once the process is ending, which then waits for it for a moment. */
+    WhileEnding,
+    Never,
+}
+
 /** What [CrashingApp] does once the crash window shows. */
 internal enum class Press {
     Quit,
@@ -97,6 +110,7 @@ internal enum class Setting {
     KERN_TEST_PREVIOUS,
     KERN_TEST_PRESS,
     KERN_TEST_INSTALLS,
+    KERN_TEST_SAVE,
     ;
 
     fun read(): String = checkNotNull(System.getenv(name)) { "$name is not set" }
@@ -111,6 +125,9 @@ private const val UI_EVENTS = 10
 
 /** The file beside the facts that `java` may have its arguments from. */
 internal const val ARGUMENT_FILE = "arguments.txt"
+
+/** Before whether a save [Save.WhileEnding] kept the report. */
+internal const val LATE_SAVE = "late save "
 
 /** An app that crashes, and notes what it saw in a file, one fact a line after its process id. */
 internal object CrashingApp {
@@ -143,8 +160,51 @@ internal object CrashingApp {
         if (previous != Previous.ThrowingInFront) setPrevious(previous)
         repeat(Setting.KERN_TEST_INSTALLS.read().toInt()) { CrashScreens().install(app).assertSuccess() }
         if (previous == Previous.ThrowingInFront) setPrevious(previous)
+        slowDown(Save.valueOf(Setting.KERN_TEST_SAVE.read()))
         onWindowShown.set(::pressWhenShown)
         crash(ThrowIn.valueOf(Setting.KERN_TEST_THROW.read()))
+    }
+
+    private fun slowDown(save: Save) {
+        val store = checkNotNull(Installed.store)
+        val isEnding = CountDownLatch(1)
+        val isLateSaveOver = CountDownLatch(1)
+        val saveWhenTold = { report: CrashReport ->
+            when (save) {
+                Save.AtOnce -> store.save(report)
+                Save.Late -> {
+                    Thread.sleep(6_000)
+                    store.save(report)
+                }
+                Save.WhileEnding -> {
+                    isEnding.await()
+                    val isSaved = store.save(report)
+                    note("$LATE_SAVE$isSaved")
+                    isLateSaveOver.countDown()
+                    isSaved
+                }
+                Save.Never -> {
+                    CountDownLatch(1).await()
+                    false
+                }
+            }
+        }
+        if (save == Save.WhileEnding) {
+            Runtime.getRuntime().addShutdownHook(
+                Thread {
+                    isEnding.countDown()
+                    val _ = isLateSaveOver.await(3, TimeUnit.SECONDS)
+                },
+            )
+        }
+        if (save != Save.AtOnce) Installed.set(app, SlowStore(store, saveWhenTold))
+    }
+
+    private class SlowStore(
+        store: ReportStore,
+        private val onSave: (CrashReport) -> Boolean,
+    ) : ReportStore by store {
+        override fun save(report: CrashReport): Boolean = onSave(report)
     }
 
     private fun setPrevious(previous: Previous) {

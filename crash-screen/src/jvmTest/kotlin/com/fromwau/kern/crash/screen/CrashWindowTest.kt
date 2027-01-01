@@ -31,6 +31,12 @@ class CrashWindowTest {
 
     private val isReportOnDisk: Boolean get() = state.walk().any { it.name == "crash.json" }
 
+    /**
+     * Tells why a report is missing: a save that was cut off while it wrote leaves its `.tmp` file, and one the system
+     * refused leaves none.
+     */
+    private val filesOnDisk: List<String> get() = state.walk().filter { it.isFile }.map { it.name }.toList()
+
     @AfterTest
     fun `end what is left and delete the folder`() {
         factsFile.readLines().map { it.substringBefore(' ').toLong() }.distinct().forEach { pid ->
@@ -43,6 +49,7 @@ class CrashWindowTest {
         throwIn: ThrowIn,
         press: Press = Press.Quit,
         previous: Previous = Previous.Noting,
+        save: Save = Save.AtOnce,
         installs: Int = 1,
         arguments: List<String> = emptyList(),
         jvmArgs: List<String> = emptyList(),
@@ -55,6 +62,7 @@ class CrashWindowTest {
             Setting.KERN_TEST_PRESS to press.name,
             Setting.KERN_TEST_PREVIOUS to previous.name,
             Setting.KERN_TEST_INSTALLS to "$installs",
+            Setting.KERN_TEST_SAVE to save.name,
         ).mapKeys { it.key.name }
         // macOS takes the state folder from the home alone; Skia unpacks itself there too, so that goes elsewhere.
         val home = if (hostOs == HostOs.Apple.MacOs) listOf("-Duser.home=$state") else emptyList()
@@ -239,7 +247,31 @@ class CrashWindowTest {
         val ended = run(ThrowIn.Main, hasDisplay = false)
         assertEquals(1, ended.code, "$facts\n${ended.output}")
         assertEquals(listOf("start", "previous boom"), facts)
-        assertTrue(isReportOnDisk, "no report for the next start")
+        assertTrue(isReportOnDisk, "no report for the next start, only $filesOnDisk\n${ended.output}")
+    }
+
+    @Test
+    fun `without a display a save slower than the handler waits still keeps the report`() {
+        val ended = run(ThrowIn.Main, save = Save.Late, hasDisplay = false)
+        assertEquals(1, ended.code, "$facts\n${ended.output}")
+        assertEquals(listOf("start", "previous boom"), facts)
+        assertTrue(isReportOnDisk, "the process ended before the save did, and left $filesOnDisk\n${ended.output}")
+    }
+
+    @Test
+    fun `without a display a save that never ends does not keep the process`() {
+        val ended = run(ThrowIn.Main, save = Save.Never, hasDisplay = false)
+        assertEquals(1, ended.code, "$facts\n${ended.output}")
+        assertEquals(listOf("start", "previous boom"), facts)
+    }
+
+    @Test
+    fun `a save that ends after Quit does not put the report back`() {
+        val ended = run(ThrowIn.Main, save = Save.WhileEnding)
+        assertEquals(1, ended.code, "$facts\n${ended.output}")
+        assertContains(facts, "windows [$CRASH_WINDOW]")
+        assertTrue(facts.any { it.startsWith(LATE_SAVE) }, "nothing was saved after Quit: $facts\n${ended.output}")
+        assertFalse(isReportOnDisk, "the next start shows a report the user is done with: $facts")
     }
 
     @Test
