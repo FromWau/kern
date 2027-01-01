@@ -180,7 +180,9 @@ class CrashWindowTest {
     @Test
     fun `Restart starts the app again with its arguments once the first process is gone`() {
         assumeTrue(hostOs != HostOs.Windows, "Windows gives no arguments to start the app again with")
-        val arguments = listOf("--flag", "", "two words")
+        val all = listOf("--flag", "", "two words")
+        // With an empty one Java gives none at all on macOS, which the test below is about.
+        val arguments = if (hostOs == HostOs.Apple.MacOs) all.filter { it.isNotEmpty() } else all
         val ended = run(ThrowIn.Effect, press = Press.Restart, arguments = arguments)
         assertEquals(0, ended.code, "$facts\n${ended.output}")
         val deadline = TimeSource.Monotonic.markNow() + SECOND_RUN_LIMIT
@@ -188,6 +190,14 @@ class CrashWindowTest {
         assertEquals("second run, first alive false, arguments $arguments", facts.last(), ended.output)
         assertEquals(2, facts.count { it == "start" })
         assertFalse(isReportOnDisk, "the report is still there after Restart")
+    }
+
+    @Test
+    fun `macOS has no Restart for an app started with an empty argument`() {
+        assumeTrue(hostOs == HostOs.Apple.MacOs, "Linux gives the empty argument too")
+        val ended = run(ThrowIn.Effect, press = Press.Restart, arguments = listOf("--flag", ""))
+        assertContains(facts, "previous no Restart", ended.output)
+        assertEquals(1, facts.count { it == "start" }, "$facts\n${ended.output}")
     }
 
     @Test

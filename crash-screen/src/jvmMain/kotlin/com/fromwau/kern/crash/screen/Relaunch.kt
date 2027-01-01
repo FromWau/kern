@@ -41,8 +41,8 @@ internal fun relaunchCommand(
 
 /**
  * The command of this process, null where it is not known or could not start the app again. Linux has the arguments in
- * `/proc`, and Java knows them on macOS. It knows none on Windows, so there only a packaged app that had none has a
- * command.
+ * `/proc`, and Java knows them on macOS unless one is empty. It knows none on Windows, so there only a packaged app
+ * that had none has a command.
  */
 internal fun ownCommand(): List<String>? = try {
     relaunchCommand(ProcessHandle.current().info()) {

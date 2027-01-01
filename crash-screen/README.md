@@ -251,7 +251,7 @@ fun showCrash(thrown: Throwable) {
 **Desktop**
 
 - Restart runs the command your app was started with, and there is no Restart button where that is not known. On Windows
-  it is known only for a packaged app that was started without arguments.
+  it is known only for a packaged app that was started without arguments, on macOS not with an empty argument.
 - On X11, a copied report is gone once the user presses Quit or Restart, unless a clipboard manager runs.
 - Without a display there is no window. The app ends with status 1, and a saved report waits for the next start.
 
