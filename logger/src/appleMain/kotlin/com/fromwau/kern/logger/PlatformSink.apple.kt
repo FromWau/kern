@@ -19,6 +19,9 @@ import platform.darwin.os_log_create
 import platform.darwin.os_log_t
 import platform.darwin.os_log_type_t
 
+/** The longest text the unified log keeps whole at every level, measured on macOS 15: it cuts off 1016 bytes. */
+private const val MAX_TEXT_BYTES = 1_008
+
 /**
  * The unified log (`os_log`) in an app, where Xcode, Console.app and device logs read it, and standard output in a
  * command-line tool, which has no bundle and whose user reads the terminal.
@@ -27,18 +30,14 @@ import platform.darwin.os_log_type_t
  * stack trace rather than a rendered line, under the app's bundle identifier with the tag as the category. The
  * text is marked public, so a release build does not redact it as `<private>`.
  */
-internal actual fun platformWriter(): EntryWriter {
-    val subsystem = bundleIdentifier ?: return terminalWriter()
-    return EntryWriter { entry, _ ->
-        _os_log_internal(
-            __dso_handle.ptr,
-            logFor(subsystem, entry.tag),
-            entry.level.osLogType,
-            "%{public}s",
-            entry.body(),
-        )
-        Ok(Unit)
+internal actual fun platformWriter(): EntryWriter = bundleIdentifier?.let(::unifiedLogWriter) ?: terminalWriter()
+
+internal fun unifiedLogWriter(subsystem: String): EntryWriter = EntryWriter { entry, _ ->
+    val log = logFor(subsystem, entry.tag)
+    writeInPieces(entry.body(), MAX_TEXT_BYTES) { piece ->
+        _os_log_internal(__dso_handle.ptr, log, entry.level.osLogType, "%{public}s", piece)
     }
+    Ok(Unit)
 }
 
 private val bundleIdentifier: String? = NSBundle.mainBundle.bundleIdentifier

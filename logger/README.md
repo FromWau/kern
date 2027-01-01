@@ -246,8 +246,8 @@ Every destination is a `LogSink`, the built-in ones included. `Log` and every ne
 | platform                         | `PlatformSink` writes to                                                   |
 |----------------------------------|----------------------------------------------------------------------------|
 | JVM, Linux, Windows              | standard output, as text coloured for its level                            |
-| Android                          | logcat, at the matching priority                                           |
-| iOS, macOS                       | the unified log, at the matching level; standard output in a macOS command line tool |
+| Android                          | logcat, at the matching priority, a long entry in several pieces           |
+| iOS, macOS                       | the unified log, at the matching level, a long entry in several pieces; standard output in a macOS command line tool |
 | js, wasmJs                       | `console.debug`, `info`, `warn` or `error`, as text without colour         |
 
 The sinks live in the logger's config. Each one sits in a `ConfiguredSink` with its `SinkConfig`. A `SinkConfig` holds
