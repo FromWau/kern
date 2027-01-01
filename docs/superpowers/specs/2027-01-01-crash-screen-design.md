@@ -23,7 +23,6 @@ handles a crash today) and kortex, whose Linux-only `kortex-crash-window` is the
 - Crashes before `install`, and crashes outside Kotlin: Swift, signals, native code, a process killed by the system.
 No hook sees them.
 - Keeping an app running after a crash.
-- Web, in the first version (call). The screen would work there and no app needs it yet; a `todo.md` item.
 
 It would be a failure if the screen hid a crash from a crash reporter, or if an app crashed and restarted in a loop
 without the user pressing a button.
@@ -125,6 +124,7 @@ at com.fromwau.echo.player.Queue.next(Queue.kt:42)
 | Android, app visible | at once, in `:crash` | Restart, Copy, Quit |
 | Android, app not visible | at the next start, by `CrashGate` | Continue, Copy |
 | Desktop | at once, in a new window | Restart, Copy, Quit |
+| Web | at once: the page loads again and `CrashGate` shows the report | Restart, Copy |
 | iOS and native macOS | at the next start, by `CrashGate` | Continue, Copy |
 
 ## What happens at a crash
@@ -140,6 +140,10 @@ at com.fromwau.echo.player.Queue.next(Queue.kt:42)
      with 0; where the command is unknown there is no Restart button. Quit exits with 1.
    - **Apple:** call the previous hook, then `terminateWithUnhandledException`. A hook that only returns would keep the
      app running after a throw in a coroutine, which ends it without a hook.
+   - **Web (JS and Wasm):** save the report in `localStorage` and load the page again, where `CrashGate` shows it before the
+     app. Restart then starts the app in that fresh page. Drawing over the crashed page would rest on a Compose that may
+     be what broke. Where a report is still waiting to be shown, the page is not loaded again, so an app that crashes
+     in its setup cannot loop.
 4. The file is deleted once the user pressed a button or closed the screen, not before.
 
 **Compose's own error dialog (desktop).** By default Compose shows a dialog of its own for a throw in a window and then
@@ -150,6 +154,10 @@ asks that window to close, which can end the process under the crash window. `Cr
 once that one is gone, or after five seconds (call). Otherwise it could meet a lock the old one still holds, as echo's
 control lockfile, or on Android be started in the process that is about to end.
 
+On web a crash is an `error` or `unhandledrejection` event of the page that carries an error object. Uncaught throws of
+coroutines arrive there too (`reportError`, kotlinx.coroutines 1.11.0). The report takes its type, message and trace
+from that object.
+
 A throw on any thread that nothing caught counts as a crash, on desktop too, where the JVM would only end that thread
 (call: the same rule as Android's, so no bug stays hidden).
 
@@ -158,20 +166,26 @@ second screen opens. Nothing restarts without a button, so there is no loop.
 
 ## Constraints
 
-- Targets: Android (minSdk 26), JVM, iosArm64, iosSimulatorArm64, macosArm64: what Compose Multiplatform 1.12.0
-  publishes, less web.
-- Compose Multiplatform 1.12.0, kortex's version (call). echo (1.11.1) and Enigma (1.10.0) get raised to it.
+- Targets: every one Compose Multiplatform 1.12.0 publishes its UI for: Android (minSdk 26), JVM, iosArm64,
+  iosSimulatorArm64, macosArm64, js, wasmJs (owner: web is in). The reason goes beside the target list: linuxX64,
+  linuxArm64, mingwX64, tvOS, watchOS and wasmWasi have no Compose UI to draw the screen with. Linux and Windows desktop
+  apps are covered by the JVM target.
+- On Node.js there is no page: `install` answers a typed `Unsupported`, as kern's other modules do.
+- Compose Multiplatform 1.12.0 and Material 3 1.9.0, kortex's versions (call). echo (1.11.1) and Enigma (1.10.0) get
+  raised to that Compose.
 - kern's rules: explicit API, no throwing, public API in `commonMain`, `checkTestNames`.
 - `where`, the first frame of the app's own code, is null on Apple, whose traces have no structured frames.
 
 ## Shown first, before the rest is built
 
-Two things rest on reading and not on a run. A throwaway build answers them on the emulator and here:
+Three things rest on reading and not on a run. A throwaway build answers them on the emulator and here:
 
 1. Android: with a previous handler that takes seconds, as Crashlytics does, does Restart work, and is a crash in
    `Application.onCreate` shown? Does the system's own crash dialog cover the screen, and does the activity start in
    time on API 30 and newer?
-2. Desktop: can a Gradle run and a packaged app each start themselves again? Java may not know its own arguments.
+2. Web: does an uncaught throw from Wasm reach the page as an error object with a usable message and trace, and one from
+   inside Compose at all?
+3. Desktop: can a Gradle run and a packaged app each start themselves again? Java may not know its own arguments.
 
 ## Tests
 
@@ -179,6 +193,7 @@ Two things rest on reading and not on a run. A throwaway build answers them on t
 - Android on the emulator: a real crash in a small test app, the screen, Restart, the previous handler called.
 - JVM: a child process that crashes, its saved report, its exit status.
 - JVM: a throw in a Compose window shows no dialog of Compose's, and the process lives until a button is pressed.
+- Web, in Chromium, Firefox and WebKit: a throw is saved, the loaded page shows it, a crash in setup does not loop.
 - Apple, in CI: a child process ends through the hook and leaves a report, for a plain throw and for one in `launch`.
 
 ## Left to the builder
