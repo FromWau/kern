@@ -2,22 +2,34 @@
 
 package com.fromwau.kern.crash.screen
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.asAwtTransferable
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.dragAndDrop
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
@@ -223,6 +235,8 @@ class CrashScreenTest {
                 CrashTheme { CrashScreen(REPORT.copy(trace = trace, recentLog = emptyList()), onRestart = {}) }
             }
             val headline = onNodeWithText("echo stopped because of a bug")
+            val firstBlock = onNodeWithText("at frame 1\n", substring = true)
+            val top = firstBlock.getUnclippedBoundsInRoot().top
             val lastBlock = onNodeWithText("at frame 400", substring = true)
             val restart = onNodeWithText("Restart").requestFocus()
             fun press(key: Key) {
@@ -231,11 +245,14 @@ class CrashScreenTest {
             }
 
             press(Key.PageDown)
-            headline.assertDoesNotExist()
+            // Not by the headline's node: the list keeps what it scrolled past composed until it is measured again.
+            val page = top - firstBlock.getUnclippedBoundsInRoot().top
+            assertTrue(page in 250.dp..350.dp, "$page")
             lastBlock.assertDoesNotExist()
 
             press(Key.PageUp)
             headline.assertIsDisplayed()
+            assertEquals(top, firstBlock.getUnclippedBoundsInRoot().top)
 
             press(Key.MoveEnd)
             val end = lastBlock.getUnclippedBoundsInRoot()
@@ -244,6 +261,37 @@ class CrashScreenTest {
             press(Key.MoveHome)
             headline.assertIsDisplayed()
         }
+
+    @Test
+    fun `a saved report scrolls by keyboard before anything was clicked`() =
+        runSkikoComposeUiTest(size = Size(600f, 400f)) {
+            val trace = (1..400).joinToString("\n") { "at frame $it" }
+            setContent { SavedReportContent(REPORT.copy(trace = trace), onContinue = {}) }
+            val firstBlock = onNodeWithText("at frame 1\n", substring = true)
+            val top = firstBlock.getUnclippedBoundsInRoot().top
+
+            onRoot().performKeyInput { pressKey(Key.PageDown) }
+            waitForIdle()
+
+            assertTrue(firstBlock.getUnclippedBoundsInRoot().top < top)
+        }
+
+    @Test
+    fun `it leaves the focus where the layout around it has it`() = runComposeUiTest {
+        val requester = FocusRequester()
+        setContent {
+            // First, as the last one to ask gets the focus.
+            LaunchedEffect(Unit) { val _ = requester.requestFocus() }
+            CrashTheme {
+                Column {
+                    Box(Modifier.size(10.dp).testTag("the app's own").focusRequester(requester).focusable())
+                    CrashScreen(REPORT)
+                }
+            }
+        }
+
+        onNodeWithTag("the app's own").assertIsFocused()
+    }
 
     @Test
     fun `a message of 256 KiB in one line scrolls to its end`() = runComposeUiTest {
