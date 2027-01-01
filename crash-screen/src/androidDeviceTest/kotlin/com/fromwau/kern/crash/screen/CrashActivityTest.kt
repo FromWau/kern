@@ -85,20 +85,23 @@ class CrashActivityTest {
         assertRestarted(crashed)
     }
 
+    // A slow handler runs off the main thread in these tests: with the main thread stuck, Android ends the process as
+    // not responding after 5 seconds, and UiAutomator reads no screen until then.
     @Test
     fun `Restart waits for a previous handler that takes four seconds`() {
-        val crashed = crash(TestActivity.ON_MAIN, previousTakes = 4_000)
+        val crashed = crash(TestActivity.ON_THREAD, previousTakes = 4_000)
 
-        press("Restart")
+        pressRestartBeforeTheEndOf(crashed)
 
         assertRestarted(crashed)
+        assertTrue(PREVIOUS_RAN in events.all(), "the previous handler was cut off")
     }
 
     @Test
     fun `Restart ends a crashed process whose previous handler takes too long`() {
-        val crashed = crash(TestActivity.ON_MAIN, previousTakes = 15_000)
+        val crashed = crash(TestActivity.ON_THREAD, previousTakes = 15_000)
 
-        press("Restart")
+        pressRestartBeforeTheEndOf(crashed)
 
         assertRestarted(crashed)
         assertFalse(PREVIOUS_RAN in events.all(), "the previous handler was done, so nothing was cut off")
@@ -107,24 +110,31 @@ class CrashActivityTest {
     /** Without it the tests of Restart would pass where a release app's Restart does not wait. */
     @Test
     fun `the crashed process is hidden in proc as one of a release app is`() {
-        val crashed = crash(TestActivity.ON_MAIN, previousTakes = 15_000)
+        val crashed = crash(TestActivity.ON_THREAD, previousTakes = 15_000)
         assertShows("Quit")
 
-        assertTrue(isAlive(crashed.pid))
-        assertFalse(File("/proc/${crashed.pid}").exists())
+        assertTrue(isAlive(crashed.pid), "the crashed process ended early")
+        val mount = File("/proc/mounts").readLines().firstOrNull { it.startsWith("proc ") }
+        assertFalse(File("/proc/${crashed.pid}").exists(), "not hidden, with /proc mounted as: $mount")
     }
 
     @Test
     fun `a rotation while Restart waits does not stop it`() {
-        val crashed = crash(TestActivity.ON_MAIN, previousTakes = 15_000)
+        val crashed = crash(TestActivity.ON_THREAD, previousTakes = 15_000)
+        assertShows("Restart")
         val upright = device.displayRotation
-        press("Restart")
+        pressRestartBeforeTheEndOf(crashed)
 
         device.setOrientationLeft()
 
         await("the screen turned") { device.displayRotation != upright }
         assertTrue(isAlive(crashed.pid), "Restart was no longer waiting when the screen turned")
         assertRestarted(crashed)
+    }
+
+    private fun pressRestartBeforeTheEndOf(crashed: Start) {
+        press("Restart")
+        assertTrue(isAlive(crashed.pid), "the crashed process ended before Restart could wait for it")
     }
 
     private fun assertRestarted(crashed: Start) {
