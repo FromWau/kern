@@ -45,17 +45,19 @@ internal class CrashHandler private constructor(
     private val firstHandling = AtomicReference<Handling?>(Handling())
 
     // Nothing is claimed on this thread, whose stack may be full: a throw from here is a crash still unclaimed.
+    // Nullable, as Kotlin checks other parameters first, and that check's text needs memory a full heap may not have.
     override fun uncaughtException(
-        thread: Thread,
-        thrown: Throwable,
+        thread: Thread?,
+        thrown: Throwable?,
     ) {
+        reserve.set(null)
+        if (thread == null || thrown == null) return
         if (Thread.currentThread() is CrashThread) {
             // A handler in front of this one passes on a throw that is already being handled, with a time limit for
             // both. Returning before [previous] did could end the process under it.
             passOn(previous, thread, thrown)
             return
         }
-        reserve.set(null)
         val handling = firstHandling.getAndSet(null) ?: Handling()
         handling.start(thread, thrown)
     }
