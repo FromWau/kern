@@ -6,6 +6,7 @@ import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.jvm.JvmField
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlin.time.TimeMark
@@ -55,6 +56,9 @@ internal fun SinkError?.answerTo(entries: List<LogEntry>): SinkError? {
     return copy(entries = read)
 }
 
+/** The [EntryQueue.Node.position] of an entry that was dropped and never queued. */
+private const val DROPPED = -1L
+
 /** What became of a log call's offer. */
 internal sealed interface Offered {
     /** An enum, so that all of these are loaded by the first log call: one first needed on a full heap stays broken. */
@@ -85,20 +89,8 @@ internal sealed interface Offered {
         var outcome: Outcome? = null
             private set
 
-        /** Whether the wait ended without room, and the entry is not in line any more. */
-        var isOutOfLine: Boolean = false
-
-        /** Whether the entry left the line and is neither queued nor counted as dropped, as that failed. */
-        val isLost: Boolean
-            get() = isOutOfLine && outcome == null
-
         fun endWith(outcome: Outcome) {
             this.outcome = outcome
-        }
-
-        fun goOn(outcome: Outcome) {
-            endWith(outcome)
-            thread.unpark()
         }
     }
 }
@@ -151,7 +143,7 @@ internal class EntryQueue(
     private var isEnded = false
 
     // Log calls waiting for room under DropPolicy.Wait. Room is handed to the first of them as it appears, so while
-    // one waits the queue is full.
+    // one waits the queue is full, but for what goOn has to do first.
     private val callers = ArrayDeque<Offered.Waiting>()
 
     // Where findOldest stands in each line, only while it runs and while isUnlinking.
@@ -160,6 +152,9 @@ internal class EntryQueue(
 
     // A log call waited its whole time and the worker took nothing, so none waits again until it does.
     private var isStuck = false
+
+    /** For an entry whose log call counts nothing any more, or that is offered by none. */
+    private val unread = intArrayOf(OWED_TO_ALL, OWED_TO_NONE)
 
     private var droppedCount = 0L
     private var droppedAtEnd = 0L
@@ -183,11 +178,17 @@ internal class EntryQueue(
 
     /** Where the newest entry queued so far stands, for [isSettled]. */
     val newest: Long
-        get() = lock.withLock { newestPosition }
+        get() = lock.withLock {
+            goOn()
+            newestPosition
+        }
 
     /** What waits, without the batch taken. */
     val view: QueueView
-        get() = lock.withLock { QueueView(oldestLine()?.first?.position, newestPosition) }
+        get() = lock.withLock {
+            goOn()
+            QueueView(oldestLine()?.first?.position, newestPosition)
+        }
 
     /** Whether every entry up to the position [target] was written or dropped. */
     fun isSettled(target: Long): Boolean = lock.withLock {
@@ -200,11 +201,19 @@ internal class EntryQueue(
      * return [Offered.Waiting], for [awaitRoom]. An entry [behindOwn], with an earlier one of the same log call in
      * line, always gets in line behind it; any other may get in line only where this thread and the caller's [mayWait]
      * allow it.
+     *
+     * Where this throws, for want of stack or memory, [at] says whether the entry is queued, in line or counted.
+     *
+     * @param at the numbers of the log call's [Owed].
      */
-    fun offer(entry: LogEntry, behindOwn: Boolean = false, mayWait: Boolean = true): Offered {
-        // Where this throws, for want of stack or memory, the entry is neither queued nor counted.
+    fun offer(
+        entry: LogEntry,
+        behindOwn: Boolean = false,
+        mayWait: Boolean = true,
+        at: IntArray = unread,
+    ): Offered {
         val node = Node(entry)
-        return lock.withLock { place(node, behindOwn, mayWait) }
+        return lock.withLock { place(node, behindOwn, mayWait, at) }
     }
 
     /**
@@ -237,11 +246,9 @@ internal class EntryQueue(
 
     /**
      * Takes [caller], whose log call cannot wait, out of line and queues its entry in place of another, so no later one
-     * of its thread passes it. Null where it is out of line already. Makes no object, as the heap may be full.
+     * of its thread passes it. Makes no object, as the heap may be full.
      */
-    fun leaveLine(caller: Offered.Waiting): Offered.Outcome? = lock.withLock {
-        if (caller.isOutOfLine) null else caller.outcome ?: outOfLine(caller)
-    }
+    fun leaveLine(caller: Offered.Waiting): Offered.Outcome = lock.withLock { caller.outcome ?: outOfLine(caller) }
 
     /** Whether no entry waits. The next offer is then [Offered.ForIdleWorker]. */
     fun isIdle(): Boolean = lock.withLock {
@@ -272,6 +279,7 @@ internal class EntryQueue(
     }
 
     private fun takeInto(single: Single?, limit: Int): Batch? {
+        goOn()
         val line = oldestLine()
         val oldest = line?.first
         if (oldest == null) {
@@ -339,9 +347,8 @@ internal class EntryQueue(
         }
         while (true) {
             val caller = callers.firstOrNull() ?: break
-            val outcome = dropAtEnd(caller.node.entry) { callers.removeFirst() }
-            caller.goOn(outcome)
-            dropped++
+            if (!caller.node.isSettled) dropped++
+            leave(caller) { dropAtEnd(it.entry) { it.position = DROPPED } }.also { caller.thread.unpark() }
         }
         dropped
     }
@@ -366,13 +373,22 @@ internal class EntryQueue(
 
     // Everything below runs under lock.
 
-    private fun place(node: Node, behindOwn: Boolean, mayWait: Boolean): Offered {
+    /** Does what a step that broke off left: to unlink what it took, and to give the calls in line their room. */
+    private fun goOn() {
         if (isUnlinking) unlinkTaken()
-        if (isEnded) return dropAtEnd(node.entry) {}
-        if (waiting < capacity) return add(node)
+        admitCallers()
+    }
+
+    private fun place(node: Node, behindOwn: Boolean, mayWait: Boolean, at: IntArray): Offered {
+        goOn()
+        if (isEnded) return dropAtEnd(node.entry) { settled(at) }
+        if (waiting < capacity) return add(node, at)
         val getsInLine = behindOwn || !isStuck && mayWait && callerMayWait()
-        if (drop !is DropPolicy.Wait || !getsInLine) return replaceWith(node)
-        return Offered.Waiting(node, currentParkableThread(), drop.max, takes).also { callers.addLast(it) }
+        if (drop !is DropPolicy.Wait || !getsInLine) return replaceWith(node, at)
+        val caller = Offered.Waiting(node, currentParkableThread(), drop.max, takes)
+        callers.addLast(caller)
+        settled(at)
+        return caller
     }
 
     /**
@@ -383,37 +399,53 @@ internal class EntryQueue(
         while (true) {
             val ahead = callers.first()
             if (ahead === caller) return
-            val outcome = replaceWith(ahead.node)
-            val _ = callers.removeFirst()
-            ahead.goOn(outcome)
+            val _ = leave(ahead) { replaceWith(it, unread) }
+            ahead.thread.unpark()
         }
     }
 
-    private fun outOfLine(caller: Offered.Waiting): Offered.Outcome {
-        callers.remove(caller)
-        caller.isOutOfLine = true
-        return replaceWith(caller.node).also { caller.endWith(it) }
+    private fun outOfLine(caller: Offered.Waiting): Offered.Outcome = leave(caller) { replaceWith(it, unread) }
+
+    /**
+     * Has [settle] queue or drop what [caller] has in line, and then takes it out. In this order, so that it is in line
+     * still where that breaks off. Where only the rest of this did, its entry [Node.isSettled] and stays as it is.
+     */
+    private inline fun leave(caller: Offered.Waiting, settle: (Node) -> Offered.Outcome): Offered.Outcome {
+        val outcome = if (caller.node.isSettled) Offered.Outcome.Queued else settle(caller.node)
+        caller.endWith(outcome)
+        val _ = callers.remove(caller)
+        return outcome
     }
 
     // In add, replaceWith and what they call, each call comes before the first change or is itself the first: any may
     // find the stack full, and the entry is then to be neither queued nor counted here.
 
-    private fun add(node: Node): Offered.Outcome {
+    private fun add(node: Node, at: IntArray): Offered.Outcome {
         val line = lines[node.entry.level.severity]
+        val before = line.lastOrNull()
         val position = newestPosition + 1
-        val isWakeDue = wakesAt != 0 && waiting + 1 >= wakesAt
+        val count = waiting + 1
+        val isWakeDue = wakesAt != 0 && count >= wakesAt
         val outcome = if (isWakeDue) Offered.Outcome.ForIdleWorker else Offered.Outcome.Queued
-        node.position = position
-        line.addLast(node)
-        newestPosition = position
-        waiting++
         // Asked for again once twice as many wait, as a full heap can end the call that was to wake it.
-        if (isWakeDue) wakesAt = waiting + waiting
+        val wakes = if (isWakeDue) count + count else wakesAt
+        // Plain fields from here to the last line, without a setter of their own. A full heap can end this at any call,
+        // and at a branch not taken before: it is then either not in the queue, or the log call owes nothing for it.
+        if (before == null) line.first = node else before.next = node
+        line.last = node
+        node.position = position
+        newestPosition = position
+        waiting = count
+        wakesAt = wakes
+        settled(at)
         return outcome
     }
 
     /** Queues [node] in place of the one [drop] gives up, or drops it when that is the one. */
-    private fun replaceWith(node: Node): Offered.Outcome {
+    private fun replaceWith(node: Node, at: IntArray): Offered.Outcome {
+        if (isUnlinking) unlinkTaken()
+        // For a call in line that got no room as the step that made some broke off.
+        if (waiting < capacity) return add(node, at)
         val entry = node.entry
         val gaveWay = when (drop) {
             DropPolicy.Newest -> null
@@ -421,10 +453,15 @@ internal class EntryQueue(
             DropPolicy.LeastSevere, is DropPolicy.Wait ->
                 lines.first { it.first != null }.takeIf { it.first!!.entry.level.severity <= entry.level.severity }
         }
-        if (gaveWay == null) return dropping(entry) {}
+        if (gaveWay == null) {
+            return dropping(entry) {
+                node.position = DROPPED
+                settled(at)
+            }
+        }
         val outcome = dropping(gaveWay.first!!.entry) { val _ = gaveWay.removeFirst() }
         waiting--
-        val _ = add(node)
+        val _ = add(node, at)
         return outcome
     }
 
@@ -455,9 +492,8 @@ internal class EntryQueue(
     private fun admitCallers() {
         while (waiting < capacity) {
             val caller = callers.firstOrNull() ?: return
-            val outcome = add(caller.node)
-            val _ = callers.removeFirst()
-            caller.goOn(outcome)
+            val _ = leave(caller) { add(it, unread) }
+            caller.thread.unpark()
         }
     }
 
@@ -503,9 +539,16 @@ internal class EntryQueue(
     class Node(
         val entry: LogEntry,
     ) {
-        /** Set as it is queued. */
+        /** Set as it is queued; [DROPPED] once it was dropped ahead of that. */
+        @JvmField
         var position: Long = 0
+
+        @JvmField
         var next: Node? = null
+
+        /** Whether it was queued or dropped. Until then it may be in line for room. */
+        val isSettled: Boolean
+            get() = position != 0L
     }
 
     /** A batch of one, made before its entry is known. */
@@ -525,15 +568,14 @@ internal class EntryQueue(
 
     /** The waiting entries of one level, oldest first. */
     private class Line {
+        @JvmField
         var first: Node? = null
-            private set
-        private var last: Node? = null
 
-        fun addLast(node: Node) {
-            val before = last
-            if (before == null) first = node else before.next = node
-            last = node
-        }
+        /** The newest one; stale where none is left and taking out the last one broke off. */
+        @JvmField
+        var last: Node? = null
+
+        fun lastOrNull(): Node? = if (first == null) null else last
 
         fun removeUpTo(node: Node?) {
             while (first !== node) {

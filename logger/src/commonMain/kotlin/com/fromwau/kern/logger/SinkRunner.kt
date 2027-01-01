@@ -183,17 +183,22 @@ internal class SinkRunner(
      *
      * @param mayWait false for a held entry, offered under the logger's lock, where no code of the app's may run, by a
      *   flush or close. That is to ask this runner next, which tells of what came of the offer.
+     * @param at the numbers of the log call's [Owed]. They say what it still owes, whichever calls a full heap ends.
      */
     fun offer(
         entry: LogEntry,
         behindOwn: Boolean = false,
         mayWait: Boolean = true,
+        at: IntArray = intArrayOf(OWED_TO_ALL, OWED_TO_NONE),
     ): Offered.Waiting? {
         val offered = orWithoutRoom(
-            call = { queue.offer(entry, behindOwn, mayWait) },
+            call = { queue.offer(entry, behindOwn, mayWait, at) },
             failed = {
-                noRoom[0] = noRoom[0] + 1
-                // Where HotSpot ended the queue's own method on a full heap, that has the entry all the same.
+                if (at[0] != at[1]) {
+                    settled(at)
+                    noRoom[0] = noRoom[0] + 1
+                }
+                // It may have the entry all the same, and then nothing woke the worker.
                 isWakeLost = true
                 return null
             },
@@ -317,11 +322,7 @@ internal class SinkRunner(
 
     private inline fun leavingLine(caller: Offered.Waiting, leave: () -> Offered.Outcome?) {
         // Where it breaks off, out of line now, so that no later entry of its thread passes it.
-        val outcome = orWithoutRoom(call = leave, failed = { leaveLineOrNull(caller) })
-        if (outcome == null) {
-            if (caller.isLost) noRoom[0]++
-            return
-        }
+        val outcome = orWithoutRoom(call = leave, failed = { leaveLineOrNull(caller) }) ?: return
         // As in offer.
         orWithoutRoom(call = { follow(outcome) }, failed = { isWakeLost = true })
     }

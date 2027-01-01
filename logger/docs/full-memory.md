@@ -27,8 +27,9 @@ until the next log call that this sink takes, or the next `flush` or `close`, th
 The count has its limits:
 
 - It can be too high. The entry also counts for a sink that takes its level for other tags only, and for the sink whose
-  own write logged it. On a full heap the JVM can end a method without its `catch`, and an entry it had queued by then
-  is written and counted. In the same way an entry from a hold can be written twice.
+  own write logged it.
+- On a full heap the JVM can end a method without its `catch`. An entry it had queued by then is written and not
+  counted, but one from a hold can be written twice.
 - Two threads that drop an entry in the same moment can count as one.
 
 In these cases an error can reach you, and the entry may not be counted:

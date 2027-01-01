@@ -50,6 +50,38 @@ internal inline fun countNoRoom(cells: IntArray, cell: Int) {
 }
 
 /**
+ * What a log call still owes, so that an entry a queue took is not counted as lost when a full heap ends the calls in
+ * between without their `catch`: the [NoRoomCounts.cells] it counts in, then two numbers, the cell to count now and the
+ * one that takes its place once the sink asked has the entry. That sink's queue moves it on, in the same step in which
+ * it takes the entry. Arrays, as on JS a look at a property of an object from another file is a call.
+ */
+internal typealias Owed = Array<IntArray>
+
+/** In [Owed], that no sink was asked: the config in force counts it. */
+internal const val OWED_TO_ALL = -1
+
+/** In [Owed], that nothing is left to count. */
+internal const val OWED_TO_NONE = 0
+
+internal fun owedToAll(cells: IntArray): Owed = arrayOf(cells, intArrayOf(OWED_TO_ALL, OWED_TO_NONE))
+
+/** Says in [at], the numbers of an [Owed], that the sink asked has the entry. With no call, as a part of taking it. */
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun settled(at: IntArray) {
+    at[0] = at[1]
+}
+
+/** Counts what a log call that broke off still [owed], in [cell] of [inForce] where no sink was asked, with no call. */
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun countOwed(owed: Owed?, inForce: IntArray, cell: Int) {
+    val at = if (owed == null) OWED_TO_ALL else owed[1][0]
+    // Once in the code, as the JVM inlines no log function that gets too large into the app's.
+    if (at != OWED_TO_NONE) {
+        countNoRoom(if (owed == null || at == OWED_TO_ALL) inForce else owed[0], if (at == OWED_TO_ALL) cell else at)
+    }
+}
+
+/**
  * How many entries had no room on their way to one sink, in all the configs it was in. Guarded by the sink's lock, but
  * for the numbers themselves.
  *

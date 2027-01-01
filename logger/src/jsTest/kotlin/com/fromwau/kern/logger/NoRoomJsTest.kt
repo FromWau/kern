@@ -302,8 +302,9 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
         }
         return throws.filterNotNull().map { it.asDynamic().stack as String }.firstOrNull { trace ->
             val lines = trace.substringAfter("+").substringBefore(" ").toInt()
-            // Older engines name the caller itself.
-            "callHere" !in trace.substringBefore("+") && ("callHere" !in trace.substringAfter("<") || lines > 1)
+            // Older engines name the caller itself. The first line of code is the second where a comment of the compiler's
+            // is ahead of it, and sets a variable in each of these functions, which cannot throw.
+            "callHere" !in trace.substringBefore("+") && ("callHere" !in trace.substringAfter("<") || lines > 2)
         }
     }
 

@@ -272,6 +272,25 @@ class DroppedFrameJvmTest {
         assertGoesOn(EndedAt.WAKING, EndedAt.WOKEN)
 
     @Test
+    fun `a queued line never counts as lost where a full heap ended the offer to its sink`() =
+        assertEndsAt("SinkRunner::offer")
+
+    @Test
+    fun `a queued line never counts as lost where a full heap ended the offer to all sinks`() =
+        assertEndsAt("Logger::offer")
+
+    @Test
+    fun `a queued line never counts as lost where a full heap ended all but the call of the app`() =
+        assertEndsAt("Logger::buildAndSend")
+
+    /** Has [method] and all that it calls end as one, so that what called it is the first to know. */
+    private fun assertEndsAt(method: String) = assertGoesOn(
+        EndedAt.WAKING,
+        EndedAt.WOKEN,
+        jvmArgs = DEEP_INLINING + "-XX:CompileCommand=dontinline,com.fromwau.kern.logger.$method",
+    )
+
+    @Test
     fun `the logger goes on after a full heap ended the report of a throwing block without its finally`() =
         assertGoesOn(EndedAt.THROWING, jvmArgs = DEEP_INLINING)
 

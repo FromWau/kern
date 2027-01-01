@@ -559,12 +559,22 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       cannot start a thread, so a contract alone does not do. Each refused send that runs all the same also reports
       a `CoroutinesInternalError` as "a task of the logger failed" (`SinkRunner.noting`).
   - **CI of `08d23353`** (steps 6 and 7; Windows green, Linux and macOS red), three causes:
-    - [ ] `DroppedFrameJvmTest` on the ARM JVM: a line is written and counted as lost too. Not of ARM: 2 of 36 programs
+    - [x] `DroppedFrameJvmTest` on the ARM JVM: a line is written and counted as lost too. Not of ARM: 2 of 36 programs
       with JDK 25 on x64, 0 of 12 with JDK 17. It is the "one too high" that L1 accepts, which this program does not
       allow yet. **L5 decided: B** (2027-01-01, the owner): the logger counts
-      exactly, so a written line is never counted as lost, and the test stays as strict as it is. How is being designed.
-      It changes what L1 accepted, for this case. In CI of `d928ebf1` it failed all three JVM jobs (Linux, newest JDK,
+      exactly, so a written line is never counted as lost, and the test stays as strict as it is. It
+      changes what L1 accepted, for this case. Built: each log call has an `Owed`, two small arrays that say what it
+      still counts, and the queue settles it in the step that takes the entry. Three new tests in `DroppedFrameJvmTest`
+      end a chosen method and failed every time before. Designs and reviews: `~/.cache/kern-l1/l5/` (local). In CI of `d928ebf1` it failed all three JVM jobs (Linux, newest JDK,
       Windows) and nothing else did there.
+    - [ ] Left in `EntryQueue` where a full heap ends a step (found by reading, 2027-01-01; the first needs two such
+      breaks, the others are older than L5):
+      - `callers.remove` can leave a null head in the `ArrayDeque`, which `admitCallers` and `end` take for an empty line.
+      - `removeFirst` of `Line`, then a break ahead of `waiting` and the count: the entry is gone uncounted, and with
+        `waiting` one too high the worker loops in `SinkBooks.step`. **Worth fixing first:** unlink by a plain write to
+        `line.first` beside the counts.
+      - `drain`: a break as `count` returns leaves entries counted and still queued.
+      - A break between `leave` and `unpark`: the log call sleeps its whole `max`, though its entry is queued.
     - [x] `NoRoom*JsTest` in Chromium: 21 to 30 calls refused, at most 20 allowed, 12 to 18 before. V8 inlined the look at
       the tag's level into `log.i`, whose frame grew from 640 to 904 bytes. It is in `buildAndSend` now.
     - [x] `FullStackHostNodeTest` on Node: the test waited 20 ms, while tasks that other tests had left in the shared

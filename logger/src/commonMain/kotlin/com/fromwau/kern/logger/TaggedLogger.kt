@@ -293,11 +293,21 @@ public class TaggedLogger internal constructor(
         fields: Array<out Pair<String, Any?>>,
         noinline message: () -> String,
     ) {
+        var owed: Owed? = null
         orWithoutRoom(
-            call = { send(levels[severity], throwable, error, fields, message) },
-            failed = { countNoRoom(noRoom[0], noRoomCell(severity)) },
+            call = {
+                val level = levels[severity]
+                val now = logger.owedOrNull(level)
+                owed = now
+                if (now != null) send(level, throwable, error, fields, message, now)
+            },
+            failed = { countOwed(owed, noRoom[0], noRoomCell(severity)) },
         )
     }
+
+    /** For the functions beside this class, as [Logger.owedOrNull]. */
+    @Suppress("NOTHING_TO_INLINE")
+    internal inline fun owedOrNull(level: LogLevel): Owed? = logger.owedOrNull(level)
 
     @Suppress("NOTHING_TO_INLINE")
     internal inline fun send(
@@ -306,7 +316,8 @@ public class TaggedLogger internal constructor(
         error: ResultError?,
         fields: Array<out Pair<String, Any?>>,
         noinline message: () -> String,
-    ): Unit = logger.logEntry(
+        owed: Owed,
+    ): Unit = logger.buildAndSend(
         tag,
         level,
         throwable,
@@ -316,6 +327,7 @@ public class TaggedLogger internal constructor(
         bound,
         at = null,
         message,
+        owed,
     )
 
     /** What [level] picks for [error], or [LogLevel.ERROR] with a report when it throws. */
@@ -349,11 +361,18 @@ public fun <S, E : ResultError> Result<S, E>.logError(
     vararg fields: Pair<String, Any?>,
     message: () -> String,
 ): Result<S, E> {
+    var owed: Owed? = null
     // In this file and with nothing around it, as a full stack has no room for a call to what would share it: see
     // TaggedLogger.log.
     orWithoutRoom(
-        call = { if (this is Result.Error) log.send(log.levels[Severity.ERROR], null, error, fields, message) },
-        failed = { if (isErrorWithoutCall) countNoRoom(log.noRoom[0], noRoomCell(Severity.ERROR)) },
+        call = {
+            if (this is Result.Error) {
+                val now = log.owedOrNull(log.levels[Severity.ERROR])
+                owed = now
+                if (now != null) log.send(log.levels[Severity.ERROR], null, error, fields, message, now)
+            }
+        },
+        failed = { if (isErrorWithoutCall) countOwed(owed, log.noRoom[0], noRoomCell(Severity.ERROR)) },
     )
     return this
 }
@@ -376,9 +395,16 @@ public fun <S, E : ResultError> Result<S, E>.logError(
     level: LogLevel,
     message: () -> String,
 ): Result<S, E> {
+    var owed: Owed? = null
     orWithoutRoom(
-        call = { if (this is Result.Error) log.send(level, null, error, fields, message) },
-        failed = { if (isErrorWithoutCall) countNoRoom(log.noRoom[0], noRoomCell(severityIn(log.levels, level))) },
+        call = {
+            if (this is Result.Error) {
+                val now = log.owedOrNull(level)
+                owed = now
+                if (now != null) log.send(level, null, error, fields, message, now)
+            }
+        },
+        failed = { if (isErrorWithoutCall) countOwed(owed, log.noRoom[0], noRoomCell(severityIn(log.levels, level))) },
     )
     return this
 }
@@ -406,19 +432,22 @@ public fun <S, E : ResultError> Result<S, E>.logError(
     level: (E) -> LogLevel,
     message: () -> String,
 ): Result<S, E> {
+    var owed: Owed? = null
     var picked: LogLevel? = null
     orWithoutRoom(
         call = {
             if (this is Result.Error) {
                 val pickedNow = log.levelOrError(error, level)
                 picked = pickedNow
-                log.send(pickedNow, null, error, fields, message)
+                val now = log.owedOrNull(pickedNow)
+                owed = now
+                if (now != null) log.send(pickedNow, null, error, fields, message, now)
             }
         },
         failed = {
             // At the level of an error whose level could not be picked.
             val severity = picked?.let { severityIn(log.levels, it) } ?: Severity.ERROR
-            if (isErrorWithoutCall) countNoRoom(log.noRoom[0], noRoomCell(severity))
+            if (isErrorWithoutCall) countOwed(owed, log.noRoom[0], noRoomCell(severity))
         },
     )
     return this

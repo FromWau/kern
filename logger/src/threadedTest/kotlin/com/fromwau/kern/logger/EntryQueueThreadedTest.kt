@@ -66,4 +66,14 @@ class EntryQueueThreadedTest {
         assertEquals(Offered.Outcome.DroppedAtEnd, queue.offer(entry("late")))
         assertEquals(1L, queue.newlyDropped())
     }
+
+    @Test
+    fun `a log call owes an entry no more once it is in line for room`() {
+        val _ = queue.offer(entry("queued"))
+        val at = intArrayOf(OWED_TO_ALL, 7)
+
+        val _ = assertIs<Offered.Waiting>(queue.offer(entry("waiting"), at = at))
+
+        assertEquals(7, at[0])
+    }
 }

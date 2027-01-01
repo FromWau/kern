@@ -93,6 +93,77 @@ class EntryQueueJvmTest {
         assertEquals(leastOf { bytesToTake(hasCaller = false) }, leastOf { bytesToTake(hasCaller = true) })
     }
 
+    /** A queue of one whose worker broke off once it had taken that one, before it gave the call in line its room. */
+    private fun queueWithStranded(caller: (Offered.Waiting) -> Unit): EntryQueue {
+        val queue = EntryQueue(capacity = 1, DropPolicy.Wait(1.minutes))
+        val _ = queue.offer(entry("written"))
+        caller(assertIs<Offered.Waiting>(queue.offer(entry("waits"))))
+        @Suppress("UNCHECKED_CAST")
+        val callers = EntryQueue::class.java.getDeclaredField("callers").apply { isAccessible = true }
+            .get(queue) as ArrayDeque<Offered.Waiting>
+        val inLine = callers.removeFirst()
+        queue.settle(assertNotNull(queue.take(limit = 1)))
+        callers.addLast(inLine)
+        return queue
+    }
+
+    private fun EntryQueue.set(field: String, value: Any) =
+        EntryQueue::class.java.getDeclaredField(field).apply { isAccessible = true }.set(this, value)
+
+    /** Leaves this queue of two as a worker does that breaks off with both counted as taken and still linked. */
+    private fun EntryQueue.takeBothAndBreakOff() {
+        val _ = EntryQueue::class.java.getDeclaredMethod("findOldest", Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(this, 2)
+        set("isUnlinking", true)
+        set("waiting", 0)
+    }
+
+    private fun EntryQueue.takeMessage(): String? = take(limit = 1)?.also(::settle)?.entries?.single()?.message
+
+    @Test
+    fun `a call in line that a worker left without its room gets it from the next`() {
+        val queue = queueWithStranded {}
+
+        assertEquals("waits", queue.takeMessage())
+    }
+
+    @Test
+    fun `a call in line that a worker left without its room gets it once its wait is over`() {
+        var caller: Offered.Waiting? = null
+        val queue = queueWithStranded { caller = it }
+
+        val outcome = queue.leaveLine(caller!!)
+
+        assertEquals(Offered.Outcome.Queued, outcome)
+        assertEquals("waits", queue.takeMessage())
+        assertEquals(0, queue.waitingCalls)
+    }
+
+    @Test
+    fun `a worker that looks sees a call in line that the last one left without its room`() {
+        assertNotNull(queueWithStranded {}.view.oldest)
+    }
+
+    @Test
+    fun `a flush waits for a call in line that a worker left without its room`() {
+        val queue = queueWithStranded {}
+
+        assertEquals(false, queue.isSettled(queue.newest))
+    }
+
+    @Test
+    fun `a call that leaves the line behind a take that broke off is not taken with it`() {
+        val queue = EntryQueue(capacity = 2, DropPolicy.Wait(1.minutes))
+        repeat(2) { val _ = queue.offer(entry("taken")) }
+        val caller = assertIs<Offered.Waiting>(queue.offer(entry("waits")))
+        queue.takeBothAndBreakOff()
+
+        val _ = queue.leaveLine(caller)
+
+        assertEquals("waits", queue.takeMessage())
+        assertEquals(0, queue.size)
+    }
+
     private companion object {
         const val THREADS = 20
         const val TRIES = THREADS * 100
