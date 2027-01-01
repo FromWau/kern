@@ -36,12 +36,14 @@ private object CrashHook {
     /** Sets the hook once: a crash reporter's later hook may call this one, and setting it again would close a loop. */
     fun set() {
         if (isSet.compareAndSet(expectedValue = false, newValue = true)) {
+            // Known before the hook is live, for a crash on another thread in between.
+            previous.store(getUnhandledExceptionHook())
             previous.store(setUnhandledExceptionHook(::onCrash))
         }
     }
 
     private fun onCrash(thrown: Throwable) {
-        // A crash inside the previous hook: returning lets that hook finish, and the process ends after it.
+        // A coroutine of the previous hook threw: returning lets that hook finish, and the process ends after it.
         if (isHandlingCrash) return
         if (hasCrashed.compareAndSet(expectedValue = false, newValue = true)) {
             isHandlingCrash = true
@@ -64,8 +66,9 @@ private object CrashHook {
     private fun callPrevious(thrown: Throwable) {
         try {
             previous.load()?.invoke(thrown)
-        } catch (_: Throwable) {
-            // The crash itself is what the process is to end with, not a failure of the app's own hook.
+        } catch (failure: Throwable) {
+            // The process is to end with the crash itself, which then shows the hook's failure as well.
+            thrown.addSuppressed(failure)
         }
     }
 }
