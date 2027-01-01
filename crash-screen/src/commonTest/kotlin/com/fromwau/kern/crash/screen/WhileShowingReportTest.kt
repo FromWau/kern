@@ -13,7 +13,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class WhileShowingReportTest {
-    private object NoNodes : AbstractApplier<Unit>(Unit) {
+    private class NoNodes : AbstractApplier<Unit>(Unit) {
         override fun insertTopDown(index: Int, instance: Unit) = Unit
         override fun insertBottomUp(index: Int, instance: Unit) = Unit
         override fun remove(index: Int, count: Int) = Unit
@@ -27,7 +27,7 @@ class WhileShowingReportTest {
         content: @Composable () -> Unit,
     ) {
         val recomposer = Recomposer(EmptyCoroutineContext)
-        val composition = Composition(NoNodes, recomposer)
+        val composition = Composition(NoNodes(), recomposer)
         try {
             composition.setContent(content)
             whileShown()
@@ -39,7 +39,7 @@ class WhileShowingReportTest {
 
     @AfterTest
     fun `no report is showing for the next test`() {
-        Installed.isShowingReport = false
+        while (Installed.isShowingReport) Installed.gateClosed()
     }
 
     @Test
@@ -60,5 +60,48 @@ class WhileShowingReportTest {
             }
         }
         assertTrue(Installed.isShowingReport)
+    }
+
+    @Test
+    fun `the flag stays while a newer gate still shows the report after an older one left`() {
+        val older = Gate()
+        val newer = Gate()
+        older.dispose()
+        assertTrue(Installed.isShowingReport)
+        newer.dispose()
+        assertFalse(Installed.isShowingReport)
+    }
+
+    @Test
+    fun `a gate the user continued from counts once when it leaves as well`() {
+        val continued = Gate()
+        val other = Gate()
+        continued.onDone()
+        continued.onDone()
+        assertTrue(Installed.isShowingReport)
+        continued.dispose()
+        assertTrue(Installed.isShowingReport)
+
+        other.onDone()
+        assertFalse(Installed.isShowingReport)
+        other.dispose()
+        assertFalse(Installed.isShowingReport)
+    }
+
+    /** A gate that shows a report until it is disposed of. */
+    private class Gate {
+        private val recomposer = Recomposer(EmptyCoroutineContext)
+        private val composition = Composition(NoNodes(), recomposer)
+        lateinit var onDone: () -> Unit
+            private set
+
+        init {
+            composition.setContent { WhileShowingReport { done -> onDone = done } }
+        }
+
+        fun dispose() {
+            composition.dispose()
+            recomposer.cancel()
+        }
     }
 }

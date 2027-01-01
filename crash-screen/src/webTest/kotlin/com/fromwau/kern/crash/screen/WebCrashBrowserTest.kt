@@ -217,11 +217,11 @@ class WebCrashBrowserTest {
         assertTrue(store.save(CrashReport("echo", "Error", "the shown one", null, "", emptyList())))
         crashes.install(app("echo"), store)
 
-        Installed.isShowingReport = true
+        Installed.gateOpened()
         try {
             val _ = dispatchError(page, newError("Error", "in the crash screen"))
         } finally {
-            Installed.isShowingReport = false
+            Installed.gateClosed()
         }
 
         assertNull(store.load())

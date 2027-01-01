@@ -96,7 +96,7 @@ class CrashingProgram {
             }
             Crash.WhileReportShows -> {
                 check(Installed.store?.save(someReport()) == true) { "no report to show" }
-                Installed.isShowingReport = true
+                Installed.gateOpened()
                 throwPlainly()
             }
         }
