@@ -43,12 +43,13 @@ in the handler, and log from ordinary code that looks at it.
 - A zone that cannot be named gives UTC.
 
 **Android.** Logcat stamps its own time and level, so `PlatformSink` gives it the message, fields and error, and ignores
-`Timestamp`. `WTF` is logged at `ASSERT`, without calling `Log.wtf`, which can end the process. Add a
-[`FileSink`](../../logger-file/README.md) to get JSON on Android.
+`Timestamp`. `WTF` is logged at `ASSERT`, without calling `Log.wtf`, which can end the process. Logcat cuts an entry off
+after about 4,000 bytes, so a longer one is written as several with the same tag and level, split at line breaks where
+possible. Add a [`FileSink`](../../logger-file/README.md) to get JSON on Android.
 
 **iOS.** `PlatformSink` writes to the unified log, which Xcode and Console.app show. An entry has your app's bundle
 identifier as its subsystem and the tag as its category. The system stamps the time itself, so `Timestamp` changes
-nothing.
+nothing. The unified log cuts an entry off after about 1,000 bytes, so a longer one is written as several, as on Android.
 
 | `LogLevel`         | in the unified log |
 |--------------------|--------------------|
