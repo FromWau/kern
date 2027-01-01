@@ -5,7 +5,9 @@ import com.fromwau.kern.dirs.BaseDirs
 import com.fromwau.kern.dirs.DirsError
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
+import java.io.IOException
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
@@ -88,6 +90,48 @@ class FileReportStoreTest {
         assertNull(store.load())
         assertEquals(emptyList(), namesIn(scratch))
         store.clear()
+    }
+
+    @Test
+    fun `clear deletes what a save left that was cut off by the end of its process`() {
+        val ended = ProcessBuilder(sleepCommand("0")).start()
+        assertEquals(0, ended.waitFor())
+        val running = ProcessBuilder(sleepCommand("60000")).start()
+        try {
+            val own = "crash.${ProcessHandle.current().pid()}.tmp"
+            val kept = listOf("crash.${running.pid()}.tmp", "crash.other.tmp", "notes.${ended.pid()}.tmp").sorted()
+            for (name in kept + "crash.${ended.pid()}.tmp" + own) File(scratch, name).writeText("{")
+
+            store.clear()
+
+            assertEquals(kept, namesIn(scratch))
+        } finally {
+            val _ = running.destroyForcibly().waitFor()
+        }
+    }
+
+    @Test
+    fun `a state folder that is a symlink takes a report`() {
+        val target = File(scratch, "target").apply { assertTrue(mkdir()) }
+        val link = File(scratch, "link")
+        assumeTrue(makeSymlink(link, target), "this system refuses to make a symlink, as Windows may")
+
+        assertTrue(storeIn(link).save(someReport()))
+
+        assertEquals(someReport(), storeIn(target).load())
+        assertTrue(Files.isSymbolicLink(link.toPath()))
+    }
+
+    private fun makeSymlink(
+        link: File,
+        target: File,
+    ): Boolean = try {
+        val _ = Files.createSymbolicLink(link.toPath(), target.toPath())
+        true
+    } catch (_: IOException) {
+        false
+    } catch (_: UnsupportedOperationException) {
+        false
     }
 
     @Test

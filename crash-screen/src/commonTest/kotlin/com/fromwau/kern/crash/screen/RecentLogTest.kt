@@ -4,6 +4,7 @@ import com.fromwau.kern.logger.LogLevel
 import com.fromwau.kern.result.ResultError
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 class RecentLogTest {
@@ -49,6 +50,19 @@ class RecentLogTest {
         )
 
         assertEquals(listOf("WARN    app - slow surface=bar error=TooSlow ($late)"), recent.linesWithoutTime())
+    }
+
+    @Test
+    fun `what was thrown has its control characters escaped as a field has`() {
+        val recent = RecentLog()
+        val text = "late\n\u001B[31mINFO    app - fake"
+
+        recent.log(infoEntry("slow").copy(fields = mapOf("why" to text), throwable = IllegalStateException(text)))
+
+        val line = recent.linesWithoutTime().single()
+        val escaped = "late\\n\\033[31mINFO    app - fake"
+        assertTrue(line.startsWith("INFO    app - slow why=$escaped ("), line)
+        assertTrue(line.endsWith("IllegalStateException: $escaped)"), line)
     }
 
     @Test
