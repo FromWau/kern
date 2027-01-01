@@ -281,15 +281,20 @@ All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer
 
 ### Windows: a full stack ends the JVM
 
-Almost certainly the AMX state of newer Intel servers: Windows saves about 11 KB of registers on the thread's own stack
-at each exception, and HotSpot keeps only 7 or 8 shadow pages there against 20 on Linux. No code of kern can catch it.
-Sources and an unused CI probe are in `handoff/audit-2026-12-30/`.
+The AMX state of newer Intel servers: Windows saves about 11 KB of registers on the thread's own stack at each
+exception, and HotSpot keeps only 7 or 8 shadow pages there against 20 on Linux. No code of kern can catch it. Sources,
+the probe and its results are in `handoff/audit-2026-12-30/`.
 
 - Again on 2026-12-31 (436f6dfa, run 52960571948, Intel Xeon 6973P-C): `ColdStackOverflowJvmTest` and the
   `NewProcessJvmTest` of `logger-slf4j`, all 8 programs.
 - Again on 2027-01-01 (5f04fcab, run 53135105650, Intel Xeon 6973P-C): those two, `FlushStackOverflowJvmTest` and
   `WakeStackOverflowJvmTest`. The next run (bb37f668, AMD EPYC 9V45) was green.
-- [ ] Decided by the owner (2027-01-01): no `-XX:StackShadowPages` for the tests; the bug itself is to be found.
+- [x] Decided by the owner (2027-01-01): no `-XX:StackShadowPages` for the tests; the bug itself is to be found.
+- [x] Found (run 53158227587, 12 servers, plain Java without kern). Five servers had the same Xeon 8573C: with AMX on
+      (2 of them, saved state 11,567 bytes) 74 of 240 programs died on JDK 17 and 21, a full stack alone is enough; with
+      AMX off (3 of them) and on the 7 AMD servers none did. JDK 25: none of 120 even with AMX, though kern's own
+      programs died on the newest JDK too. The probe's runs with the flag say nothing: PowerShell passed it wrongly.
+- [ ] The owner: report it to OpenJDK; and whether the tests stay red on such servers.
 
 ## Handoff: `logger` (work in progress, 2026-12-23)
 
@@ -588,9 +593,9 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
     - [ ] Left in `EntryQueue` where a full heap ends a step (found by reading, 2027-01-01; the first needs two such
       breaks, the others are older than L5):
       - `callers.remove` can leave a null head in the `ArrayDeque`, which `admitCallers` and `end` take for an empty line.
-      - `removeFirst` of `Line`, then a break ahead of `waiting` and the count: the entry is gone uncounted, and with
-        `waiting` one too high the worker loops in `SinkBooks.step`. **Worth fixing first:** unlink by a plain write to
-        `line.first` beside the counts.
+      - Done: the oldest entry left its line ahead of `waiting` and the count, so a break between them lost it uncounted
+        and the worker could loop in `SinkBooks.step`. `DroppedQueueFrameJvmTest` ends the step there (wrong in 40 of
+        40 programs before, in none of 40 since).
       - `drain`: a break as `count` returns leaves entries counted and still queued.
       - A break between `leave` and `unpark`: the log call sleeps its whole `max`, though its entry is queued.
     - [x] `NoRoom*JsTest` in Chromium: 21 to 30 calls refused, at most 20 allowed, 12 to 18 before. V8 inlined the look at

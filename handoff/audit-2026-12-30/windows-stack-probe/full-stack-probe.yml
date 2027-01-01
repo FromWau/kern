@@ -1,6 +1,7 @@
-# Goes to .github/workflows, the two Java files to .github/probe. Remove all three once it has answered.
 name: Full stack probe
-on: workflow_dispatch
+on:
+  push:
+    branches: [probe/windows-stack]
 permissions:
   contents: read
 jobs:
@@ -17,19 +18,20 @@ jobs:
       - shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          "CPU: $((Get-CimInstance Win32_Processor).Name)"
+          "CPU $((Get-CimInstance Win32_Processor).Name)"
           & "$env:JAVA_HOME_25_X64\bin\javac.exe" -d state .github/probe/SavedState.java
           & "$env:JAVA_HOME_25_X64\bin\java.exe" --enable-native-access=ALL-UNNAMED -cp state SavedState
           & "$env:JAVA_HOME_17_X64\bin\javac.exe" -d out .github/probe/FullStack.java
           foreach ($jdk in $env:JAVA_HOME_17_X64, $env:JAVA_HOME_21_X64, $env:JAVA_HOME_25_X64) {
-            # 37 is the most JDK 17 takes. A refused flag ends with 1, so every exit code is printed.
-            foreach ($flag in '-XX:+UseSerialGC', '-XX:StackShadowPages=20', '-XX:StackShadowPages=37') {
+            $name = Split-Path (Split-Path $jdk) -Leaf
+            foreach ($case in @('none', 'default'), @('throw', 'default'), @('load', 'default'), @('load', '20')) {
+              $flags = if ($case[1] -eq 'default') { @() } else { @("-XX:StackShadowPages=$($case[1])") }
               $ends = 1..20 | ForEach-Object {
-                $null = & "$jdk\bin\java.exe" -Xmx256m $flag -cp out FullStack load 600000 5 2>&1
+                $null = & "$jdk\bin\java.exe" -Xmx256m @flags -cp out FullStack $case[0] 600000 5 2>&1
                 $LASTEXITCODE
               }
               $counts = ($ends | Group-Object | ForEach-Object { "$($_.Name) x$($_.Count)" }) -join ', '
-              "RESULT $(Split-Path (Split-Path $jdk) -Leaf) $flag $counts"
+              "RESULT $name work=$($case[0]) shadow=$($case[1]): $counts"
             }
           }
           exit 0

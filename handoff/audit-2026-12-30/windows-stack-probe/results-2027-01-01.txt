@@ -1,0 +1,169 @@
+
+Probe 1	CPU INTEL(R) XEON(R) PLATINUM 8573C
+Probe 1	STATE features=0xe7 amx=false context=3247
+Probe 1	RESULT 17.0.21-100000002 work=none shadow=default: 0 x20
+Probe 1	RESULT 17.0.21-100000002 work=throw shadow=default: 0 x20
+Probe 1	RESULT 17.0.21-100000002 work=load shadow=default: 0 x20
+Probe 1	RESULT 17.0.21-100000002 work=load shadow=20: 1 x20
+Probe 1	RESULT 21.0.13-100000002.0 work=none shadow=default: 0 x20
+Probe 1	RESULT 21.0.13-100000002.0 work=throw shadow=default: 0 x20
+Probe 1	RESULT 21.0.13-100000002.0 work=load shadow=default: 0 x20
+Probe 1	RESULT 21.0.13-100000002.0 work=load shadow=20: 1 x20
+Probe 1	RESULT 25.0.5-100000002.0 work=none shadow=default: 0 x20
+Probe 1	RESULT 25.0.5-100000002.0 work=throw shadow=default: 0 x20
+Probe 1	RESULT 25.0.5-100000002.0 work=load shadow=default: 0 x20
+Probe 1	RESULT 25.0.5-100000002.0 work=load shadow=20: 1 x20
+Probe 2	CPU AMD EPYC 7763 64-Core Processor
+Probe 2	STATE features=0x807 amx=false context=1663
+Probe 2	RESULT 17.0.21-100000002 work=none shadow=default: 0 x20
+Probe 2	RESULT 17.0.21-100000002 work=throw shadow=default: 0 x20
+Probe 2	RESULT 17.0.21-100000002 work=load shadow=default: 0 x20
+Probe 2	RESULT 17.0.21-100000002 work=load shadow=20: 1 x20
+Probe 2	RESULT 21.0.13-100000002.0 work=none shadow=default: 0 x20
+Probe 2	RESULT 21.0.13-100000002.0 work=throw shadow=default: 0 x20
+Probe 2	RESULT 21.0.13-100000002.0 work=load shadow=default: 0 x20
+Probe 2	RESULT 21.0.13-100000002.0 work=load shadow=20: 1 x20
+Probe 2	RESULT 25.0.5-100000002.0 work=none shadow=default: 0 x20
+Probe 2	RESULT 25.0.5-100000002.0 work=throw shadow=default: 0 x20
+Probe 2	RESULT 25.0.5-100000002.0 work=load shadow=default: 0 x20
+Probe 2	RESULT 25.0.5-100000002.0 work=load shadow=20: 1 x20
+Probe 3	CPU AMD EPYC 9V45 96-Core Processor
+Probe 3	STATE features=0x8e7 amx=false context=3263
+Probe 3	RESULT 17.0.21-100000002 work=none shadow=default: 0 x20
+Probe 3	RESULT 17.0.21-100000002 work=throw shadow=default: 0 x20
+Probe 3	RESULT 17.0.21-100000002 work=load shadow=default: 0 x20
+Probe 3	RESULT 17.0.21-100000002 work=load shadow=20: 1 x20
+Probe 3	RESULT 21.0.13-100000002.0 work=none shadow=default: 0 x20
+Probe 3	RESULT 21.0.13-100000002.0 work=throw shadow=default: 0 x20
+Probe 3	RESULT 21.0.13-100000002.0 work=load shadow=default: 0 x20
+Probe 3	RESULT 21.0.13-100000002.0 work=load shadow=20: 1 x20
+Probe 3	RESULT 25.0.5-100000002.0 work=none shadow=default: 0 x20
+Probe 3	RESULT 25.0.5-100000002.0 work=throw shadow=default: 0 x20
+Probe 3	RESULT 25.0.5-100000002.0 work=load shadow=default: 0 x20
+Probe 3	RESULT 25.0.5-100000002.0 work=load shadow=20: 1 x20
+Probe 4	CPU INTEL(R) XEON(R) PLATINUM 8573C
+Probe 4	STATE features=0xe7 amx=false context=3247
+Probe 4	RESULT 17.0.21-100000002 work=none shadow=default: 0 x20
+Probe 4	RESULT 17.0.21-100000002 work=throw shadow=default: 0 x20
+Probe 4	RESULT 17.0.21-100000002 work=load shadow=default: 0 x20
+Probe 4	RESULT 17.0.21-100000002 work=load shadow=20: 1 x20
+Probe 4	RESULT 21.0.13-100000002.0 work=none shadow=default: 0 x20
+Probe 4	RESULT 21.0.13-100000002.0 work=throw shadow=default: 0 x20
+Probe 4	RESULT 21.0.13-100000002.0 work=load shadow=default: 0 x20
+Probe 4	RESULT 21.0.13-100000002.0 work=load shadow=20: 1 x20
+Probe 4	RESULT 25.0.5-100000002.0 work=none shadow=default: 0 x20
+Probe 4	RESULT 25.0.5-100000002.0 work=throw shadow=default: 0 x20
+Probe 4	RESULT 25.0.5-100000002.0 work=load shadow=default: 0 x20
+Probe 4	RESULT 25.0.5-100000002.0 work=load shadow=20: 1 x20
+Probe 5	CPU AMD EPYC 9V74 80-Core Processor
+Probe 5	STATE features=0x8e7 amx=false context=3263
+Probe 5	RESULT 17.0.21-100000002 work=none shadow=default: 0 x20
+Probe 5	RESULT 17.0.21-100000002 work=throw shadow=default: 0 x20
+Probe 5	RESULT 17.0.21-100000002 work=load shadow=default: 0 x20
+Probe 5	RESULT 17.0.21-100000002 work=load shadow=20: 1 x20
+Probe 5	RESULT 21.0.13-100000002.0 work=none shadow=default: 0 x20
+Probe 5	RESULT 21.0.13-100000002.0 work=throw shadow=default: 0 x20
+Probe 5	RESULT 21.0.13-100000002.0 work=load shadow=default: 0 x20
+Probe 5	RESULT 21.0.13-100000002.0 work=load shadow=20: 1 x20
+Probe 5	RESULT 25.0.5-100000002.0 work=none shadow=default: 0 x20
+Probe 5	RESULT 25.0.5-100000002.0 work=throw shadow=default: 0 x20
+Probe 5	RESULT 25.0.5-100000002.0 work=load shadow=default: 0 x20
+Probe 5	RESULT 25.0.5-100000002.0 work=load shadow=20: 1 x20
+Probe 6	CPU AMD EPYC 9V45 96-Core Processor
+Probe 6	STATE features=0x8e7 amx=false context=3263
+Probe 6	RESULT 17.0.21-100000002 work=none shadow=default: 0 x20
+Probe 6	RESULT 17.0.21-100000002 work=throw shadow=default: 0 x20
+Probe 6	RESULT 17.0.21-100000002 work=load shadow=default: 0 x20
+Probe 6	RESULT 17.0.21-100000002 work=load shadow=20: 1 x20
+Probe 6	RESULT 21.0.13-100000002.0 work=none shadow=default: 0 x20
+Probe 6	RESULT 21.0.13-100000002.0 work=throw shadow=default: 0 x20
+Probe 6	RESULT 21.0.13-100000002.0 work=load shadow=default: 0 x20
+Probe 6	RESULT 21.0.13-100000002.0 work=load shadow=20: 1 x20
+Probe 6	RESULT 25.0.5-100000002.0 work=none shadow=default: 0 x20
+Probe 6	RESULT 25.0.5-100000002.0 work=throw shadow=default: 0 x20
+Probe 6	RESULT 25.0.5-100000002.0 work=load shadow=default: 0 x20
+Probe 6	RESULT 25.0.5-100000002.0 work=load shadow=20: 1 x20
+Probe 7	CPU INTEL(R) XEON(R) PLATINUM 8573C
+Probe 7	STATE features=0x608e7 amx=true context=11567
+Probe 7	RESULT 17.0.21-100000002 work=none shadow=default: -1073741571 x12, 0 x8
+Probe 7	RESULT 17.0.21-100000002 work=throw shadow=default: -2147483647 x1, -1073741571 x7, 0 x12
+Probe 7	RESULT 17.0.21-100000002 work=load shadow=default: -1073741571 x3, 0 x17
+Probe 7	RESULT 17.0.21-100000002 work=load shadow=20: 1 x20
+Probe 7	RESULT 21.0.13-100000002.0 work=none shadow=default: -1073741571 x7, 0 x13
+Probe 7	RESULT 21.0.13-100000002.0 work=throw shadow=default: -2147483647 x1, -1073741571 x3, 0 x16
+Probe 7	RESULT 21.0.13-100000002.0 work=load shadow=default: -1073741571 x7, 0 x13
+Probe 7	RESULT 21.0.13-100000002.0 work=load shadow=20: 1 x20
+Probe 7	RESULT 25.0.5-100000002.0 work=none shadow=default: 0 x20
+Probe 7	RESULT 25.0.5-100000002.0 work=throw shadow=default: 0 x20
+Probe 7	RESULT 25.0.5-100000002.0 work=load shadow=default: 0 x20
+Probe 7	RESULT 25.0.5-100000002.0 work=load shadow=20: 1 x20
+Probe 8	CPU AMD EPYC 7763 64-Core Processor
+Probe 8	STATE features=0x807 amx=false context=1663
+Probe 8	RESULT 17.0.21-100000002 work=none shadow=default: 0 x20
+Probe 8	RESULT 17.0.21-100000002 work=throw shadow=default: 0 x20
+Probe 8	RESULT 17.0.21-100000002 work=load shadow=default: 0 x20
+Probe 8	RESULT 17.0.21-100000002 work=load shadow=20: 1 x20
+Probe 8	RESULT 21.0.13-100000002.0 work=none shadow=default: 0 x20
+Probe 8	RESULT 21.0.13-100000002.0 work=throw shadow=default: 0 x20
+Probe 8	RESULT 21.0.13-100000002.0 work=load shadow=default: 0 x20
+Probe 8	RESULT 21.0.13-100000002.0 work=load shadow=20: 1 x20
+Probe 8	RESULT 25.0.5-100000002.0 work=none shadow=default: 0 x20
+Probe 8	RESULT 25.0.5-100000002.0 work=throw shadow=default: 0 x20
+Probe 8	RESULT 25.0.5-100000002.0 work=load shadow=default: 0 x20
+Probe 8	RESULT 25.0.5-100000002.0 work=load shadow=20: 1 x20
+Probe 9	CPU INTEL(R) XEON(R) PLATINUM 8573C
+Probe 9	STATE features=0xe7 amx=false context=3247
+Probe 9	RESULT 17.0.21-100000002 work=none shadow=default: 0 x20
+Probe 9	RESULT 17.0.21-100000002 work=throw shadow=default: 0 x20
+Probe 9	RESULT 17.0.21-100000002 work=load shadow=default: 0 x20
+Probe 9	RESULT 17.0.21-100000002 work=load shadow=20: 1 x20
+Probe 9	RESULT 21.0.13-100000002.0 work=none shadow=default: 0 x20
+Probe 9	RESULT 21.0.13-100000002.0 work=throw shadow=default: 0 x20
+Probe 9	RESULT 21.0.13-100000002.0 work=load shadow=default: 0 x20
+Probe 9	RESULT 21.0.13-100000002.0 work=load shadow=20: 1 x20
+Probe 9	RESULT 25.0.5-100000002.0 work=none shadow=default: 0 x20
+Probe 9	RESULT 25.0.5-100000002.0 work=throw shadow=default: 0 x20
+Probe 9	RESULT 25.0.5-100000002.0 work=load shadow=default: 0 x20
+Probe 9	RESULT 25.0.5-100000002.0 work=load shadow=20: 1 x20
+Probe 10	CPU INTEL(R) XEON(R) PLATINUM 8573C
+Probe 10	STATE features=0x608e7 amx=true context=11567
+Probe 10	RESULT 17.0.21-100000002 work=none shadow=default: -1073741571 x10, 0 x10
+Probe 10	RESULT 17.0.21-100000002 work=throw shadow=default: -1073741571 x1, 0 x19
+Probe 10	RESULT 17.0.21-100000002 work=load shadow=default: -1073741571 x1, 0 x19
+Probe 10	RESULT 17.0.21-100000002 work=load shadow=20: 1 x20
+Probe 10	RESULT 21.0.13-100000002.0 work=none shadow=default: -1073741571 x11, 0 x9
+Probe 10	RESULT 21.0.13-100000002.0 work=throw shadow=default: -1073741571 x2, 0 x18
+Probe 10	RESULT 21.0.13-100000002.0 work=load shadow=default: -1073741571 x8, 0 x12
+Probe 10	RESULT 21.0.13-100000002.0 work=load shadow=20: 1 x20
+Probe 10	RESULT 25.0.5-100000002.0 work=none shadow=default: 0 x20
+Probe 10	RESULT 25.0.5-100000002.0 work=throw shadow=default: 0 x20
+Probe 10	RESULT 25.0.5-100000002.0 work=load shadow=default: 0 x20
+Probe 10	RESULT 25.0.5-100000002.0 work=load shadow=20: 1 x20
+Probe 11	CPU AMD EPYC 7763 64-Core Processor
+Probe 11	STATE features=0x807 amx=false context=1663
+Probe 11	RESULT 17.0.21-100000002 work=none shadow=default: 0 x20
+Probe 11	RESULT 17.0.21-100000002 work=throw shadow=default: 0 x20
+Probe 11	RESULT 17.0.21-100000002 work=load shadow=default: 0 x20
+Probe 11	RESULT 17.0.21-100000002 work=load shadow=20: 1 x20
+Probe 11	RESULT 21.0.13-100000002.0 work=none shadow=default: 0 x20
+Probe 11	RESULT 21.0.13-100000002.0 work=throw shadow=default: 0 x20
+Probe 11	RESULT 21.0.13-100000002.0 work=load shadow=default: 0 x20
+Probe 11	RESULT 21.0.13-100000002.0 work=load shadow=20: 1 x20
+Probe 11	RESULT 25.0.5-100000002.0 work=none shadow=default: 0 x20
+Probe 11	RESULT 25.0.5-100000002.0 work=throw shadow=default: 0 x20
+Probe 11	RESULT 25.0.5-100000002.0 work=load shadow=default: 0 x20
+Probe 11	RESULT 25.0.5-100000002.0 work=load shadow=20: 1 x20
+Probe 12	CPU AMD EPYC 7763 64-Core Processor
+Probe 12	STATE features=0x807 amx=false context=1663
+Probe 12	RESULT 17.0.21-100000002 work=none shadow=default: 0 x20
+Probe 12	RESULT 17.0.21-100000002 work=throw shadow=default: 0 x20
+Probe 12	RESULT 17.0.21-100000002 work=load shadow=default: 0 x20
+Probe 12	RESULT 17.0.21-100000002 work=load shadow=20: 1 x20
+Probe 12	RESULT 21.0.13-100000002.0 work=none shadow=default: 0 x20
+Probe 12	RESULT 21.0.13-100000002.0 work=throw shadow=default: 0 x20
+Probe 12	RESULT 21.0.13-100000002.0 work=load shadow=default: 0 x20
+Probe 12	RESULT 21.0.13-100000002.0 work=load shadow=20: 1 x20
+Probe 12	RESULT 25.0.5-100000002.0 work=none shadow=default: 0 x20
+Probe 12	RESULT 25.0.5-100000002.0 work=throw shadow=default: 0 x20
+Probe 12	RESULT 25.0.5-100000002.0 work=load shadow=default: 0 x20
+Probe 12	RESULT 25.0.5-100000002.0 work=load shadow=20: 1 x20
