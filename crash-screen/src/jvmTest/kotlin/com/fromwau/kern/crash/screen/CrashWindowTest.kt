@@ -5,6 +5,7 @@ import com.fromwau.kern.host.hostOs
 import com.fromwau.kern.test.support.Ended
 import com.fromwau.kern.test.support.javaCommand
 import com.fromwau.kern.test.support.runToEnd
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -159,7 +160,8 @@ class CrashWindowTest {
 
     @Test
     fun `Restart starts the app again with its arguments once the first process is gone`() {
-        val arguments = listOf("--flag", "two words", "last")
+        assumeTrue(hostOs != HostOs.Windows, "Windows gives no arguments to start the app again with")
+        val arguments = listOf("--flag", "", "two words")
         val ended = runOnDisplay(ThrowIn.Effect, press = Press.Restart, arguments = arguments)
         assertEquals(0, ended.code, "$facts\n${ended.output}")
         val deadline = TimeSource.Monotonic.markNow() + SECOND_RUN_LIMIT

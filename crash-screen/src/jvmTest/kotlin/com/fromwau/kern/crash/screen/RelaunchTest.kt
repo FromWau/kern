@@ -25,8 +25,8 @@ class RelaunchTest {
     }
 
     @Test
-    fun `the command and arguments Java gives are taken as they are`() {
-        val command = relaunchCommand(Info("/opt/echo", listOf("--flag", "two words"))) { error("not needed") }
+    fun `the arguments Java gives are taken where the system has no command line`() {
+        val command = relaunchCommand(Info("/opt/echo", listOf("--flag", "two words"))) { null }
         assertEquals(listOf("/opt/echo", "--flag", "two words"), command)
     }
 
@@ -34,6 +34,12 @@ class RelaunchTest {
     fun `the command line of the system gives the arguments where Java has none`() {
         val command = relaunchCommand(Info("/usr/bin/java", null)) { listOf("java", "-cp", "app.jar", "Main", "") }
         assertEquals(listOf("/usr/bin/java", "-cp", "app.jar", "Main", ""), command)
+    }
+
+    @Test
+    fun `the system goes before Java which loses what follows an empty argument`() {
+        val command = relaunchCommand(Info("/usr/bin/java", listOf("Main"))) { listOf("java", "Main", "", "last") }
+        assertEquals(listOf("/usr/bin/java", "Main", "", "last"), command)
     }
 
     @Test
