@@ -294,7 +294,8 @@ the probe and its results are in `handoff/audit-2026-12-30/`.
       (2 of them, saved state 11,567 bytes) 74 of 240 programs died on JDK 17 and 21, a full stack alone is enough; with
       AMX off (3 of them) and on the 7 AMD servers none did. JDK 25: none of 120 even with AMX, though kern's own
       programs died on the newest JDK too. The probe's runs with the flag say nothing: PowerShell passed it wrongly.
-- [ ] The owner: report it to OpenJDK; and whether the tests stay red on such servers.
+- [x] Decided by the owner (2027-01-01): no report to OpenJDK.
+- [ ] The owner: whether the tests stay red on such servers.
 
 ## Handoff: `logger` (work in progress, 2026-12-23)
 
