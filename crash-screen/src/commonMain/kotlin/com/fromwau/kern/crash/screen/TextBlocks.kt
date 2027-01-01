@@ -1,5 +1,7 @@
 package com.fromwau.kern.crash.screen
 
+import com.fromwau.kern.text.takeWhole
+
 /**
  * This text in blocks small enough to lay out one at a time. Shown below each other they read as the whole text. A
  * line too long for a block is cut, never inside a surrogate pair.
@@ -24,10 +26,9 @@ private fun String.pieces(): List<String> {
     val pieces = mutableListOf<String>()
     var start = 0
     while (length - start > MAX_BLOCK_CHARS) {
-        val end = start + MAX_BLOCK_CHARS
-        val cut = if (this[end - 1].isHighSurrogate()) end - 1 else end
-        pieces += substring(start, cut)
-        start = cut
+        val piece = substring(start, start + MAX_BLOCK_CHARS).takeWhole(MAX_BLOCK_CHARS)
+        pieces += piece
+        start += piece.length
     }
     pieces += substring(start)
     return pieces

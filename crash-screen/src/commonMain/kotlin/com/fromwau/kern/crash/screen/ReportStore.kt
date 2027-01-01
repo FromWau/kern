@@ -3,7 +3,7 @@ package com.fromwau.kern.crash.screen
 import com.fromwau.kern.logger.Log
 import kotlin.time.Duration.Companion.seconds
 
-/** Keeps the report of the newest crash until it was shown, also past the end of the process. */
+/** Keeps one report until the user is done with it, also past the end of the process. */
 internal interface ReportStore {
     /** Keeps [report] in place of the one before; false where it could not. */
     fun save(report: CrashReport): Boolean

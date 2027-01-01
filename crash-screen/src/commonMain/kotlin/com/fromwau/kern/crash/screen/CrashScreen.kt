@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.fromwau.kern.text.takeWhole
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -258,7 +259,7 @@ private val REPEATED_COPY_PAUSE = 400.milliseconds
 
 /** A message can be of any length, and the box below the headline has all of it. */
 private fun String.shortened(): String =
-    if (length <= MAX_HEADLINE_CHARS) this else take(MAX_HEADLINE_CHARS).trimEnd { it.isHighSurrogate() } + "..."
+    if (length <= MAX_HEADLINE_CHARS) this else takeWhole(MAX_HEADLINE_CHARS) + "..."
 
 private const val MAX_HEADLINE_CHARS = 500
 

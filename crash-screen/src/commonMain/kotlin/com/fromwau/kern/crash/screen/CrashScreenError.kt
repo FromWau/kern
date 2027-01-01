@@ -10,6 +10,6 @@ public sealed interface CrashScreenError : ResultError {
      */
     public data class NoFolder(val cause: ResultError) : CrashScreenError
 
-    /** There is no page or window here to show a report in, as on Node.js. */
+    /** There is no page or window here to show a report in, as in a web worker. */
     public data object Unsupported : CrashScreenError
 }

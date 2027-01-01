@@ -45,8 +45,7 @@ public data class CrashReport(
  * Makes the report of a crash, for an app that catches its crashes and shows a [CrashScreen] itself.
  *
  * It holds the type and message of [thrown], its stack trace with the causes, the first frame of it in this app's own
- * code, and the lines its [CrashApp.recentLog] keeps, unless [CrashApp.showLog] is false. As text it takes at most
- * 256 KiB, and says what was cut from a larger one.
+ * code, and the lines its [CrashApp.recentLog] keeps, unless [CrashApp.showLog] is false.
  *
  * Flush your logger first, or the last lines before the crash can be missing:
  *

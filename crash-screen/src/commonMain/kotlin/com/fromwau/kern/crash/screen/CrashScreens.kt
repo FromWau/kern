@@ -31,7 +31,7 @@ public expect class CrashScreens {
      * that Restart started waits here for the process it replaces, for five seconds at most.
      *
      * @return why nothing was installed: [CrashScreenError.NoFolder] where there is no folder to save a report in, or
-     *   [CrashScreenError.Unsupported] where there is nothing to show a screen on, as on Node.js.
+     *   [CrashScreenError.Unsupported] where there is nothing to show a screen on, as in a web worker.
      */
     public fun install(app: CrashApp): EmptyResult<CrashScreenError>
 }

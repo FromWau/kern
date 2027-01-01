@@ -15,7 +15,7 @@ import kotlin.js.js
  * [CrashGate] shows the report before the app. A promise that was cancelled is no crash.
  *
  * The page is loaded again once until the user dismissed the report, and not at all where the browser refuses to keep
- * the report. Without a page, as on Node.js and in a worker, [install] answers [CrashScreenError.Unsupported].
+ * the report. Without a page, as in a web worker, [install] answers [CrashScreenError.Unsupported].
  */
 public actual class CrashScreens {
     public actual val isCrashProcess: Boolean = false
