@@ -561,7 +561,10 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
   - **CI of `08d23353`** (steps 6 and 7; Windows green, Linux and macOS red), three causes:
     - [ ] `DroppedFrameJvmTest` on the ARM JVM: a line is written and counted as lost too. Not of ARM: 2 of 36 programs
       with JDK 25 on x64, 0 of 12 with JDK 17. It is the "one too high" that L1 accepts, which this program does not
-      allow yet. To decide by the owner (L5): the test allows it, or each `LogEntry` gets fields that change.
+      allow yet. **L5 decided: B** (2027-01-01, the owner): the logger counts
+      exactly, so a written line is never counted as lost, and the test stays as strict as it is. How is being designed.
+      It changes what L1 accepted, for this case. In CI of `d928ebf1` it failed all three JVM jobs (Linux, newest JDK,
+      Windows) and nothing else did there.
     - [x] `NoRoom*JsTest` in Chromium: 21 to 30 calls refused, at most 20 allowed, 12 to 18 before. V8 inlined the look at
       the tag's level into `log.i`, whose frame grew from 640 to 904 bytes. It is in `buildAndSend` now.
     - [x] `FullStackHostNodeTest` on Node: the test waited 20 ms, while tasks that other tests had left in the shared
