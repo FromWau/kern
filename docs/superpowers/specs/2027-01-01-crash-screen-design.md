@@ -63,7 +63,7 @@ README recommends it, for iOS above all, where the gate is the only way to the s
 ## API (commonMain)
 
 ```kotlin
-public data class CrashReport(app, type, message?, where?, trace, recentLog) { public fun text(): String }
+public data class CrashReport(app, type, message?, where?, crashedAt?, trace, recentLog) { public fun text(): String }
 
 @Composable
 public fun CrashScreen(
@@ -106,6 +106,9 @@ public class RecentLog(lines: Int = 40) : LogSink
 - Labels are English in the first version (call).
 - `reportOf` is public because kortex shows the screen in a window of its own and needs the report for it. It does not
   flush the logger; the caller does.
+- `crashedAt` is an `Instant`, taken once when the crash is caught, before the log is flushed. The text and the screen
+  show it as a `LogFormat.TEXT` line does, in the zone of the device that shows it. It is null where the clock could not
+  be read or the saved time is broken, and its line is then left out.
 - A report takes at most 256 KiB as text, and every part is cut, not only the trace: a message or a log line can be of
   any length. Each cut says what is missing.
 - `CrashScreenError` is a `ResultError`: `NoFolder(cause)` or `Unsupported`.
@@ -117,6 +120,7 @@ echo stopped because of a bug
 
 IllegalStateException: no track selected
 at com.fromwau.echo.player.Queue.next(Queue.kt:42)
+on 2027-01-01T23:10:04.512+01:00
 +--------------------------------------------+
 | the trace, then the last log lines,        |
 | scrollable and selectable                  |

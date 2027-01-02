@@ -6,6 +6,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
 import kotlin.js.js
+import kotlin.time.Instant
 
 /** Saves a crash that [page], an `EventTarget`, tells of and then calls [reload], unless that could loop. */
 internal class PageCrashes(
@@ -43,7 +44,7 @@ internal class PageCrashes(
         val crash = if (thrown != null) {
             app.recordCrash(store, thrown)
         } else {
-            app.recordCrash(store, type = { typeOf(value) }) { app.reportOfError(value) }
+            app.recordCrash(store, type = { typeOf(value) }) { app.reportOfError(value, crashedAt = it) }
         }
         if (crash.isSaved && store.claimReload()) reload()
     }
@@ -57,10 +58,14 @@ internal class PageCrashes(
  */
 internal expect fun JsAny.kotlinThrowableOrNull(): Throwable?
 
-private fun CrashApp.reportOfError(error: JsAny): CrashReport = reportOf(
+private fun CrashApp.reportOfError(
+    error: JsAny,
+    crashedAt: Instant?,
+): CrashReport = reportOf(
     type = typeOf(error),
     message = textOrNull(error, "message"),
     where = null,
+    crashedAt = crashedAt,
     trace = traceOf(error),
 )
 

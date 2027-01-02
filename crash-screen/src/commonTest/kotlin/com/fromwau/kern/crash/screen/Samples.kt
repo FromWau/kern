@@ -20,11 +20,21 @@ internal fun someApp(
     showLog = showLog,
 )
 
+/** When the crash of a test was. */
+internal val CRASHED_AT = Instant.parse("2027-01-01T22:10:04.512Z")
+
+/** Renders [CRASHED_AT] as a device one hour ahead of UTC does, whatever zone the test runs in. */
+internal val TIME_TEXT: (Instant) -> String = { instant ->
+    check(instant == CRASHED_AT) { "$instant is not when the crash was" }
+    "2027-01-01T23:10:04.512+01:00"
+}
+
 internal fun someReport(message: String? = "no \"track\" selected\nat all"): CrashReport = CrashReport(
     app = "echo",
     type = "IllegalStateException",
     message = message,
     where = "com.fromwau.echo.Queue.next(Queue.kt:42)",
+    crashedAt = CRASHED_AT,
     trace = "IllegalStateException: no track selected\n\tat com.fromwau.echo.Queue.next(Queue.kt:42)\n",
     recentLog = listOf("INFO bar: up", "WARN bar: slow"),
 )

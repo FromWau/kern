@@ -131,20 +131,22 @@ internal class CrashHandler private constructor(
             isSaveSettled.countDown()
             return null
         }
+        val crashedAt = nowOrNull()
         val built = AtomicReference<CrashReport?>()
         val save = {
             try {
-                built.set(app.recordCrash(store, thrown).report)
+                built.set(app.recordCrash(store, thrown, crashedAt).report)
             } finally {
                 isSaveSettled.countDown()
             }
         }
         if (!within(RECORD_LIMIT, save)) {
             // The disk or a sink never answered, and the window can show the report all the same.
-            val _ = within(BUILD_LIMIT) { built.set(app.reportOf(thrown)) }
+            val _ = within(BUILD_LIMIT) { built.set(app.reportOf(thrown, crashedAt)) }
         }
         val name = thrown.javaClass.name
-        return built.get() ?: app.reportOf(type = name, message = null, where = null, trace = name)
+        return built.get()
+            ?: app.reportOf(type = name, message = null, where = null, crashedAt = crashedAt, trace = name)
     }
 
     /** Passes on a throw after the crash, or just prints it where [previous] holds on to too many already. */

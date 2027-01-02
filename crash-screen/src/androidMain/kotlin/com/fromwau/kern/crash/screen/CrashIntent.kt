@@ -7,6 +7,7 @@ private const val APP = "app"
 private const val TYPE = "type"
 private const val MESSAGE = "message"
 private const val WHERE = "where"
+private const val CRASHED_AT = "crashedAt"
 private const val TRACE = "trace"
 private const val RECENT_LOG = "recentLog"
 
@@ -27,6 +28,7 @@ internal fun Intent.putUnsavedReport(report: CrashReport) {
         .putExtra(TYPE, report.type.take(MAX_TEXT))
         .putExtra(MESSAGE, report.message?.take(MAX_TEXT))
         .putExtra(WHERE, report.where?.take(MAX_TEXT))
+        .putExtra(CRASHED_AT, report.portableTimeOrNull())
         .putExtra(TRACE, report.trace.take(MAX_TRACE))
         .putExtra(RECENT_LOG, report.recentLog.takeLast(MAX_LOG_LINES).map { it.take(MAX_LOG_LINE) }.toTypedArray())
 }
@@ -37,6 +39,7 @@ internal fun Intent.unsavedReportOrNull(): CrashReport? {
         type = getStringExtra(TYPE) ?: return null,
         message = getStringExtra(MESSAGE),
         where = getStringExtra(WHERE),
+        crashedAt = getStringExtra(CRASHED_AT)?.instantOrNull(),
         trace = getStringExtra(TRACE) ?: return null,
         recentLog = getStringArrayExtra(RECENT_LOG).orEmpty().toList(),
     )

@@ -12,8 +12,10 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 class CrashViewModelTest {
+    private val crashedAt = Instant.parse("2027-01-01T22:10:04.512Z")
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val store = reportStore(context).assertSuccess()
@@ -36,7 +38,7 @@ class CrashViewModelTest {
 
     @Test
     fun `Restart can be pressed again and the report stays where the app could not be started`() {
-        val report = CrashReport("Test app", "Bug", "message", where = null, "the trace", recentLog = emptyList())
+        val report = CrashReport("Test app", "Bug", "message", where = null, crashedAt, "the trace", emptyList())
         assertTrue(store.save(report))
         val refusing = Refusing(context)
 
@@ -49,6 +51,20 @@ class CrashViewModelTest {
 
         assertEquals(2, refusing.starts)
         assertEquals(report, store.load())
+    }
+
+    @Test
+    fun `a report handed over without a time or with a broken one is shown without it`() {
+        val report = CrashReport("Test app", "Bug", "message", where = null, crashedAt, "the trace", emptyList())
+        val broken = Intent()
+        broken.putUnsavedReport(report)
+        val _ = broken.putExtra("crashedAt", "yesterday")
+        val missing = Intent()
+        missing.putUnsavedReport(report.copy(crashedAt = null))
+
+        for (intent in listOf(broken, missing)) {
+            assertEquals(report.copy(crashedAt = null), intent.unsavedReportOrNull())
+        }
     }
 
     /** A store on a disk with room for a short report only. */
@@ -70,7 +86,7 @@ class CrashViewModelTest {
 
     @Test
     fun `a refused Restart keeps the short report where the full one does not fit the disk`() {
-        val full = CrashReport("Test app", "Bug", "message", where = null, "the trace".repeat(100), emptyList())
+        val full = CrashReport("Test app", "Bug", "message", null, crashedAt, "the trace".repeat(100), emptyList())
         val short = full.copy(trace = "short")
         val small = SmallStore()
         assertTrue(small.save(short))

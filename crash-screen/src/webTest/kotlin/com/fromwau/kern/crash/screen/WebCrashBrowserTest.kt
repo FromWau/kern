@@ -18,6 +18,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -84,7 +85,9 @@ class WebCrashBrowserTest {
 
         val _ = dispatchError(page, newErrorThatThrows())
 
-        assertEquals(CrashReport("echo", "Error", null, null, "Error", emptyList()), saved.reports.single())
+        val report = saved.reports.single()
+        assertNotNull(report.crashedAt)
+        assertEquals(CrashReport("echo", "Error", null, null, report.crashedAt, "Error", emptyList()), report)
         assertEquals(1, reloads)
     }
 
@@ -202,7 +205,7 @@ class WebCrashBrowserTest {
 
     @Test
     fun `a waiting report stays and the page is not loaded again`() {
-        val waiting = CrashReport("echo", "Error", "the first", null, "", emptyList())
+        val waiting = CrashReport("echo", "Error", "the first", null, CRASHED_AT, "", emptyList())
         assertTrue(store.save(waiting))
         crashes.install(app("echo"), store)
 
@@ -214,7 +217,7 @@ class WebCrashBrowserTest {
 
     @Test
     fun `a crash while a report is shown clears it and does not load the page again`() {
-        assertTrue(store.save(CrashReport("echo", "Error", "the shown one", null, "", emptyList())))
+        assertTrue(store.save(CrashReport("echo", "Error", "the shown one", null, CRASHED_AT, "", emptyList())))
         crashes.install(app("echo"), store)
 
         Installed.gateOpened()

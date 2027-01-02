@@ -16,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
@@ -109,7 +110,11 @@ class RecordCrashJvmTest {
                 val took = measureTime { assertTrue(someApp().recordCrash(store, thrown).isSaved) }
 
                 assertTrue(took < 3.seconds, "took $took")
-                assertEquals("no track", store.load()?.message)
+                val report = assertNotNull(store.load())
+                assertEquals("no track", report.message)
+                // The flush waits a second for the sink, and the time is from before it.
+                val ago = Clock.System.now() - assertNotNull(report.crashedAt)
+                assertTrue(ago >= 900.milliseconds, "the time was taken $ago ago")
             } finally {
                 release.countDown()
             }

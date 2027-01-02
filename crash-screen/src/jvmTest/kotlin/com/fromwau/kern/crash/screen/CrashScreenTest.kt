@@ -60,6 +60,39 @@ class CrashScreenTest {
     }
 
     @Test
+    fun `it says when the app stopped below the frame and in the copied text`() = runComposeUiTest {
+        var copied = ""
+        setContent {
+            CompositionLocalProvider(LocalTimeText provides TIME_TEXT) {
+                CrashTheme {
+                    CrashScreen(
+                        REPORT,
+                        onCopy = { text ->
+                            copied = text
+                            true
+                        },
+                    )
+                }
+            }
+        }
+
+        val time = onNodeWithText("on 2027-01-01T23:10:04.512+01:00").assertIsDisplayed()
+        val frame = onNodeWithText("at com.fromwau.echo.player.Queue.next(Queue.kt:42)")
+        assertTrue(time.getUnclippedBoundsInRoot().top >= frame.getUnclippedBoundsInRoot().bottom)
+        onNodeWithText("Copy report").performClick()
+        waitForIdle()
+        assertContains(copied, "(Queue.kt:42)\non 2027-01-01T23:10:04.512+01:00\n")
+    }
+
+    @Test
+    fun `a report without a time has no line for it`() = runComposeUiTest {
+        setContent { CrashTheme { CrashScreen(REPORT.copy(crashedAt = null)) } }
+
+        onNodeWithText("echo stopped because of a bug").assertIsDisplayed()
+        onNodeWithText("on 2", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun `Restart and Quit are missing without something to call`() = runComposeUiTest {
         setContent { CrashTheme { CrashScreen(REPORT) } }
 
@@ -378,6 +411,7 @@ internal val REPORT = CrashReport(
     type = "java.lang.IllegalStateException",
     message = "no track selected",
     where = "com.fromwau.echo.player.Queue.next(Queue.kt:42)",
+    crashedAt = CRASHED_AT,
     trace = """
         java.lang.IllegalStateException: no track selected
         	at com.fromwau.echo.player.Queue.next(Queue.kt:42)

@@ -2,6 +2,7 @@ package com.fromwau.kern.crash.screen
 
 import com.fromwau.kern.logger.Log
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /** Keeps one report until the user is done with it, also past the end of the process. */
 internal interface ReportStore {
@@ -31,30 +32,37 @@ internal class RecordedCrash(val report: CrashReport, val saved: CrashReport?) {
  * [store].
  *
  * Nothing thrown on the way gets out, running out of memory included, as it would hide the crash: each step goes on
- * without the one before. Where the report cannot be built, a bare one with the app's name and the type of [thrown]
- * takes its place. Where the store does not keep the full report, as with little room left, it gets the bare one.
+ * without the one before. Where the report cannot be built, a bare one with the app's name, the type of [thrown] and
+ * [crashedAt] takes its place. Where the store does not keep the full report, as with little room left, it gets the
+ * bare one.
  */
 internal fun CrashApp.recordCrash(
     store: ReportStore,
     thrown: Throwable,
-): RecordedCrash = record(store, type = { thrown.typeName }, report = { reportOf(thrown) })
+    crashedAt: Instant? = nowOrNull(),
+): RecordedCrash = record(store, crashedAt, type = { thrown.typeName }, report = { reportOf(thrown, crashedAt) })
 
 /** [recordCrash] of a crash that is no [Throwable], such as a JavaScript `Error`, which [report] takes apart. */
 internal fun CrashApp.recordCrash(
     store: ReportStore,
     type: () -> String,
-    report: () -> CrashReport,
-): RecordedCrash = record(store, type, report)
+    report: (crashedAt: Instant?) -> CrashReport,
+): RecordedCrash {
+    val crashedAt = nowOrNull()
+    return record(store, crashedAt, type, report = { report(crashedAt) })
+}
 
 // Inline, as making a lambda takes memory, outside of every catch here.
 private inline fun CrashApp.record(
     store: ReportStore,
+    crashedAt: Instant?,
     type: () -> String,
     report: () -> CrashReport,
 ): RecordedCrash {
     // First, as the report itself may take the memory that is left.
     val bare = try {
-        RecordedCrash(bareCrash.report.copy(type = type()), saved = null)
+        val name = readOr({ bareCrash.report.type }, type)
+        RecordedCrash(bareCrash.report.copy(type = name, crashedAt = crashedAt), saved = null)
     } catch (_: Throwable) {
         bareCrash
     }
@@ -92,17 +100,17 @@ private inline fun CrashApp.record(
 
 /** What [recordCrash] answers for the app called [name] where there is no memory for anything else. */
 internal fun bareCrashOf(name: String): RecordedCrash {
-    // What reads a type is loaded here, as on a full heap it would fail to load.
-    val _ = IllegalStateException().typeName
-    return RecordedCrash(
-        CrashReport(
-            app = name,
-            type = "unknown crash",
-            message = null,
-            where = null,
-            trace = "<the full report could not be built or saved>",
-            recentLog = emptyList(),
-        ),
-        saved = null,
+    val report = CrashReport(
+        app = name,
+        type = "unknown crash",
+        message = null,
+        where = null,
+        crashedAt = null,
+        trace = "<the full report could not be built or saved>",
+        recentLog = emptyList(),
     )
+    // What reads a type, and what reads and saves the time, is loaded here, as on a full heap it would fail to load.
+    val _ = IllegalStateException().typeName
+    val _ = report.copy(crashedAt = nowOrNull()).portableTimeOrNull()
+    return RecordedCrash(report, saved = null)
 }
