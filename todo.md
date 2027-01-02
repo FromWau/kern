@@ -632,8 +632,9 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       - [x] Windows: no report was saved, as `kern:fs` answers `Unsupported` there on the JVM. The JVM's
         `FileReportStore` uses `java.nio` now, on every system.
       - [ ] Web: an app that clears `localStorage` and `sessionStorage` at start and then crashes reloads without end.
-      - [ ] For the owner: should the report say when the app crashed? Only its log lines have a time now (ruling 23), so
-        one without a `RecentLog` has none, which matters where it is shown at the next start.
+      - [ ] **C2 decided: A** (2027-01-02, the owner): the report says when the app crashed, on a line of its own after
+        "at ...", on the screen and in the copied text: `on 2027-01-01T23:10:04.512+01:00`, the local time in the format
+        of a `LogFormat.TEXT` line.
       - [ ] A save that the end of the process cut off leaves a file that can hold log lines: on the desktop until the
         next report is dismissed, on Android and Apple for good, as `kern:fs` names it `.crash.json.<uuid>.tmp`.
       - [ ] Not tried: Restart from an AppImage, a minified Android app. A production web bundle works (JS and wasmJs in
