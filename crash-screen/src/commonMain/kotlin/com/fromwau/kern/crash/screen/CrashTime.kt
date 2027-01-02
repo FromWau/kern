@@ -4,7 +4,7 @@ import com.fromwau.kern.logger.timeRenderer
 import kotlin.time.Clock
 import kotlin.time.Instant
 
-/** The local time with its offset, as the log lines of a report start with it. */
+/** The local time with its offset, as the log lines of a report start with it. The zone is looked up once a process. */
 internal val localTime: (Instant) -> String = timeRenderer()
 
 /** As long as any [localTime], whose length depends on the zone. A limit counted with this holds in every zone. */

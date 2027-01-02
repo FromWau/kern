@@ -106,9 +106,10 @@ public class RecentLog(lines: Int = 40) : LogSink
 - Labels are English in the first version (call).
 - `reportOf` is public because kortex shows the screen in a window of its own and needs the report for it. It does not
   flush the logger; the caller does.
-- `crashedAt` is an `Instant`, taken once when the crash is caught, before the log is flushed. The text and the screen
-  show it as a `LogFormat.TEXT` line does, in the zone of the device that shows it. It is null where the clock could not
-  be read or the saved time is broken, and its line is then left out.
+- `crashedAt` is an `Instant`, taken once when the crash is caught, before the log is flushed. The public `reportOf`
+  takes the time of its call, as it does not know when the app caught the crash. The text and the screen show it as a
+  `LogFormat.TEXT` line does, in the local zone, looked up once per process. It is null where the clock could not be
+  read or the saved time is broken, and its line is then left out.
 - A report takes at most 256 KiB as text, and every part is cut, not only the trace: a message or a log line can be of
   any length. Each cut says what is missing.
 - `CrashScreenError` is a `ResultError`: `NoFolder(cause)` or `Unsupported`.

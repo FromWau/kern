@@ -17,8 +17,9 @@ import kotlin.time.Instant
  *   reading. Frames of kern, klap and kortex are passed over, as those of the platform, Kotlin and Compose are. Where
  *   what was thrown has no such frame it is the first one of its causes, as Android wraps what an activity throws in
  *   `onCreate`. Null where none has one, and always on Apple's platforms and the web.
- * @property crashedAt when the crash was caught. Null where that is not known, as where the app had no memory left to
- *   read the clock. [text] and [CrashScreen] give it as local time, in the zone the device is in when they show it.
+ * @property crashedAt when the crash was caught, or for a report you make yourself when you called [reportOf]. Null
+ *   where that is not known, as where the app had no memory left to read the clock. [text] and [CrashScreen] give it as
+ *   local time like a log line, in the zone that the process showing it found when it first needed one.
  * @property trace the stack trace, causes included.
  * @property recentLog the app's last log lines before the crash, oldest first.
  */

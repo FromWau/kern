@@ -186,7 +186,9 @@ Where there is no room to save even that, only your app's name, the type of the 
 start, or the web page that loads again, then shows just those.
 
 The time is when the app crashed, also where the report is shown much later. It reads as in a log line: local time with
-its offset from UTC, in the zone the device is in when it shows the report.
+its offset from UTC. The zone is the device's where the report is shown, looked up once while your app runs, so a change
+of the zone counts from the next start on. Where no time is known, as with no memory left to read the clock, the line is
+left out.
 
 ## With a crash reporter
 
