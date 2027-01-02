@@ -91,7 +91,13 @@ class EntryQueueThreadedTest {
         }
         eventually { isCounting.value }
 
-        val isBroken = async(Dispatchers.IO) { queue.isCountBroken }
+        val isLooking = atomic(false)
+        val isBroken = async(Dispatchers.IO) {
+            isLooking.value = true
+            queue.isCountBroken
+        }
+        eventually { isLooking.value }
+        // For the look itself, which waits for the count.
         realDelay(100.milliseconds)
         gate.open()
         step.join()

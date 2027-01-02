@@ -296,6 +296,22 @@ class SinkRunnerTest {
     }
 
     @Test
+    fun `a batch whose worker died in it has no number where the sink was let go of before that was noted`() {
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
+        val books = booksOf(queue)
+        val _ = queue.offer(testEntry("1"))
+        val write = assertIs<Todo.Write>(books.tell(Action.Ask))
+        assertTrue(books.transformed(write.call, write.call.batch.entries, lost = emptyList()))
+        books.remove(within(Duration.ZERO))
+        assertEquals(mapOf(DropCause.CLOSED to 1L), books.healthNow.droppedBy)
+
+        val _ = books.endBrokenCall()
+
+        assertNull(books.healthNow.droppedBy)
+        assertTrue(books.healthNow.hadNoRoom)
+    }
+
+    @Test
     fun `a batch gathers its whole time though a close lost one that gathered before it`() = runTest {
         val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
         val books = booksOf(queue, batch = 10, gather = never)

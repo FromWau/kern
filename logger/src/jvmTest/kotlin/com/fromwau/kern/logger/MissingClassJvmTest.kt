@@ -14,10 +14,9 @@ import kotlin.time.Duration.Companion.seconds
 
 /** Loses one entry and then writes one, before which its sink is due a warning. */
 internal object LosingProgram {
-    /** What the sink took. */
+    /** Puts what the sink took in [written], and returns how often it failed. */
     @JvmStatic
-    fun written(): List<String> {
-        val written = CopyOnWriteArrayList<String>()
+    fun run(written: MutableList<String>): Long {
         val sink = LogSink("loses one", onFailure = SinkFailure.Drop(backoff = Duration.ZERO)) { entry, _ ->
             check(entry.message != "lost")
             written += entry.message
@@ -29,32 +28,42 @@ internal object LosingProgram {
             logger.tag("app").i { message }
             val _ = logger.flush(5.seconds)
         }
-        return written
+        return logger.sinks.value.single().health.value.failures
     }
 }
 
 /** What a sink still gets where a class cannot load any more, as after its first use met a full heap. */
 class MissingClassJvmTest {
-    /** What [LosingProgram] writes in classes of its own, without the one called [missing]. */
-    private fun writtenWithout(missing: String): List<*> {
+    private val written = CopyOnWriteArrayList<String>()
+
+    /** Runs [LosingProgram] in classes of its own, without the one called [missing]. */
+    private fun runWithout(missing: String): Any? {
         val files = testClassPath.split(File.pathSeparator).map { File(it).toURI().toURL() }
         val loader = object : URLClassLoader(files.toTypedArray(), ClassLoader.getPlatformClassLoader()) {
             override fun findClass(name: String): Class<*> =
                 if (name == missing) throw ClassNotFoundException(name) else super.findClass(name)
         }
         val program = loader.loadClass(LosingProgram::class.java.name)
-        return program.getMethod("written").invoke(null) as List<*>
+        return program.getMethod("run", List::class.java).invoke(null, written)
     }
 
     @Test
-    fun `a warning that cannot be made holds up no entry`() =
-        assertEquals(listOf<Any?>("after"), writtenWithout(GapEntry::class.java.name))
+    fun `a warning that cannot be made holds up no entry`() {
+        val _ = runWithout(GapEntry::class.java.name)
+
+        assertEquals(listOf("after"), written)
+    }
 
     @Test
     fun `a warning needs no map builder`() {
-        val written = writtenWithout("kotlin.collections.builders.MapBuilder")
+        val _ = runWithout("kotlin.collections.builders.MapBuilder")
 
         assertEquals(2, written.size, "$written")
-        assertTrue("$written".startsWith("[dropped 1 entry this sink did not take"), "$written")
+        assertTrue(written.first().startsWith("dropped 1 entry this sink did not take"), "$written")
     }
+
+    // A worker that dies after the write has the next one note the failure once more.
+    @Test
+    fun `no worker dies for want of a random number`() =
+        assertEquals(1L, runWithout("kotlin.random.Random"))
 }
