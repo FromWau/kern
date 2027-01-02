@@ -118,13 +118,28 @@ kotlin {
 // A run added by hand is part of no other task, so CI would leave it out.
 tasks.named("jsTest") { dependsOn("jsNodeChildProcessTest") }
 
-// Nothing in a build against such a publish shows it, only the saved log on a device.
+// Nothing in a build against a publish with the stand-in for oslog.def shows it, only the saved log on a device.
 if (!HostManager.hostIsMac) {
+    val applePublications = kotlin.targets.withType<KotlinNativeTarget>()
+        .matching { it.konanTarget.family.isAppleFamily }
+        .names
+    val localPublishes = applePublications.map { name ->
+        "publish${name.replaceFirstChar(Char::uppercase)}PublicationToMavenLocal"
+    }
     tasks.withType<PublishToMavenLocal>()
-        .matching { it.name.contains("MacosArm64") || it.name.contains("IosArm64") }
+        .matching { it.name in localPublishes }
         .configureEach {
             doFirst {
                 logger.warn("$path was not built on a Mac: `log show` prints <compose failure> for its log lines.")
             }
         }
+    // Before the first upload, as a version that is half there cannot be published again.
+    gradle.taskGraph.whenReady {
+        val refused = allTasks.filterIsInstance<PublishToMavenRepository>()
+            .filter { it.project == project && it.publication.name in applePublications }
+        require(refused.isEmpty()) {
+            "The logger's Apple files must be published from a Mac: elsewhere `log show` prints <compose failure> " +
+                "for its log lines. Refused: ${refused.joinToString { it.path }}"
+        }
+    }
 }

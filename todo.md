@@ -266,9 +266,9 @@ All by reading. `result`, `socket`, `permissions`, `process`, `exec`, `fs-writer
 
 - [x] `log show` printed `<compose failure>` for every line, as the format was not in the program's file. Fixed with a
       C helper (`logger`'s cinterop `oslog`); all logger tests passed on a Mac on 2027-01-01.
-- [ ] Owner: may the remote publish run on a host other than a Mac? Only a Mac builds that helper; a Linux host compiles
-      a stand-in with the old fault, and the local publish warns. `release.yml` publishes from a Mac, but nothing stops
-      `publishAllPublicationsToVpsRepository` on Linux. One `require` in `kern-publish.gradle.kts` would.
+- [x] **P1 decided: A** (2027-01-02, the owner): on a host other than a Mac the remote publish of the logger's Apple
+      files is refused before anything is uploaded; every other publish goes on. The local publish still warns, now for
+      every Apple target.
 - [x] `publishToMavenLocal --dry-run` on a Mac with the Apple, mingw and linuxArm64 flags, as `release.yml` has them:
       passes since `fs`'s circular dependency is gone (run 53210370490, 2027-01-01). A whole release was not tried.
 - [ ] Read the saved log of a release build on an iPhone once (`log collect`); tests cover macOS only.
