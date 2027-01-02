@@ -76,6 +76,7 @@ internal object LateClassesProgram {
         val _ = logger.close(5.seconds)
         log.i { "hang" }
         val _ = logger.flush(50.milliseconds)
+        // With the reports on standard error from here on.
         val _ = logger.configure { LoggerConfig(emptyList()) }
         waitUntil { installed.all { it.isDone } }
         isReleased.countDown()
@@ -98,10 +99,17 @@ class LateClassesJvmTest {
         "kotlin/time/UnboundLocalDateTime",
         // The spread of a retry, and the clock too.
         "kotlin/random/Random",
+        "kotlin/random/PlatformRandomKt",
         "kotlin/internal/PlatformImplementationsKt",
         "kotlin/internal/jdk8/JDK8PlatformImplementations\$ReflectSdkVersion",
         // The text of a report.
         "com/fromwau/kern/logger/FailureLinesKt\$failureLines\$1",
+        // The writing of it to standard error, without which it is lost. A terminal made ahead would keep the System.in
+        // of that moment from an app that replaces it later.
+        "com/fromwau/kern/terminal/PlatformKt",
+        "com/fromwau/kern/terminal/Platform_jvmAndroidKt",
+        "com/fromwau/kern/terminal/StandardInput\$input\$1",
+        "kotlin/text/Charsets",
     )
 
     private val initializing = Regex("Initializing '((?:kotlin|com/fromwau/kern)/[^']*)'(?! ?\\(no method\\))")
@@ -114,6 +122,7 @@ class LateClassesJvmTest {
         assertContains(run.output, "true ${SinkState.Done.Abandoned}")
         val late = initializing.findAll(run.output.substringAfter(LateClassesProgram.CONFIGURED))
             .map { it.groupValues[1] }
+            .filterNot { it.startsWith(LateClassesProgram::class.java.name.replace('.', '/')) }
             .toSet()
         assertEquals(emptySet(), late - replaceable)
     }
