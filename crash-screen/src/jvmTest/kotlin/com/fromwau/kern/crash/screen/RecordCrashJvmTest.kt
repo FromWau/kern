@@ -52,7 +52,9 @@ class RecordCrashJvmTest {
     @Test
     fun `a crash that ran out of memory is recorded`() {
         assertEquals(listOf("saved"), lastLineOf(FilledByCrashProgram::class))
-        assertEquals("OutOfMemoryError", store.load()?.type?.substringAfterLast('.'))
+        val report = assertNotNull(store.load())
+        assertEquals("OutOfMemoryError", report.type.substringAfterLast('.'))
+        assertNotNull(report.crashedAt)
     }
 
     @Test
@@ -174,17 +176,22 @@ internal object FullHeapProgram {
         val thrown = OutOfMemoryError("full")
         var escaped: Throwable? = null
         var unnamed = 0
+        // Of the last round alone, as the first ones may leave no room for an Instant.
+        var isTimed = false
         for (round in 0 until ROUNDS) {
             fill()
             for (freed in 0 until round * FREED_PER_ROUND) if (size > 0) held[--size] = null
             try {
-                if (app.recordCrash(store, thrown).report.app != "echo") unnamed++
+                val report = app.recordCrash(store, thrown).report
+                if (report.app != "echo") unnamed++
+                isTimed = report.crashedAt != null
             } catch (e: Throwable) {
                 escaped = e
             }
         }
         held.fill(null)
-        println(if (escaped == null && unnamed == 0) "fine" else "escaped: $escaped, without the app: $unnamed")
+        val isFine = escaped == null && unnamed == 0 && isTimed
+        println(if (isFine) "fine" else "escaped: $escaped, without the app: $unnamed, last with a time: $isTimed")
         exitProcess(0)
     }
 }

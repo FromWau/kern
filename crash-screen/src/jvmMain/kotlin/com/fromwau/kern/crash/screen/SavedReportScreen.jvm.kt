@@ -22,7 +22,7 @@ internal actual fun SavedReportScreen(
             title = report.windowTitle,
         ) {
             SavedReportContent(report, onContinue)
-            WhenShowing { onWindowShown.get()?.invoke(ShownWindow(restart = null, close = onContinue)) }
+            WhenShowing { onWindowShown.get()?.invoke(ShownWindow(report, restart = null, close = onContinue)) }
         }
     }
 }

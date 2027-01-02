@@ -24,8 +24,11 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.swing.Timer
 import kotlin.concurrent.thread
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlin.time.measureTime
 import java.awt.Window as AwtWindow
 
@@ -51,6 +54,9 @@ internal enum class ThrowIn {
 
     /** On the UI thread, again and again, as a timer of the app's that stays broken. */
     Timer,
+
+    /** With an exception whose message never comes, so that no full report can be built. */
+    StuckMessage,
 
     /** On a thread of its own, while the app is slow to open its first window. */
     SlowStart,
@@ -129,6 +135,9 @@ internal const val ARGUMENT_FILE = "arguments.txt"
 /** Before whether a save [Save.WhileEnding] kept the report. */
 internal const val LATE_SAVE = "late save "
 
+/** Before when the report in the window says the app crashed, and [CrashingApp.timeBefore] or else the saved time. */
+internal const val TIMES = "times "
+
 /** An app that crashes, and notes what it saw in a file, one fact a line after its process id. */
 internal object CrashingApp {
     private val facts = File(Setting.KERN_TEST_FACTS.read())
@@ -139,6 +148,9 @@ internal object CrashingApp {
 
     /** Fills the heap to the last bytes, each array holding the one before. */
     private var chain: Array<Any?>? = null
+
+    /** The time of the report the slow store was given, or when the message that never comes was first read. */
+    private val timeBefore = AtomicReference<Instant?>()
 
     private val isCrashWindowShown = CountDownLatch(1)
     private val isAppWindowOpened = CountDownLatch(1)
@@ -204,7 +216,19 @@ internal object CrashingApp {
         store: ReportStore,
         private val onSave: (CrashReport) -> Boolean,
     ) : ReportStore by store {
-        override fun save(report: CrashReport): Boolean = onSave(report)
+        override fun save(report: CrashReport): Boolean {
+            timeBefore.set(report.crashedAt)
+            return onSave(report)
+        }
+    }
+
+    private class StuckMessageException : Exception() {
+        override val message: String?
+            get() {
+                val _ = timeBefore.compareAndSet(null, Clock.System.now())
+                CountDownLatch(1).await()
+                return null
+            }
     }
 
     private fun setPrevious(previous: Previous) {
@@ -259,6 +283,7 @@ internal object CrashingApp {
         note("windows $titles")
         val saved = Installed.store?.load()
         note("saved ${saved?.type} ${saved?.message}")
+        note("$TIMES${shown.report.crashedAt} ${timeBefore.get() ?: saved?.crashedAt}")
         when (press) {
             Press.Restart -> checkNotNull(shown.restart) { "no Restart" }.invoke()
             Press.RestartWithoutArgumentFile -> {
@@ -308,6 +333,7 @@ internal object CrashingApp {
     private fun crash(where: ThrowIn) {
         when (where) {
             ThrowIn.Main -> error("boom")
+            ThrowIn.StuckMessage -> throw StuckMessageException()
             ThrowIn.DaemonThread -> thread(isDaemon = true) { error("boom") }.join()
             ThrowIn.TwoThreads -> {
                 val both = CyclicBarrier(2)
