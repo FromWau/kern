@@ -34,9 +34,9 @@ What a sink says has its limits:
 - The number of entries that a full queue dropped is exact, and so are all others in `droppedBy`, but for a
   [call that was cut off](failures.md#watching-a-sinks-health), whose entries count as failed. On a full heap the
   JVM can end the logger in the middle of counting, without its `catch`. Nobody can say then what was missed, so
-  `droppedBy`, `dropped` and the `count` of a `Lost` are null from then on. They are null too when that ends a write of
-  which the logger does not learn whether the sink took the entries. That holds under `Retry` too, which writes them
-  again and may lose none.
+  `droppedBy`, `dropped` and the `count` of a `Lost` are null from then on. They are null too once the sink lost
+  the entries of a write that ended in that way, as the logger does not learn whether the sink took them. Under `Retry`
+  it writes them again first.
 - An entry of a hold can be written twice, when the JVM ends the method that queues it in that way.
 
 In these cases an error can reach you, and no sink may say that it lost the entry:

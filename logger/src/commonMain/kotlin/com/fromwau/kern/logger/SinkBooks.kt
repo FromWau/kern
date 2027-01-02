@@ -359,9 +359,9 @@ internal class SinkBooks(
         } else {
             answerFor(call, result)
         }
-        // The sink may have written it, so nobody can say whether it is lost.
-        val isUnknown = result == null && call is Call.Write && call.batch.isTransformed
-        if (isUnknown) lock.withLock { losses.isCountBroken = true }
+        if (result == null && call is Call.Write && call.batch.isTransformed) {
+            lock.withLock { call.batch.mayBeWritten = true }
+        }
         val hasTaken = failure == null || failure is SinkError.Rejected && failure.entries != null
         val thrown = ((failure as? SinkError.Dropped)?.error as? Thrown)?.throwable
         val isNew = answered(call, failure, hasTaken)
@@ -424,6 +424,8 @@ internal class SinkBooks(
         val hasEnded = core.phase !is Phase.Dead && following.phase is Phase.Dead
         val allGivenUp = if (lost != null && tellsGivenUp) givenUp + lost.entries else givenUp
         val batch = core.batchInHand
+        // Only here, as a retry may yet write it.
+        if (lost != null && batch?.mayBeWritten == true) losses.isCountBroken = true
         losing(lost?.cause ?: DropCause.OTHER, lost?.entries.orEmpty()) {
             if (batch != null && batch !== following.batchInHand) queue.settle(batch)
             // Plain fields from here on, as nothing may fail once one of them has changed.

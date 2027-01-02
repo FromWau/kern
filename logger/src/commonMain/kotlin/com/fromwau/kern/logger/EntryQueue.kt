@@ -28,6 +28,10 @@ internal class Batch(
     var isTransformed: Boolean = false
         private set
 
+    /** Whether a write of it broke off of which nobody knows whether the sink took the entries. */
+    @JvmField
+    var mayBeWritten: Boolean = false
+
     val size: Int
         get() = entries.size
 
