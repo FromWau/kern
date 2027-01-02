@@ -609,6 +609,12 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       line is dropped, the next one with room works, the logger never hangs, its worker survives. The recovery code for
       exact counts goes. First a list of what can be deleted, for the owner to see, then the code. Other loggers, read
       in source: none counts these losses exactly; Log4j2 has one catch (`AbstractLogger.tryLogMessage`) and goes on.
+      **L7 decided: A** (2027-01-02, the owner saw the list): the exact number of a full queue stays, with the note "and
+      may have lost more, as the stack or the memory was full" (`no_room=true`), for the sinks that take the lost
+      line's level. A note can come though the sink lost nothing. No number only where the counting itself broke. The
+      rest as the plan picks: a broken count stays unknown until the sink is removed, `count` and `dropped` are
+      nullable, a held line may be written twice as in L4, a sink's own failed `write` counts as `FAILED`, and
+      `TimedOut(pending)` keeps its number. Plan: `~/.cache/kern-l1/l5/l5-c-plan.md` (local).
     - [x] **L6, decided by the owner (2027-01-01): every feature stays, the bugs get fixed.** No smaller logger, no move
       to Kermit. Four independent reads came before it: kern is ahead for native command line tools, Kermit for phone
       apps, Logback for JVM services.
