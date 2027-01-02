@@ -19,7 +19,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.fromwau.kern.dirs.AppId
 import com.fromwau.kern.result.assertSuccess
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
@@ -134,7 +136,9 @@ class TestActivity : ComponentActivity() {
             ON_MAIN -> error("boom $ON_MAIN")
             ON_THREAD -> crashOnThread(CyclicBarrier(1))
             ON_FULL_HEAP -> {
-                val _ = thread { FullHeap.fillAndThrow() }
+                FullHeap.fillBeforeTheHandler()
+                // Once Android's calls that follow the start are over: one that runs out of memory ends the process.
+                val _ = Handler(mainLooper).postDelayed({ error("boom $ON_FULL_HEAP") }, 1_000)
             }
             ON_TWO_THREADS -> {
                 val together = CyclicBarrier(2)
@@ -166,22 +170,53 @@ class TestActivity : ComponentActivity() {
     }
 }
 
-/** Fills the heap of this process for good, down to the last few bytes. */
+/** Fills the heap of this process for good, down to the last few bytes, right before kern's handler is called. */
 private object FullHeap {
-    private class Link(val bytes: ByteArray, val before: Link?)
+    private class Link(val bytes: ByteArray?, val before: Link?)
+
+    /** Keeps Android's only finalizer thread asleep, for less than the 10 seconds after which Android ends the app. */
+    private class Sleeper(private val isAsleep: CountDownLatch) {
+        protected fun finalize() {
+            isAsleep.countDown()
+            Thread.sleep(8_000)
+        }
+    }
+
+    // Made ahead, as what the filling leaves behind is memory the handler could use. The second 0 takes the last of it.
+    private val sizes = intArrayOf(1 shl 20, 1 shl 14, 1 shl 8, 0, 0)
 
     private var held: Link? = null
 
-    fun fillAndThrow() {
-        var last: OutOfMemoryError? = null
-        for (size in listOf(1 shl 20, 1 shl 14, 1 shl 8, 0)) {
+    /** To call on the main thread and crash there, so that it asks for no memory meanwhile. */
+    fun fillBeforeTheHandler() {
+        val handler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { crashed, thrown ->
+            // Android 11 crashes itself where its finalizer thread runs out of memory, and every collection wakes it.
+            stopFinalizers()
+            fill()
+            handler!!.uncaughtException(crashed, thrown)
+        }
+    }
+
+    private fun stopFinalizers() {
+        val isAsleep = CountDownLatch(1)
+        dropSleeper(isAsleep)
+        do Runtime.getRuntime().gc() while (!isAsleep.await(100, TimeUnit.MILLISECONDS))
+    }
+
+    /** On its own, as a debuggable app's method keeps what it made until it returns. */
+    private fun dropSleeper(isAsleep: CountDownLatch) {
+        val _ = Sleeper(isAsleep)
+    }
+
+    private fun fill() {
+        for (size in sizes) {
             try {
-                while (true) held = Link(ByteArray(size), held)
-            } catch (e: OutOfMemoryError) {
-                last = e
+                while (true) held = Link(if (size == 0) null else ByteArray(size), held)
+            } catch (_: OutOfMemoryError) {
+                // Full for this size.
             }
         }
-        last?.let { throw it }
     }
 }
 

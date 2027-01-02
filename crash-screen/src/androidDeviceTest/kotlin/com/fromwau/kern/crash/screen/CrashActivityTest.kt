@@ -81,8 +81,9 @@ class CrashActivityTest {
         val crashed = crash(TestActivity.ON_FULL_HEAP)
 
         await("the crashed process ended") { !isAlive(crashed.pid) }
-        assertEquals("java.lang.OutOfMemoryError", store.load()?.type)
-        assertShows("java.lang.OutOfMemoryError")
+        val exits = activities.getHistoricalProcessExitReasons(context.packageName, crashed.pid, 0)
+        assertEquals("boom ${TestActivity.ON_FULL_HEAP}", store.load()?.message, "$exits; ${events.all()}")
+        assertShows("boom ${TestActivity.ON_FULL_HEAP}")
         assertShows("Quit")
     }
 
