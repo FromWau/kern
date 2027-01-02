@@ -371,7 +371,11 @@ internal class SinkBooks(
             answerFor(call, result)
         }
         if (result == null && call is Call.Write && call.batch.isTransformed) {
-            lock.withLock { call.batch.mayBeWritten = true }
+            lock.withLock {
+                call.batch.mayBeWritten = true
+                // The sink was let go of in the meantime, with the batch counted as lost.
+                if (core.phase is Phase.Dead.LetGo) losses.isCountBroken = true
+            }
         }
         val hasTaken = failure == null || failure is SinkError.Rejected && failure.entries != null
         val thrown = ((failure as? SinkError.Dropped)?.error as? Thrown)?.throwable
