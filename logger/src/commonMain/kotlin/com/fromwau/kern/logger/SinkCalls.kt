@@ -195,7 +195,15 @@ internal class SinkCalls(
         }
     }
 
-    private fun warning(call: Call): GapEntry? = books.toTell(call)?.let { GapEntry(it, gapEntry(it)) }
+    /** The warning that is due; null for none, or for one that cannot be made, of which a later one tells. */
+    private fun warning(call: Call): GapEntry? = try {
+        books.toTell(call)?.let { GapEntry(it, gapEntry(it)) }
+    } catch (e: Throwable) {
+        // A close without room is made again. Anything else goes on without the warning, as a class that a full heap
+        // broke for good would otherwise keep every later entry out of the sink.
+        if (call is Call.Close && e.isNoRoom) throw e
+        null
+    }
 
     /** Notes how a call with [warning] in it ended. One that did not go in is made anew for a later call. */
     private fun warned(warning: GapEntry, error: SinkError?) {

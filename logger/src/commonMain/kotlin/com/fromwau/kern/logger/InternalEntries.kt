@@ -64,9 +64,11 @@ internal fun gapEntry(untold: Untold): LogEntry {
         untold.hadNoRoom -> "$dropped, and may have lost more, as $WAS_FULL"
         else -> dropped
     }
-    val fields = buildMap<String, Any?> {
-        if (gap != null && !untold.isCountBroken) put(DROPPED_FIELD, gap.count)
-        if (untold.hadNoRoom || untold.isCountBroken) put(NO_ROOM_FIELD, true)
+    // Without buildMap, whose class makes an object as it loads: a full heap with no room for that breaks it for good.
+    val fields = when {
+        gap == null || untold.isCountBroken -> mapOf(NO_ROOM_FIELD to true)
+        untold.hadNoRoom -> mapOf(DROPPED_FIELD to gap.count, NO_ROOM_FIELD to true)
+        else -> mapOf(DROPPED_FIELD to gap.count)
     }
     return internalEntry(LogLevel.WARN, message, fields)
 }
