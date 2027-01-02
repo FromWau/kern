@@ -231,9 +231,10 @@ class SinkRunnerTest {
         batch: Int = 1,
         gather: Duration = Duration.ZERO,
         host: SinkHost = HostRecorder(),
+        onFailure: SinkFailure = dropAtOnce,
     ) = SinkBooks(
         queue,
-        onFailure = dropAtOnce,
+        onFailure,
         batch,
         tellsGivenUp,
         sends = false,
@@ -274,6 +275,23 @@ class SinkRunnerTest {
 
         assertNull(books.healthNow.droppedBy)
         assertNull(books.healthNow.dropped)
+        assertTrue(books.healthNow.hadNoRoom)
+    }
+
+    @Test
+    fun `a batch whose worker died in it and that is kept for a retry leaves the number until it is lost`() {
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
+        val books = booksOf(queue, onFailure = retryLate)
+        val _ = queue.offer(testEntry("1"))
+        val write = assertIs<Todo.Write>(books.tell(Action.Ask))
+        assertTrue(books.transformed(write.call, write.call.batch.entries, lost = emptyList()))
+
+        val _ = books.endBrokenCall()
+        assertEquals(emptyMap(), books.healthNow.droppedBy)
+        assertFalse(books.healthNow.hadNoRoom)
+
+        val _ = books.close(within(Duration.ZERO))
+        assertNull(books.healthNow.droppedBy)
         assertTrue(books.healthNow.hadNoRoom)
     }
 
