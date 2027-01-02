@@ -74,6 +74,17 @@ internal class SinkBooks(
         losses.count(DropCause.CLOSED, atEnd, dropped.from, dropped.to)
     }
 
+    // Only to load these for the same reason: a log call, a flush, and the end of a removed sink that hangs need them.
+    @Suppress("unused")
+    private val loadedAhead: List<Any> = listOf(
+        Offered.Outcome.Queued,
+        Todo.Done,
+        FlushEnd.Settled,
+        Flushed.FullyWritten,
+        Action.DeadlinePassed,
+        SinkState.Done.Abandoned,
+    )
+
     private val publishedHealth = MutableStateFlow(SinkHealth())
     private val publishedState = MutableStateFlow<SinkState>(SinkState.Active)
 
