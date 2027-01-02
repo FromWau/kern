@@ -116,7 +116,7 @@ internal class RunnerUnderTest(
         gather = (sink as? SuspendingSink)?.gather ?: Duration.ZERO,
         host,
         scope,
-        dispatchers,
+        dispatchers = dispatchers,
     )
 
     val health: SinkHealth
@@ -145,17 +145,41 @@ internal val never: Duration = 3_600.seconds
 /** Shorter than any wait a test of a deadline makes, and long enough for a thread to get its turn. */
 internal val moment: Duration = 50.milliseconds
 
-/** How many entries this warning of the logger's stands for; null for any other entry. */
+/** How many entries this warning of the logger's stands for; null for one without a number and any other entry. */
 internal val LogEntry.warnsOf: Long?
     get() = if (tag == INTERNAL_TAG) fields[DROPPED_FIELD] as? Long else null
 
+/** Whether it is a warning of the logger's that says that log calls had no room. */
+internal val LogEntry.warnsOfNoRoom: Boolean
+    get() = tag == INTERNAL_TAG && fields[NO_ROOM_FIELD] == true
+
+private val LogEntry.isWarning: Boolean
+    get() = warnsOf != null || warnsOfNoRoom
+
 /** Without the warnings, which come at a moment of their own when entries are lost meanwhile. */
 internal val List<LogEntry>.logged: List<LogEntry>
-    get() = filter { it.warnsOf == null }
+    get() = filter { !it.isWarning }
 
-/** The messages, with a warning as the number of entries it stands for. */
+/** The messages, with a warning as the number of entries it stands for, and whether there may be more. */
 internal val List<LogEntry>.shown: List<String>
-    get() = map { entry -> entry.warnsOf?.let { "warning of $it" } ?: entry.message }
+    get() = map { entry ->
+        val count = entry.warnsOf
+        when {
+            !entry.isWarning -> entry.message
+            count == null -> "warning without a number"
+            entry.warnsOfNoRoom -> "warning of $count or more"
+            else -> "warning of $count"
+        }
+    }
+
+/**
+ * Whether every one of [logged] entries was written or is one of those this has as lost, and none is both, where
+ * [written] were written. Fewer are right only where this says that there may be more.
+ */
+internal fun SinkHealth.accountsFor(logged: Int, written: Int): Boolean {
+    val known = written + (dropped ?: 0L)
+    return known == logged.toLong() || hadNoRoom && known < logged
+}
 
 /** Why a sink of these tests rejects an entry. */
 internal data object NotTaken : ResultError

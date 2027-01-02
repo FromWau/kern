@@ -8,7 +8,8 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** How long the `close()` of a removed sink may take when it begins with the time of the removal over. */
-internal val LATE_CLOSE_GRACE: Duration = 1.seconds
+// As OVERDUE.
+internal inline val LATE_CLOSE_GRACE: Duration get() = 1.seconds
 
 /**
  * All that decides what happens to one sink next, replaced whole by [next] under the sink's lock. Every mark in it

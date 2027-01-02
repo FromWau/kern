@@ -114,12 +114,12 @@ class SinkRunnerSendTest {
     fun `a warning before a full batch goes alone`() = runTest {
         val remote = SendRecorder(batch = 2)
         val test = RunnerUnderTest(remote.sink)
-        test.runner.noRoom[0] += 1
+        raise(test.runner.noRoom, 0)
 
         test.log("1", "2")
         assertEquals(FlushEnd.Settled, test.flush())
 
-        assertEquals(listOf(listOf("warning of 1"), listOf("1", "2")), remote.sent.map { it.shown })
+        assertEquals(listOf(listOf("warning without a number"), listOf("1", "2")), remote.sent.map { it.shown })
     }
 
     @Test

@@ -2,7 +2,9 @@ package com.fromwau.kern.logger
 
 import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.Result
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.becomesTrue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
@@ -14,6 +16,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 class FlushStackOverflowJvmTest {
     // Whether one overflow meets the wrong place is chance, which so many programs hardly all have.
@@ -23,7 +26,7 @@ class FlushStackOverflowJvmTest {
             heap = "256m",
             limit = 60.seconds,
             withStandardError = false,
-        )
+        ).map { it?.withoutNoRoomWarnings() }
 
     @Test
     fun `the app and the logger go on after flushes on a full stack`() =
@@ -68,8 +71,11 @@ private fun runDeep(stack: Long, block: () -> Unit) {
 internal object FlushOverflowProgram {
     private const val OVERFLOWS = 3
 
-    /** What no longer works, or null. */
-    private fun broken(logger: Logger): String? {
+    private fun flushedWith(lost: Map<String, SinkError.Lost>): Result<Flushed, FlushError> =
+        if (lost.isEmpty()) Ok(Flushed.FullyWritten) else Err(FlushError.Lost(lost, emptyMap()))
+
+    /** What no longer works, or null. The sink [replaced] is the one that [logger] began with. */
+    private fun broken(logger: Logger, replaced: InstalledSink): String? {
         val started = CountDownLatch(200)
         val app = CoroutineScope(Dispatchers.IO)
         repeat(200) { val _ = app.launch { started.countDown() } }
@@ -78,23 +84,29 @@ internal object FlushOverflowProgram {
         logger.tag("app").i { "after" }
         val flushed = logger.flush()
         val installed = logger.sinks.value.single()
-        val dropped = installed.health.value.dropped
-        val lost = Err(FlushError.Lost(mapOf(installed.name to SinkError.Lost(dropped)), emptyMap()))
-        val isRight = flushed == if (dropped == 0L) Ok(Flushed.FullyWritten) else lost
-        return if (isRight && sink.messages.last() == "after") null else "a flush gives $flushed, $dropped dropped"
+        val health = installed.health.value
+        val error = SinkError.Lost(health.dropped, hadNoRoom = health.hadNoRoom)
+        val lost = if (error == SinkError.Lost(0)) emptyMap() else mapOf(installed.name to error)
+        // A log call may find the stack full before the replaced sink is closed, which then says so too.
+        val lostByBoth = lost + (replaced.name to SinkError.Lost(0, hadNoRoom = true))
+        val isRight = flushed == flushedWith(lost) || flushed == flushedWith(lostByBoth)
+        if (!isRight || sink.messages.last() != "after") return "a flush gives $flushed for $health"
+        val hasEnded = runBlocking { becomesTrue(5.seconds) { replaced.isDone } }
+        return if (hasEnded) null else "the replaced sink is ${replaced.state.value}"
     }
 
     @JvmStatic
     fun main(args: Array<String>) {
         val broken = (0 until OVERFLOWS).firstNotNullOfOrNull { round ->
             val logger = Logger()
+            val replaced = logger.sinks.value.single()
             logger.configure { LoggerConfig(listOf(ConfiguredSink(Recorder()))) }.assertSuccess()
             val end: () -> Unit = when (args.single()) {
                 "flush" -> ({ val _ = logger.flush(Duration.ZERO) })
                 else -> ({ val _ = logger.close(1.milliseconds) })
             }
             runDeep(200_000L + round * 97L) { val _ = fillThen(logger.tag("app"), end) }
-            broken(logger)?.let { "$it after overflow $round" }
+            broken(logger, replaced)?.let { "$it after overflow $round" }
         }
         println(broken ?: "fine")
         exitProcess(0)

@@ -87,6 +87,20 @@ Once the sink takes a write again after dropping entries, a warning in their pla
 
 The warning is logged at `WARN` with the tag `kern.logger`. It carries the count in its field `dropped`, a `Long`.
 
+When [the stack or the memory was full](full-memory.md#a-log-call), the sink may have lost more entries than the logger
+can count. The warning then has the field `no_room`, which is `true`, and one of these texts:
+
+```
+dropped 312 entries this sink did not take, logged between 2026-08-11T12:02:11.034Z and 2026-08-11T12:05:40.101Z, and may have lost more, as the stack or the memory was full dropped=312 no_room=true
+may have lost entries, as the stack or the memory was full no_room=true
+dropped entries this sink did not take, and cannot say how many, as the stack or the memory was full no_room=true
+```
+
+The number in the first is exact for what it counts. The second comes where nothing else was lost, and the third where
+the memory ran out in the middle of counting. Neither of those two has the field `dropped`.
+
+About every one of these warnings:
+
 - It reaches the sink that dropped the entries whatever that sink's level and `tags`, so a crash reporter at `ERROR`
   sees it too.
 - A sink gets at most one such warning a second. Drops in between add to the next warning's count.
@@ -105,24 +119,28 @@ Log.sinks.value.forEach { sink ->
         var known = 0L
         sink.health.collect { health ->
             val since = health.failingSince
+            val dropped = health.dropped
             if (since != null) {
                 showBanner("${sink.name} has failed since $since: ${health.lastError}")
-            } else if (health.dropped > known) {
-                showBanner("${sink.name} lost ${health.dropped - known} entries")
+            } else if (dropped == null) {
+                showBanner("${sink.name} lost entries, and nobody can say how many")
+            } else if (dropped > known) {
+                showBanner("${sink.name} lost ${dropped - known} entries")
             }
-            known = health.dropped
+            known = dropped ?: known
         }
     }
 }
 ```
 
 Look at `dropped` as well as `failingSince`: a sink that is only too slow drops entries from its full queue, and never
-fails.
+fails. `dropped` is null where the count itself [broke off on a full memory](full-memory.md#a-log-call).
 
 | field          | what it holds                                                                 |
 |----------------|-------------------------------------------------------------------------------|
-| `dropped`      | entries the sink never got, for any of the reasons below                      |
-| `droppedBy`    | the same count split by `DropCause`; a cause that lost none is not in it       |
+| `dropped`      | entries the sink never got, for any of the reasons below; null where nobody can say how many |
+| `droppedBy`    | the same count split by `DropCause`; a cause that lost none is not in it; null where `dropped` is |
+| `hadNoRoom`    | whether the sink may have lost more than that, as [the stack or the memory was full](full-memory.md) |
 | `failures`     | writes that failed, retries included, and closes that failed                  |
 | `failingSince` | when the current run of failures began; null once a write succeeds again      |
 | `lastError`    | the most recent `SinkError`, kept after the sink recovers                     |
@@ -139,14 +157,17 @@ An entry counts as `dropped` when one of these loses it. `droppedBy` says how ma
 | `FAILED`     | a `Drop` failure or its backoff; Node.js, when it [took a console line and then could not write it](shutdown.md#console-lines-on-nodejs) | `lastError` says why; `Retry` keeps the entries |
 | `REJECTED`   | a call the sink [rejected](your-own-sink.md#what-a-server-refuses)                     | other data |
 | `CLOSED`     | a close that ran out of time; a removed sink that was not done [in its time](sinks.md#removing-a-sink), or a log call that came to it too late | more time for the close |
-| `NO_ROOM`    | a log call that found [the stack or the memory full](full-memory.md)                   | more memory or stack |
 | `OTHER`      | the rare ones below                                                                    |            |
 
 ```kotlin
-val full = installed.health.value.droppedBy[DropCause.QUEUE_FULL] ?: 0
+val full = installed.health.value.droppedBy?.get(DropCause.QUEUE_FULL) ?: 0
 ```
 
 `onFailure` does not apply to a line Node.js could not write, so `Retry` does not send it again.
+
+`FAILED` also counts the entries of a call that was cut off, such as a send of a `SuspendingSink` that
+[took longer than its `timeout`](your-own-sink.md#a-sink-that-suspends) or that the coroutine library ended on a full
+memory. The server may have taken them all the same, which the logger cannot know.
 
 `OTHER` counts:
 
@@ -189,8 +210,10 @@ A `SinkError` is one of five cases:
 - `Rejected(error)` is a sink of your own saying that it will never accept the entries of that call, with your typed
   reason. No built-in sink returns it.
 - `TimedOut(pending)` is a close whose time ran out with `pending` entries not yet written.
-- `Lost(count, lastError)` comes from a flush or a close: the sink lost `count` entries since it was added. `lastError`
-  is what it failed with last, or null if it never failed.
+- `Lost(count, lastError, hadNoRoom)` comes from a flush or a close: the sink lost `count` entries since it was added,
+  or an unknown number where `count` is null. `lastError` is what it failed with last, or null if it never failed.
+  `hadNoRoom` says that it may have lost more, as [the stack or the memory was full](full-memory.md#a-log-call). `count`
+  is 0 where that is all there is to report.
 - `ClosedAlready` comes in the `CloseError` that `close()` on an `InstalledSink` returns, from the moment a `configure`
   removed its sink. `Log.close()` never reports it.
 
@@ -245,6 +268,12 @@ whole count, whatever was reported before, since no later `flush` or `close` tel
 kern.logger: sink "remote" was removed and closed: 3 entries lost in all
 ```
 
+Where the stack or the memory was full, the line says that there may be more:
+
+```
+kern.logger: sink "remote" was removed and closed: 3 entries lost in all, and maybe more, as the stack or the memory was full
+```
+
 For a sink that [hangs](your-own-sink.md#a-write-that-hangs) the line says that the logger let go of it. That one comes
 in any case, also with 0 entries lost.
 
@@ -271,14 +300,15 @@ Log.configure { config ->
 | `SinkTrouble` | a sink met an error and lost nothing, such as a file that could not roll | `sink`, `error` |
 | `Threw` | a message block, a field's `toString()` or a transform threw | `sink` or null, `throwable` |
 
-The `loss` of `EntriesLost` says why. `count` is a number of entries:
+The `loss` of `EntriesLost` says why. `count` is a number of entries. In `CloseTimedOut`, `Removed` and `Abandoned` it
+is null where a full memory [broke off the count](full-memory.md#a-log-call):
 
 | `LoggerReport.Loss` | Why |
 |---|---|
 | `QueueFull(capacity)` | the queue is full |
 | `CloseTimedOut(count)` | a close ran out of time |
-| `Removed(count)` | the sink was removed and is closed; `count` is all it lost since it was added |
-| `Abandoned(count)` | the sink was removed and the logger let go of it in a call that hangs, or had no memory or stack to call its `close()`; `count` as for `Removed` |
+| `Removed(count, hadNoRoom)` | the sink was removed and is closed; `count` is all it lost since it was added, and with `hadNoRoom` it may have lost more |
+| `Abandoned(count, hadNoRoom)` | the sink was removed and the logger let go of it in a call that hangs, or had no memory or stack to call its `close()`; `count` and `hadNoRoom` as for `Removed` |
 | `LostBySink(count)` | the sink lost entries it had taken, such as the lines of a deleted log file |
 | `NotWritten(error)` | Node.js took console lines and could not write them |
 

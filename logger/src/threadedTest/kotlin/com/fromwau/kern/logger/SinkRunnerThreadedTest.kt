@@ -245,7 +245,7 @@ class SinkRunnerThreadedTest {
         assertEquals(Ok(Unit), test.close())
 
         val written = sink.batches.flatten().logged
-        assertEquals((threads * each).toLong(), written.size + test.health.dropped)
+        assertEquals((threads * each).toLong(), written.size + test.health.dropped!!)
         val told = sink.batches.flatten().sumOf { it.warnsOf ?: 0 }
         assertEquals(test.health.dropped, told)
         repeat(threads) { thread ->
@@ -265,7 +265,7 @@ class SinkRunnerThreadedTest {
             loggers.joinAll()
 
             eventually { test.runner.isDead }
-            assertEquals(150, sink.entries.logged.size + test.health.dropped)
+            assertEquals(150, sink.entries.logged.size + test.health.dropped!!)
             assertEquals(1, sink.closes)
             assertEquals(0, sink.writesAfterClose)
         }

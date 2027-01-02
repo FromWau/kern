@@ -17,7 +17,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * How long a close still waits for a sink's own close once its time has run out, so an idle sink is closed cleanly
  * even by a close that waits for nothing.
  */
-internal val CLOSE_GRACE: Duration = 250.milliseconds
+// As OVERDUE.
+internal inline val CLOSE_GRACE: Duration get() = 250.milliseconds
 
 /** How a flush of one sink ended. */
 internal sealed interface FlushEnd {

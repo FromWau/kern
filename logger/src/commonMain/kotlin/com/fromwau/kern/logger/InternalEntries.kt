@@ -38,12 +38,40 @@ internal fun entries(count: Long): String = if (count == 1L) "1 entry" else "$co
 /** The field of a [gapEntry] that says how many entries it stands for. */
 internal const val DROPPED_FIELD = "dropped"
 
-/** The entry that stands where [gap]'s entries were dropped, written to the sink they were meant for. */
-internal fun gapEntry(gap: Gap) = internalEntry(
-    LogLevel.WARN,
-    "dropped ${entries(gap.count)} this sink did not take, logged ${gap.span()}",
-    fields = mapOf(DROPPED_FIELD to gap.count),
-)
+/** The field of a [gapEntry] that is true where there may be more of them than it says. */
+internal const val NO_ROOM_FIELD = "no_room"
+
+/** Why a sink may have lost more entries than the logger can count, for the end of a text. */
+internal const val WAS_FULL = "the stack or the memory was full"
+
+/**
+ * What a warning tells a sink of the entries it never got.
+ *
+ * @param counted those counted since the last one; null for none.
+ * @param hadNoRoom whether log calls that had no room may have lost it more.
+ * @param isCountBroken whether the number in [counted] may be wrong, and is not to be told.
+ */
+internal data class Untold(val counted: Gap?, val hadNoRoom: Boolean = false, val isCountBroken: Boolean = false)
+
+/** The entry that stands where the entries of [untold] were dropped, written to the sink they were meant for. */
+internal fun gapEntry(untold: Untold): LogEntry {
+    val gap = untold.counted
+    val dropped = if (gap == null) "" else "dropped ${entries(gap.count)} this sink did not take, logged ${gap.span()}"
+    val message = when {
+        untold.isCountBroken ->
+            "dropped entries this sink did not take, and cannot say how many, as $WAS_FULL"
+        gap == null -> "may have lost entries, as $WAS_FULL"
+        untold.hadNoRoom -> "$dropped, and may have lost more, as $WAS_FULL"
+        else -> dropped
+    }
+    // Without buildMap, whose class makes an object as it loads: a full heap with no room for that breaks it for good.
+    val fields = when {
+        gap == null || untold.isCountBroken -> mapOf(NO_ROOM_FIELD to true)
+        untold.hadNoRoom -> mapOf(DROPPED_FIELD to gap.count, NO_ROOM_FIELD to true)
+        else -> mapOf(DROPPED_FIELD to gap.count)
+    }
+    return internalEntry(LogLevel.WARN, message, fields)
+}
 
 // Not in Rendering.kt, whose formats would then load on the stack of the log call that reports a throw.
 /** The stack trace, or a placeholder when building it throws, reporting nothing. */

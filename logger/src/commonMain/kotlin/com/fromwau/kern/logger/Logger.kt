@@ -38,8 +38,8 @@ import kotlinx.coroutines.launch
  * with its stack trace, to standard error and to the other sinks: a sink's throw once until it writes again, a value's
  * once per field and kind of throw for each sink. [configure] is setup, and does not catch what its block throws.
  *
- * A log call that finds the stack or the memory full drops its entry and counts it for each sink that would have taken
- * it, as [DropCause.NO_ROOM]. The next write of such a sink begins with a warning saying how many it lost.
+ * A log call that finds the stack or the memory full drops its entry, and each sink that takes its level says so with
+ * [SinkHealth.hadNoRoom]. The next write of such a sink begins with a warning that it may have lost entries.
  *
  * ```kotlin
  * Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(StderrSink(format = LogFormat.JSON))) }
@@ -76,9 +76,9 @@ public class Logger {
             CoroutineExceptionHandler { context, thrown -> taskFailed(context, thrown) },
     )
 
-    /** One element: the [NoRoomCounts.cells] in force, for an entry that finds no room before more is known of it. */
+    /** At the place of each severity, that a log call at that level had no room, as [raise] marks it. */
     @JvmField
-    internal val noRoomInForce: Array<IntArray> = arrayOf(inForce.noRoom.cells)
+    internal val noRoomAt: IntArray = IntArray(Severity.OFF + 1)
 
     /** Each level at the place of its severity, for a log call with no room for a call to ask for either. */
     @JvmField
@@ -251,15 +251,9 @@ public class Logger {
         val change = RemovedSinks.Change(current, current.sinks.filter { it !in installed }, terms.retireTimeout)
         // Of no effect while current is in force.
         following.follow(current)
-        val noRoom = following.noRoom.cells
-        val replacedCounts = current.noRoom
-        installed.forEachIndexed { place, sink -> sink.runner.countIn(following.noRoom, place, replacedCounts) }
         lock.withLock {
             removedSinks.add(change)
-            // Plain fields from here on, as nothing may fail once one of them has changed.
             inForce = following
-            // After that, whose write has the counters seen whole by a log call that reads this without a lock.
-            noRoomInForce[0] = noRoom
         }
         orWithoutRoom(
             call = {
@@ -615,12 +609,9 @@ public class Logger {
      *   never throws. The entry is logged with `<message threw ...>` in its place.
      */
     public fun log(tag: String, level: LogLevel, message: () -> String) {
-        var owed: Owed? = null
         orWithoutRoom(
             call = {
-                val now = owedOrNull(level)
-                owed = now
-                if (now != null) {
+                if (mayTake(level)) {
                     val fields = emptyMap<String, Any?>()
                     buildAndSend(
                         tag,
@@ -632,11 +623,10 @@ public class Logger {
                         bound = null,
                         at = null,
                         message,
-                        owed = now,
                     )
                 }
             },
-            failed = { countOwed(owed, noRoomInForce[0], noRoomCell(severityIn(levels, level))) },
+            failed = { raise(noRoomAt, severityIn(levels, level)) },
         )
     }
 
@@ -674,12 +664,9 @@ public class Logger {
         at: Instant?,
         message: () -> String,
     ) {
-        var owed: Owed? = null
         orWithoutRoom(
             call = {
-                val now = owedOrNull(level)
-                owed = now
-                if (now != null) {
+                if (mayTake(level)) {
                     buildAndSend(
                         tag,
                         level,
@@ -690,11 +677,10 @@ public class Logger {
                         bound = null,
                         at,
                         message,
-                        owed = now,
                     )
                 }
             },
-            failed = { countOwed(owed, noRoomInForce[0], noRoomCell(severityIn(levels, level))) },
+            failed = { raise(noRoomAt, severityIn(levels, level)) },
         )
     }
 
@@ -704,24 +690,16 @@ public class Logger {
         level: LogLevel,
     ): Boolean = level != LogLevel.OFF && (isHolding || level.severity >= inForce.levelsOf(tag).lowest)
 
-    /**
-     * What a log call at [level] owes as it begins, where a sink may take that with some tag or it is held; null where
-     * it has nothing to log.
-     */
+    /** Whether a log call at [level] goes on, as a sink may take that with some tag or it is held. */
     // Apart from the rest, whose size would keep the JVM from inlining this check into a call no sink takes. After a
     // change here run the benchmark filteredCall of :logger-benchmark.
-    internal fun owedOrNull(level: LogLevel): Owed? {
-        if (level == LogLevel.OFF) return null
+    internal fun mayTake(level: LogLevel): Boolean =
         // In this order, as a hold ends after the config it waited for is in force.
-        val isHeld = isHolding
-        val current = inForce
-        if (!isHeld && level.severity < current.lowest) return null
-        return owedToAll(noRoomInForce[0])
-    }
+        level != LogLevel.OFF && (isHolding || level.severity >= inForce.lowest)
 
     /**
      * Builds the entry and sends it, where a sink takes [level] for [tag] or it is held. Throws where it could not go
-     * on for want of stack or memory; the function the app calls then counts what is still [owed], with [countOwed].
+     * on for want of stack or memory; the function the app calls then marks that in [noRoomAt].
      * Without [copyFields] nothing changes [fields] any more, so the entry takes the map as it is, after [bound]'s.
      */
     internal fun buildAndSend(
@@ -734,9 +712,8 @@ public class Logger {
         bound: BoundFields?,
         at: Instant?,
         message: () -> String,
-        owed: Owed,
     ) {
-        // Here, as V8 inlines owedOrNull into the app's call, to which this look at the tag would give a larger frame.
+        // Here, as V8 inlines mayTake into the app's call, to which this look at the tag would give a larger frame.
         if (!isHolding && level.severity < inForce.levelsOf(tag).lowest) return
         val writer = currentWriter
         val time = at ?: now()
@@ -761,8 +738,8 @@ public class Logger {
         var waits: WaitsForRoom? = null
         reports.forEach { report -> waits = holdOrOffer(report, waits, writer) }
         val entry = LogEntry(time, tag, level, text, kept.withTextKeys(), throwable, error)
-        waits = holdOrOffer(entry, waits, writer, owed)
-        // The entry is in line, so that this must not count it.
+        waits = holdOrOffer(entry, waits, writer)
+        // The entry is in line, so that this must not say that there was no room for it.
         val _ = orWithoutRoom(call = { waits?.await() }, failed = {})
     }
 
@@ -830,29 +807,27 @@ public class Logger {
         entry: LogEntry,
         waits: WaitsForRoom?,
         writer: InstalledSink?,
-        owed: Owed = owedToAll(noRoomInForce[0]),
     ): WaitsForRoom? {
-        if (isHolding && hold(entry, writer, owed[1])) return waits
+        if (isHolding && hold(entry, writer)) return waits
         if (behind.isAny) settle()
-        return offer(entry, waits, writer, owed)
+        return offer(entry, waits, writer)
     }
 
     /**
      * Offers [entry] to every sink that takes it except [writer], whose write logged it. Returns the full queues it now
      * waits for, with those in [waits]; null for none. The caller waits once it has offered everything, so no sink is
-     * held up by another's full queue. Where there is no room to go on, counts the entry for the sinks still without
-     * it, or throws where it was offered to none yet. Where it is ended itself, [owed] says which those are.
+     * held up by another's full queue. Where there is no room to go on, marks that in [noRoomAt], or throws where no
+     * sink has the entry yet.
      */
     private fun offer(
         entry: LogEntry,
         waits: WaitsForRoom?,
         writer: InstalledSink?,
-        owed: Owed = owedToAll(noRoomInForce[0]),
         mayWait: Boolean = true,
     ): WaitsForRoom? {
         var all = waits
         var asked: SinkRunner? = null
-        val at = owed[1]
+        var hasOffered = false
         val severity = entry.level.severity
         orWithoutRoom(
             call = {
@@ -862,20 +837,18 @@ public class Logger {
                     try {
                         // A config change in between replaced the list this call joined, and may already have ended it.
                         if (inForce !== current) continue
-                        owed[0] = current.noRoom.cells
-                        current.forEachTaking(severity, current.levelsOf(entry.tag)) { index, sink ->
+                        current.forEachTaking(severity, current.levelsOf(entry.tag)) { sink ->
                             if (sink !== writer) {
                                 val isBehindOwn = all?.isWaitingFor(sink.runner) == true
-                                at[1] = noRoomCell(severity, first = index + 1)
                                 asked = sink.runner
-                                val waiting = sink.runner.offer(entry, isBehindOwn, mayWait, at)
+                                val waiting = sink.runner.offer(entry, isBehindOwn, mayWait)
+                                hasOffered = true
                                 asked = null
                                 if (waiting != null) {
                                     all = (all ?: WaitsForRoom()).also { it.add(sink.runner, waiting) }
                                 }
                             }
                         }
-                        at[0] = OWED_TO_NONE
                         return all
                     } finally {
                         orWithoutRoom(call = { current.exit() }, failed = { behind.isAny = true })
@@ -885,26 +858,20 @@ public class Logger {
             failed = { thrown ->
                 val runner = asked
                 if (runner != null) orWithoutRoom(call = { runner.wakeBrokeOff() }, failed = {})
-                val missed = at[0]
-                if (missed == OWED_TO_ALL) throw thrown
-                at[0] = OWED_TO_NONE
-                if (missed != OWED_TO_NONE) countNoRoom(owed[0], missed)
+                if (!hasOffered) throw thrown
+                raise(noRoomAt, severity)
             },
         )
         return all
     }
 
     /** Holds [entry] for every sink but [writer], which logged it, unless the hold ended meanwhile. */
-    internal fun hold(
-        entry: LogEntry,
-        writer: InstalledSink?,
-        at: IntArray = intArrayOf(OWED_TO_ALL, OWED_TO_NONE),
-    ): Boolean {
+    internal fun hold(entry: LogEntry, writer: InstalledSink?): Boolean {
         val hasDropped = lock.withLock {
             if (!isHolding) return false
-            held.add(entry, writer, at)
+            held.add(entry, writer)
         }
-        // It is held, so that this must not count it. The end of the hold shows what this had no room for.
+        // It is held, so that this must not say that there was no room for it. The end of the hold shows what gave way.
         if (hasDropped) orWithoutRoom(call = { held.showDropped() }, failed = {})
         return true
     }

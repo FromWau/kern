@@ -602,13 +602,21 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       still counts, and the queue settles it in the step that takes the entry. Three new tests in `DroppedFrameJvmTest`
       end a chosen method and failed every time before. Designs and reviews: `~/.cache/kern-l1/l5/` (local). In CI of `d928ebf1` it failed all three JVM jobs (Linux, newest JDK,
       Windows) and nothing else did there.
-    - [ ] **L5 decided again: C** (2027-01-01, the owner: "either the count is correct or not, an approx count is not
+    - [x] **L5 decided again: C** (2027-01-01, the owner: "either the count is correct or not, an approx count is not
       useful"). It replaces B, and L1's "one too high". Entries lost because the stack or the memory is full are not
       counted: the sink reports only that lines were lost for that reason. Entries dropped by a full queue keep their
       exact count; where a full stack or heap may have broken that count, the report gives no number. As before: the
       line is dropped, the next one with room works, the logger never hangs, its worker survives. The recovery code for
       exact counts goes. First a list of what can be deleted, for the owner to see, then the code. Other loggers, read
       in source: none counts these losses exactly; Log4j2 has one catch (`AbstractLogger.tryLogMessage`) and goes on.
+      **L7 decided: A** (2027-01-02, the owner saw the list): the exact number of a full queue stays, with the note "and
+      may have lost more, as the stack or the memory was full" (`no_room=true`), for the sinks that take the lost
+      line's level. A note can come though the sink lost nothing. No number only where the counting itself broke. The
+      rest as the plan picks: a broken count stays unknown until the sink is removed, `count` and `dropped` are
+      nullable, a held line may be written twice as in L4, a sink's own failed `write` counts as `FAILED`, and
+      `TimedOut(pending)` keeps its number. Plan: `~/.cache/kern-l1/l5/l5-c-plan.md` (local). Built on branch `l5-c`
+      (2027-01-02). Nothing of it was compiled or run as this was written, and the table of calls in
+      `logger/docs/full-memory.md` still has the numbers of the build before.
     - [x] **L6, decided by the owner (2027-01-01): every feature stays, the bugs get fixed.** No smaller logger, no move
       to Kermit. Four independent reads came before it: kern is ahead for native command line tools, Kermit for phone
       apps, Logback for JVM services.
@@ -646,7 +654,8 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       - [x] The oldest entry left its line ahead of `waiting` and the count (`DroppedQueueFrameJvmTest`).
       - [x] `drain`: the count is written in the step that empties the queue. Found by reading, never reproduced.
       - [x] A break between `leave` and `unpark`: a waiting call looks for itself once a second (seen failing before).
-      - [ ] `takeDropped` has the hole `drain` had; goes with L5 C.
+      - [x] `takeDropped` has the hole `drain` had: a break there makes the count null now, as one in `drain` does
+        (`EntryQueueTest`).
     - [x] `NoRoom*JsTest` in Chromium: 21 to 30 calls refused, at most 20 allowed, 12 to 18 before. V8 inlined the look at
       the tag's level into `log.i`, whose frame grew from 640 to 904 bytes. It is in `buildAndSend` now.
     - [x] `FullStackHostNodeTest` on Node: the test waited 20 ms, while tasks that other tests had left in the shared

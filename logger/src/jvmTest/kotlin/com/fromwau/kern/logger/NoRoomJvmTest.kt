@@ -56,16 +56,12 @@ internal class Overflows {
 }
 
 /**
- * Logs from a full stack and prints whether every entry is written or counted, and told of by all that should. Two of
- * the sinks take the entry, the second of them only for its tag.
+ * Logs once to each of many loggers from a full stack and prints whether every entry is written, or noted as maybe lost
+ * and told of by all that should. Two of the sinks take the entry, the second of them only for its tag.
  */
 internal object NoRoomProgram {
-    // Fields, as the calls that count them have no room for one.
-    @JvmField
-    var tries = 0
-
-    @JvmField
-    val overflows = Overflows()
+    private const val ROUNDS = 6
+    private const val LOGGERS = 150
 
     private val configs = mapOf(
         "by level" to SinkConfig(),
@@ -74,60 +70,86 @@ internal object NoRoomProgram {
         "too severe for any tag" to SinkConfig(LogLevel.ERROR, tags = mapOf("app" to LogLevel.WARN)),
     )
 
-    @JvmField
-    val logger = Logger().also { logger ->
-        logger.configure {
-            LoggerConfig(configs.map { (key, value) -> ConfiguredSink(Recorder(key, capacity = 1_000_000), value) })
-        }.assertSuccess()
-    }
+    private class Target {
+        private val logger = Logger().also { logger ->
+            logger.configure { LoggerConfig(configs.map { (key, value) -> ConfiguredSink(Recorder(key), value) }) }
+                .assertSuccess()
+        }
 
-    @JvmField
-    val tagged = logger.tag("app")
+        // Fields, as the calls that read them have no room for one.
+        @JvmField
+        val log = logger.tag("app")
 
-    @JvmField
-    val message: () -> String = { "deep" }
+        /** Whether the call had no room to begin, of which there was no log call. */
+        @JvmField
+        var hasThrown = false
 
-    @JvmStatic
-    fun main(args: Array<String>) {
-        repeat(3) { tagged.i { "loads the rest" } }
-        val _ = logger.flush()
-        repeat(20) {
-            onFullStack(innermost = 200) {
-                try {
-                    tries++
-                    tagged.i(message = message)
-                } catch (e: StackOverflowError) {
-                    overflows.all[overflows.count++] = e
-                }
+        val hasNoted: Boolean
+            get() = logger.sinks.value.any { it.health.value.hadNoRoom }
+
+        fun wrong(): List<String> {
+            log.i { "after" }
+            val lost = (logger.flush(5.seconds).errorOrNull() as? FlushError.Lost)?.lost.orEmpty()
+            val closed = (logger.close(5.seconds).errorOrNull() as? CloseError.Failed)?.errors.orEmpty()
+            return logger.sinks.value.mapNotNull { installed ->
+                wrongOf(installed, lost[installed.name], closed[installed.name].orEmpty())
+                    ?.let { "${installed.name}: $it, thrown: $hasThrown" }
             }
         }
-        tagged.i { "after" }
-        val lost = (logger.flush().errorOrNull() as? FlushError.Lost)?.lost
-        val closed = (logger.close().errorOrNull() as? CloseError.Failed)?.errors
 
-        // The calls that had no room to begin, of which there was no log call.
-        val thrown = overflows.count
-        val wrong = logger.sinks.value.mapNotNull { installed ->
-            val sink = installed.sink as Recorder
-            val written = sink.messages.count { it == "deep" }
-            val noRoom = installed.health.value.droppedBy[DropCause.NO_ROOM] ?: 0
-            val told = sink.entries.sumOf { it.warnsOf ?: 0 }
-            val answered = listOf(lost?.get(installed.name)?.count, closed?.get(installed.name)?.single())
-            when {
+        private fun wrongOf(installed: InstalledSink, lost: SinkError.Lost?, closed: List<SinkError>): String? {
+            val entries = (installed.sink as Recorder).entries
+            val health = installed.health.value
+            val written = entries.count { it.message == "deep" }
+            val answer = SinkError.Lost(0, hadNoRoom = true).takeIf { health.hadNoRoom }
+            return when {
                 installed.name.startsWith("too severe") ->
-                    if (sink.entries.isEmpty() && noRoom == 0L) null else "$installed got one it does not take"
-                noRoom == 0L -> "nothing had no room"
-                written + noRoom != (tries - thrown).toLong() ->
-                    "$tries tried, $thrown thrown, $written written, $noRoom"
-                told != noRoom -> "told of $told instead of $noRoom"
-                answered != listOf<Any?>(noRoom, SinkError.Lost(noRoom)) -> "answered $answered instead of $noRoom"
-                "after" !in sink.messages -> "silent after it"
+                    "got or misses one it does not take: $health"
+                        .takeIf { entries.isNotEmpty() || health != SinkHealth() }
+                written > 1 -> "written $written times"
+                written == 0 && !hasThrown && !health.hadNoRoom -> "nothing said of a lost entry"
+                health != SinkHealth(hadNoRoom = health.hadNoRoom) -> "$health"
+                entries.any { it.warnsOfNoRoom } != health.hadNoRoom -> "$health, yet warned: ${!health.hadNoRoom}"
+                lost != answer || closed != listOfNotNull(answer) -> "answered $lost and $closed instead of $answer"
+                entries.none { it.message == "after" } -> "silent after it"
                 else -> null
             }
         }
+    }
+
+    private val message: () -> String = { "deep" }
+
+    @JvmField
+    var next = 0
+
+    @JvmField
+    val overflows = Overflows()
+
+    @JvmStatic
+    fun main(args: Array<String>) {
+        // Loads the rest.
+        val _ = Target().apply { log.i(message = message) }.wrong()
+        var noted = 0
+        val wrong = List(ROUNDS) {
+            next = 0
+            val targets = Array(LOGGERS) { Target() }
+            onFullStack(innermost = LOGGERS) {
+                if (next == LOGGERS) return@onFullStack
+                val target = targets[next++]
+                try {
+                    target.log.i(message = message)
+                } catch (e: StackOverflowError) {
+                    target.hasThrown = true
+                    overflows.all[overflows.count++] = e
+                }
+            }
+            noted += targets.count { it.hasNoted }
+            targets.flatMap { it.wrong() }
+        }.flatten()
         val leak = overflows.leak()
-        val isBounded = thrown < tries / 10
-        println(if (wrong.isEmpty() && leak == null && isBounded) "fine" else "$wrong, $leak, $thrown of $tries thrown")
+        val isBounded = overflows.count < ROUNDS * LOGGERS / 10
+        val isFine = wrong.isEmpty() && noted > 0 && leak == null && isBounded
+        println(if (isFine) "fine" else "${wrong.take(5)}, $noted noted, $leak, ${overflows.count} thrown")
         exitProcess(0)
     }
 }
@@ -176,13 +198,12 @@ internal object SeveralNoRoomProgram {
 
         val logged = callers.sumOf { it.tries - it.overflows.count }
         val written = sink.messages.filter { it.startsWith("deep") }
-        val noRoom = logger.sinks.value.single().health.value.droppedBy[DropCause.NO_ROOM] ?: 0
+        val health = logger.sinks.value.single().health.value
         val leak = callers.firstNotNullOfOrNull { it.overflows.leak() }
         val wrong = when {
-            noRoom == 0L -> "nothing had no room"
+            !health.hadNoRoom -> "nothing had no room"
             written.toSet().size < written.size -> "one went out twice"
-            // No more than that, as two threads that count at the same moment may count as one.
-            written.size + noRoom > logged -> "${written.size} written and $noRoom without room of $logged"
+            !health.accountsFor(logged, written.size) -> "${written.size} written of $logged: $health"
             "after" !in sink.messages -> "silent after it"
             else -> leak
         }
@@ -341,7 +362,7 @@ internal object EarlyAnswerProgram {
     }
 }
 
-/** Logs, or ends a hold, from a full stack while entries are held, and prints what counts other than once. */
+/** Logs, or ends a hold, from a full stack while entries are held, and prints what is neither there once nor lost. */
 internal object HeldNoRoomProgram {
     private const val HELD = 3
     private const val LOGGERS = 150
@@ -362,10 +383,12 @@ internal object HeldNoRoomProgram {
             repeat(HELD) { log.i(message = message) }
         }
 
-        /** How many entries are written and how many counted as dropped, once there is room. */
-        fun ends(): Pair<Int, Long> {
+        /** What is wrong once there is room, where [logged] entries were logged; null for nothing. */
+        fun wrong(logged: Int): String? {
             val _ = logger.flush(5.seconds)
-            return sink.messages.count { it == "held" } to logger.sinks.value.single().health.value.dropped
+            val written = sink.messages.count { it == "held" }
+            val health = logger.sinks.value.single().health.value
+            return "$written written of $logged: $health".takeUnless { health.accountsFor(logged, written) }
         }
     }
 
@@ -382,8 +405,7 @@ internal object HeldNoRoomProgram {
         next = 0
         val all = Array(LOGGERS) { Holding() }
         onFullStack(innermost = LOGGERS) { if (next < LOGGERS) end(all[next++].logger) }
-        return all.map { it.ends() }.firstOrNull { it.first + it.second != HELD.toLong() }
-            ?.let { "$it of $HELD" }
+        return all.firstNotNullOfOrNull { it.wrong(HELD) }
     }
 
     /** Has each call log to one logger that holds. */
@@ -400,8 +422,7 @@ internal object HeldNoRoomProgram {
             }
         }
         val logged = HELD + next - overflows.count
-        val ends = holding.ends()
-        return if (ends.first + ends.second == logged.toLong()) overflows.leak() else "$ends of $logged"
+        return holding.wrong(logged) ?: overflows.leak()
     }
 
     @JvmStatic
@@ -573,7 +594,7 @@ internal object FirstUseNoRoomProgram {
     }
 }
 
-/** What a full stack costs: the entry of a log call, counted, or the answer of a flush or close. */
+/** What a full stack costs: the entry of a log call, which its sinks say, or the answer of a flush or close. */
 class NoRoomJvmTest {
     private fun assertFine(vararg program: String) {
         val outputs =
@@ -583,7 +604,7 @@ class NoRoomJvmTest {
     }
 
     @Test
-    fun `every entry logged on a full stack is written or counted and told of`() =
+    fun `every entry logged on a full stack is written or noted as lost and told of`() =
         assertFine(NoRoomProgram::class.java.name)
 
     @Test
@@ -611,15 +632,15 @@ class NoRoomJvmTest {
     }
 
     @Test
-    fun `an entry of a hold counts once however little stack its log call found`() =
+    fun `an entry of a hold is written once or noted as lost however little stack its log call found`() =
         assertFine(HeldNoRoomProgram::class.java.name, "log")
 
     @Test
-    fun `an entry of a hold counts once however little stack the flush that ends it found`() =
+    fun `an entry of a hold is written once or noted as lost however little stack the flush that ends it found`() =
         assertFine(HeldNoRoomProgram::class.java.name, "flush")
 
     @Test
-    fun `an entry of a hold counts once however little stack the close that ends it found`() =
+    fun `an entry of a hold is written once or noted as lost however little stack the close that ends it found`() =
         assertFine(HeldNoRoomProgram::class.java.name, "close")
 
     @Test

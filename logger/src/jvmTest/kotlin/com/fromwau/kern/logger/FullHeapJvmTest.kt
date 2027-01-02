@@ -98,7 +98,7 @@ internal object FullHeapProgram {
     }
 }
 
-/** Logs from one thread on a full heap and prints whether every entry is written or counted. */
+/** Logs from one thread on a full heap and prints whether each is written, or its sink says that it lost some. */
 internal object FullHeapCountProgram {
     private const val MILLIS = 3_000L
 
@@ -165,7 +165,7 @@ internal object FullHeapCountProgram {
         val _ = Log.flush(5.seconds)
         val _ = Log.flush(5.seconds)
         val health = Log.sinks.value.single().health.value
-        val isFine = written + health.dropped == tries && health.dropped > 0 && thrown == null
+        val isFine = health.accountsFor(tries.toInt(), written.toInt()) && health != SinkHealth() && thrown == null
         println(if (isFine) "fine" else "$tries tried, $written written, $health, threw $throws $thrown")
         exitProcess(0)
     }
@@ -173,7 +173,7 @@ internal object FullHeapCountProgram {
 
 class FullHeapJvmTest {
     @Test
-    fun `every entry logged on a full heap is written or counted`() {
+    fun `every entry logged on a full heap is written or its sink says that it lost some`() {
         val programs = List(PROCESSES) { listOf(FullHeapCountProgram::class.java.name) }
 
         val ends = outputsOf(programs, heap = "64m", limit = 60.seconds).map { output ->

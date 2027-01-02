@@ -63,18 +63,22 @@ public sealed interface LoggerReport {
         /** Its queue of [capacity] entries is full. [SinkHealth.dropped] counts how many it lost. */
         public data class QueueFull(val capacity: Int) : Loss
 
-        /** A close ran out of time with [count] entries still queued. */
-        public data class CloseTimedOut(val count: Long) : Loss
+        /** A close ran out of time with [count] entries still queued; null where nobody can say how many. */
+        public data class CloseTimedOut(val count: Long?) : Loss
 
         /**
          * The sink was removed and a call into it does not return, or its close could not be called for want of memory
          * or stack, so the logger let go of it. It lost [count] entries in all while it was the logger's, those it
-         * still held included.
+         * still held included; null where nobody can say how many. Where it [hadNoRoom] it may have lost more, as
+         * [SinkHealth.hadNoRoom] tells.
          */
-        public data class Abandoned(val count: Long) : Loss
+        public data class Abandoned(val count: Long?, val hadNoRoom: Boolean = false) : Loss
 
-        /** The sink was removed and is closed now, and lost [count] entries in all while it was the logger's. */
-        public data class Removed(val count: Long) : Loss
+        /**
+         * The sink was removed and is closed now, and lost [count] entries in all while it was the logger's; null where
+         * nobody can say how many. Where it [hadNoRoom] it may have lost more, as [SinkHealth.hadNoRoom] tells.
+         */
+        public data class Removed(val count: Long?, val hadNoRoom: Boolean = false) : Loss
 
         /** The sink lost [count] entries it had taken, such as the lines of a log file that was deleted. */
         public data class LostBySink(val count: Long) : Loss

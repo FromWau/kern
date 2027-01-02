@@ -13,6 +13,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.jvm.JvmField
 import kotlin.random.Random
 import kotlin.time.ComparableTimeMark
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
@@ -38,11 +39,12 @@ internal const val MAX_THROW_REPORTS = 64
 /** What of a sink threw, each with reports of its own, so that no other's many throws keep one unsaid. */
 internal enum class ThrowSource { RENDERING, TRANSFORM, TRANSFORMED_FIELDS, GIVEN_UP }
 
-/** The entry written to stand for [gap]. */
-internal class GapEntry(val gap: Gap, val entry: LogEntry)
+/** The entry written to tell of [untold]. */
+internal class GapEntry(val untold: Untold, val entry: LogEntry)
 
 /** How often a warning about dropped entries goes into a sink at most, but for the one before a close. */
-private val WARNING_INTERVAL = 1.seconds
+// As OVERDUE.
+private inline val WARNING_INTERVAL: Duration get() = 1.seconds
 
 /**
  * Makes the calls of one sink's worker into the sink and its transform, one at a time, and catches all they throw. Each
@@ -151,7 +153,10 @@ internal class SinkCalls(
         Step.Hand(call, call.batch.entries) { error -> returned(call, error) }
 
     private fun returned(call: Call.Write, error: SinkError?): Step =
-        Step.Report(Action.Returned(call, resultOf(error), spread = Random.nextDouble()))
+        Step.Report(Action.Returned(call, resultOf(error), spread = spread()))
+
+    /** A random number, or 0 where a full stack or heap broke those of the platform for good. */
+    private fun spread(): Double = orWithoutRoom(call = { Random.nextDouble() }, failed = { 0.0 })
 
     /** Whether a warning before [count] entries takes a call of its own. */
     private fun goesAlone(count: Int): Boolean = when {
@@ -195,14 +200,22 @@ internal class SinkCalls(
         }
     }
 
-    private fun warning(call: Call): GapEntry? = books.toTell(call)?.let { GapEntry(it, gapEntry(it)) }
+    /** The warning that is due; null for none, or for one that cannot be made, of which a later one tells. */
+    private fun warning(call: Call): GapEntry? = try {
+        books.toTell(call)?.let { GapEntry(it, gapEntry(it)) }
+    } catch (e: Throwable) {
+        // A close without room is made again. Anything else goes on without the warning, as a class that a full heap
+        // broke for good would otherwise keep every later entry out of the sink.
+        if (call is Call.Close && e.isNoRoom) throw e
+        null
+    }
 
     /** Notes how a call with [warning] in it ended. One that did not go in is made anew for a later call. */
     private fun warned(warning: GapEntry, error: SinkError?) {
         val isRejected = error is SinkError.Rejected && error.entries?.let(warning.entry::isIn) != false
         if (error == null || error is SinkError.Rejected) warnedAt = TimeSource.Monotonic.markNow()
         if (error == null || error is SinkError.Rejected && !isRejected) {
-            books.told(warning.gap)
+            books.told(warning.untold)
         } else if (isRejected) {
             tellGivenUp(listOf(warning.entry))
         }

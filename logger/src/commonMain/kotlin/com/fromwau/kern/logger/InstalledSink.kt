@@ -24,7 +24,8 @@ import kotlinx.coroutines.flow.update
  * How much longer than its own timeout a call of a removed [SuspendingSink] may run: its cancelling must come first, on
  * a slow machine too.
  */
-private val CANCEL_GRACE: Duration = 1.seconds
+// As OVERDUE.
+private inline val CANCEL_GRACE: Duration get() = 1.seconds
 
 /**
  * A [LogSink] in a [Logger]'s config, as [Logger.sinks] lists it: the settings it has there, its health, and
@@ -51,7 +52,19 @@ public class InstalledSink internal constructor(
     /** Does all the work. */
     @JvmField
     internal val runner: SinkRunner =
-        SinkRunner(configured, name, onFailure, capacity, drop, batch, gather, Host(), scope, terms.dispatchers)
+        SinkRunner(
+            configured,
+            name,
+            onFailure,
+            capacity,
+            drop,
+            batch,
+            gather,
+            Host(),
+            scope,
+            owner.noRoomAt,
+            terms.dispatchers,
+        )
 
     // Not asked of the runner, which hears of a removal only once no log call under way sends to the sink any more.
     private val isRemoved = AtomicBoolean(false)
@@ -175,7 +188,8 @@ public class InstalledSink internal constructor(
     /** All this sink lost so far; null for nothing. */
     internal fun loss(): SinkError.Lost? {
         val health = runner.healthNow
-        return if (health.dropped == 0L) null else SinkError.Lost(health.dropped, health.lastError)
+        if (health.dropped == 0L && !health.hadNoRoom) return null
+        return SinkError.Lost(health.dropped, health.lastError, health.hadNoRoom)
     }
 
     /** Has [config] show the settings the runner has now. */

@@ -231,15 +231,16 @@ class SinkRunnerTest {
         batch: Int = 1,
         gather: Duration = Duration.ZERO,
         host: SinkHost = HostRecorder(),
+        onFailure: SinkFailure = dropAtOnce,
     ) = SinkBooks(
         queue,
-        onFailure = dropAtOnce,
+        onFailure,
         batch,
         tellsGivenUp,
         sends = false,
         gather,
         host,
-        NoRoomOfSink(IntArray(1)),
+        NoRoomMarks(IntArray(Severity.OFF + 1), IntArray(1), Severity.VERBOSE),
     )
 
     /** What is kept of an entry that a sink failed on, for whoever tells the sink. */
@@ -260,6 +261,54 @@ class SinkRunnerTest {
     fun `a lost entry is kept only for a sink that is told of it`() {
         assertEquals(listOf("1"), keptOfAFailedWrite(tellsGivenUp = true).shown)
         assertEquals(emptyList(), keptOfAFailedWrite(tellsGivenUp = false))
+    }
+
+    @Test
+    fun `a batch whose worker died before it noted the answer of the sink has no number`() {
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
+        val books = booksOf(queue)
+        val _ = queue.offer(testEntry("1"))
+        val write = assertIs<Todo.Write>(books.tell(Action.Ask))
+        assertTrue(books.transformed(write.call, write.call.batch.entries, lost = emptyList()))
+
+        val _ = books.endBrokenCall()
+
+        assertNull(books.healthNow.droppedBy)
+        assertNull(books.healthNow.dropped)
+        assertTrue(books.healthNow.hadNoRoom)
+    }
+
+    @Test
+    fun `a batch whose worker died in it and that is kept for a retry leaves the number until it is lost`() {
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
+        val books = booksOf(queue, onFailure = retryLate)
+        val _ = queue.offer(testEntry("1"))
+        val write = assertIs<Todo.Write>(books.tell(Action.Ask))
+        assertTrue(books.transformed(write.call, write.call.batch.entries, lost = emptyList()))
+
+        val _ = books.endBrokenCall()
+        assertEquals(emptyMap(), books.healthNow.droppedBy)
+        assertFalse(books.healthNow.hadNoRoom)
+
+        val _ = books.close(within(Duration.ZERO))
+        assertNull(books.healthNow.droppedBy)
+        assertTrue(books.healthNow.hadNoRoom)
+    }
+
+    @Test
+    fun `a batch whose worker died in it has no number where the sink was let go of before that was noted`() {
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
+        val books = booksOf(queue)
+        val _ = queue.offer(testEntry("1"))
+        val write = assertIs<Todo.Write>(books.tell(Action.Ask))
+        assertTrue(books.transformed(write.call, write.call.batch.entries, lost = emptyList()))
+        books.remove(within(Duration.ZERO))
+        assertEquals(mapOf(DropCause.CLOSED to 1L), books.healthNow.droppedBy)
+
+        val _ = books.endBrokenCall()
+
+        assertNull(books.healthNow.droppedBy)
+        assertTrue(books.healthNow.hadNoRoom)
     }
 
     @Test
@@ -450,38 +499,21 @@ class SinkRunnerTest {
     }
 
     @Test
-    fun `log calls without room are counted and told of in the next write`() = runTest {
+    fun `a log call without room is noted and told of in the next write`() = runTest {
         val sink = Recorder()
         val test = RunnerUnderTest(sink)
-        test.runner.noRoom[0] += 3
+        raise(test.runner.noRoom, 0)
 
-        assertEquals(mapOf(DropCause.NO_ROOM to 3L), test.runner.healthNow.droppedBy)
-        assertEquals(mapOf(DropCause.NO_ROOM to 3L), test.health.droppedBy)
+        assertEquals(SinkHealth(hadNoRoom = true), test.runner.healthNow)
+        assertEquals(SinkHealth(hadNoRoom = true), test.health)
         test.log("1")
         val _ = test.flush()
 
-        assertEquals(listOf("warning of 3", "1"), sink.entries.shown)
-        assertEquals(mapOf(DropCause.NO_ROOM to 3L), test.health.droppedBy)
-    }
-
-    @Test
-    fun `a count of log calls without room that goes back takes nothing back`() = runTest {
-        val sink = Recorder()
-        val test = RunnerUnderTest(sink)
-        test.runner.noRoom[0] = 7
-        assertEquals(mapOf(DropCause.NO_ROOM to 7L), test.health.droppedBy)
-
-        // As from a thread that was stopped between its read and its write.
-        test.runner.noRoom[0] = 6
-
-        assertEquals(mapOf(DropCause.NO_ROOM to 7L), test.health.droppedBy)
-        test.log("1")
-        val _ = test.flush()
+        assertEquals(listOf("warning without a number", "1"), sink.entries.shown)
+        // Back to an older number, as from a thread that was stopped between its read and its write.
+        test.runner.noRoom[0] = 0
         assertEquals(Ok(Unit), test.close())
-        assertEquals(listOf("warning of 7", "1"), sink.entries.shown)
-
-        test.runner.noRoom[0] = 8
-        assertEquals(mapOf(DropCause.NO_ROOM to 9L), test.health.droppedBy)
+        assertEquals(listOf("warning without a number", "1", "warning without a number"), sink.entries.shown)
     }
 
     @Test
@@ -502,17 +534,17 @@ class SinkRunnerTest {
     fun `a line lost after its write counts and a warning lost so is told again`() = runTest {
         val sink = Recorder()
         val test = RunnerUnderTest(sink)
-        test.runner.noRoom[0] += 1
+        raise(test.runner.noRoom, 0)
         test.log("1")
         val _ = test.flush()
-        assertEquals(listOf("warning of 1", "1"), sink.entries.shown)
+        assertEquals(listOf("warning without a number", "1"), sink.entries.shown)
 
         sink.entries.forEach { test.runner.lostAfterWrite(it, refused) }
-        assertEquals(mapOf(DropCause.FAILED to 1L, DropCause.NO_ROOM to 1L), test.health.droppedBy)
+        assertEquals(mapOf(DropCause.FAILED to 1L), test.health.droppedBy)
         assertEquals(refused, test.health.lastError)
         assertEquals(Ok(Unit), test.close())
 
-        assertEquals("warning of 2", sink.entries.shown.last())
+        assertEquals("warning of 1 or more", sink.entries.shown.last())
     }
 
     // Closing

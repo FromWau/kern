@@ -129,7 +129,7 @@ class LostSendThreadedTest {
                 isWritten
             }
             assertEquals(FlushEnd.Settled, test.flush(30.seconds))
-            assertEquals(logged.size.toLong(), remote.landed.count { it in logged } + test.health.dropped)
+            assertEquals(logged.size.toLong(), remote.landed.count { it in logged } + test.health.dropped!!)
         }
     }
 }

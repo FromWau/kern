@@ -12,8 +12,12 @@ internal data class Named<out T>(val name: String, val value: T)
 internal fun lostByName(losses: List<Named<SinkError.Lost>>): Map<String, SinkError.Lost> =
     losses.groupBy({ it.name }, { it.value }).mapValues { (val all = value) -> all.summed() }
 
-private fun List<SinkError.Lost>.summed() =
-    SinkError.Lost(sumOf { it.count }, firstNotNullOfOrNull { it.lastError })
+/** With no count where one of them has none, as that is then not known of all together either. */
+private fun List<SinkError.Lost>.summed() = SinkError.Lost(
+    count = if (any { it.count == null }) null else sumOf { it.count ?: 0L },
+    lastError = firstNotNullOfOrNull { it.lastError },
+    hadNoRoom = any { it.hadNoRoom },
+)
 
 /**
  * Each name's [Pending]s summed into one, in the order each name first comes: [Pending.TimedOut] when all timed out,
@@ -48,7 +52,7 @@ internal fun foldCloseErrors(errors: List<SinkError>): List<SinkError> {
         val isNew = failures.none { it::class == folded::class && it.carried === folded.carried }
         if (isNew) failures += folded
     }
-    return failures + listOfNotNull(lost.takeIf { it.count > 0 })
+    return failures + listOfNotNull(lost.takeIf { it.count != 0L || it.hadNoRoom })
 }
 
 /** What tells this error apart: a sink may wrap the same one anew each time. */

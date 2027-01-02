@@ -58,7 +58,7 @@ class PipeNodeTest {
         is Err -> result.error.errors.getValue("platform").joinToString {
             when (it) {
                 is SinkError.TimedOut -> "TimedOut ${it.pending in 1..lines.size}"
-                is SinkError.Lost -> "Lost ${it.count in 1..lines.size}"
+                is SinkError.Lost -> "Lost ${it.count!! in 1..lines.size}"
                 else -> "$it"
             }
         }
