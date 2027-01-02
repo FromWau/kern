@@ -503,8 +503,8 @@ internal class SinkBooks(
     /** Counts what the queue dropped by itself, and notes that log calls had no room or that a count broke. */
     private fun countDropped() {
         queue.takeDropped(countDrops)
-        // No log call under way sends to a sink that is removed.
-        val raised = if (core.order is Order.Remove) seenNoRoom else noRoom.sum
+        // Looked at while a removal goes on, as the log call that lets it begin may yet say that it had no room.
+        val raised = if (core.phase is Phase.Dead) seenNoRoom else noRoom.sum
         if (raised != seenNoRoom) {
             losses.noteNoRoom()
             isUntold = true

@@ -173,10 +173,12 @@ internal class EntryQueue(
      * taken back after it, so that one which a full heap ends with no `catch` run leaves it set. Never taken back then,
      * as nobody can say what was missed.
      */
-    // Read without the lock, and only ever set and taken back under it.
+    val isCountBroken: Boolean
+        // Under the lock, as a log call on another thread may just be counting, but not for the usual false.
+        get() = isBroken && lock.withLock { isBroken }
+
     @Volatile
-    var isCountBroken: Boolean = false
-        private set
+    private var isBroken = false
 
     // Whether takeDropped has something to take, read without the lock since every write asks.
     private val hasDropped = AtomicBoolean(false)
@@ -538,10 +540,10 @@ internal class EntryQueue(
 
     /** Runs [change], a step that counts, with [isCountBroken] set until it is over. */
     private inline fun counting(change: () -> Unit) {
-        val before = isCountBroken
-        isCountBroken = true
+        val before = isBroken
+        isBroken = true
         change()
-        isCountBroken = before
+        isBroken = before
     }
 
     private fun admitCallers() {
