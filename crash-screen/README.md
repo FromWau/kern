@@ -1,14 +1,15 @@
 # crash-screen
 
 An app that crashes just disappears. With `crash-screen` its user sees what happened instead: the error, where in your
-code it was thrown, the whole stack trace and your last log lines, with buttons to copy the report and to start the app
-again. It works in any Compose Multiplatform app, on Android, the desktop, iOS and the web.
+code it was thrown, when that was, the whole stack trace and your last log lines, with buttons to copy the report and to
+start the app again. It works in any Compose Multiplatform app, on Android, the desktop, iOS and the web.
 
 ```
 echo stopped because of a bug
 
 java.lang.IllegalStateException: no track selected
 at com.fromwau.echo.player.Queue.next(Queue.kt:42)
+on 2027-01-01T23:10:04.512+01:00
 +--------------------------------------------+
 | the report, to scroll and select           |
 +--------------------------------------------+
@@ -181,8 +182,13 @@ out of every report. The message of an exception can hold private data too, and 
 A report takes at most 256 KiB as text. Of a larger one you get the start of the message, the start of the trace with
 its last cause or its end, and the newest log lines. Each cut says what is missing.
 
-Where there is no room to save even that, only your app's name and the type of the crash are saved. The next start, or
-the web page that loads again, then shows just those.
+Where there is no room to save even that, only your app's name, the type of the crash and its time are saved. The next
+start, or the web page that loads again, then shows just those.
+
+The time is when the app crashed, also where the report is shown much later. It reads as in a log line: local time with
+its offset from UTC. The zone is the device's where the report is shown, looked up once while your app runs, so a change
+of the zone counts from the next start on. Where no time is known, as with no memory left to read the clock, the line is
+left out.
 
 ## With a crash reporter
 
@@ -218,6 +224,8 @@ fun showCrash(thrown: Throwable) {
 - Each of `onRestart` and `onClose` adds its button, and there is none where you leave it out. `closeLabel` names the
   closing one, `Quit` by default.
 - `onCopy` replaces how the report is copied. It gets the text and returns whether that worked.
+- `report.crashedAt` is when `reportOf` was called. If you flush first as above, that is up to a second after the crash;
+  `report.copy(crashedAt = ...)` sets your own time.
 - `report.text()` is the whole report as plain text, to save or send yourself.
 - For a `MaterialTheme` of your own, add Material 3 to your build. It comes along at runtime only.
 

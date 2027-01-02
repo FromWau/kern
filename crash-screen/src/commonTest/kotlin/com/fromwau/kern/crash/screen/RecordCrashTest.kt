@@ -4,7 +4,11 @@ import com.fromwau.kern.logger.Log
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 class RecordCrashTest {
     @Test
@@ -82,6 +86,44 @@ class RecordCrashTest {
     }
 
     @Test
+    fun `the built report and the bare one have the time the crash was caught`() {
+        val bare = MemoryStore(onSave = { it.message == null })
+        val thrown = IllegalStateException("no track")
+
+        val crash = someApp().recordCrash(bare, thrown, CRASHED_AT)
+
+        assertEquals(CRASHED_AT, crash.report.crashedAt)
+        assertEquals("no track", crash.report.message)
+        assertEquals(CRASHED_AT, bare.load()?.crashedAt)
+        assertNull(bare.load()?.message)
+    }
+
+    @Test
+    fun `a crash whose time is not known is still saved`() {
+        val store = MemoryStore()
+
+        val crash = someApp().recordCrash(store, IllegalStateException("no track"), crashedAt = null)
+
+        assertTrue(crash.isSaved)
+        assertNull(store.load()?.crashedAt)
+        assertEquals("no track", store.load()?.message)
+    }
+
+    @Test
+    fun `a crash that is no throwable hands its one time to the report and the bare one`() {
+        val before = Clock.System.now()
+        var given: Instant? = null
+
+        val crash = someApp().recordCrash(MemoryStore(), type = { "no.Track" }) { crashedAt ->
+            given = crashedAt
+            throw Error("no memory")
+        }
+
+        assertTrue(assertNotNull(given) in before..Clock.System.now(), "$given")
+        assertEquals(given, crash.report.crashedAt)
+    }
+
+    @Test
     fun `a type that cannot be read costs nothing else`() {
         val noType: () -> String = { throw Error("no memory") }
 
@@ -91,6 +133,7 @@ class RecordCrashTest {
         assertEquals(someReport(), built.report)
         assertTrue(bare.isSaved)
         assertEquals("echo", bare.report.app)
+        assertNotNull(bare.report.crashedAt)
     }
 
     @Test

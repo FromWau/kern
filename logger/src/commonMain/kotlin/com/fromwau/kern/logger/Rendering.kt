@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.time.Instant
 
 private const val LEVEL_COLUMN = 7
 private const val TAG_COLUMN = 35
@@ -90,10 +91,12 @@ private fun LogEntry.textLine(
     return if (isStyled) level.style(line) else line
 }
 
+/** This time as a [LogFormat.TEXT] line starts with it. */
+internal fun Instant.toTextTime(localClock: LocalClock): String = format(TEXT_TIMESTAMP, localClock.offsetAt(this))
+
 internal fun LogEntry.toTextLine(localClock: LocalClock, timestamp: Timestamp = Timestamp.On): String = buildString {
     if (timestamp == Timestamp.On) {
-        val instant = this@toTextLine.timestamp
-        append(instant.format(TEXT_TIMESTAMP, localClock.offsetAt(instant)))
+        append(this@toTextLine.timestamp.toTextTime(localClock))
         append(' ')
     }
     append(level.name.padEnd(LEVEL_COLUMN))

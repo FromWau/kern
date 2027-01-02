@@ -13,8 +13,10 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlin.time.TimeSource
 
 private val RUN_LIMIT = 90.seconds
@@ -99,8 +101,32 @@ class CrashWindowTest {
         assertFalse(isReportOnDisk, "the report is still there after Quit")
     }
 
+    /** When the report in the window says the app crashed, and the time [CrashingApp] had before or else saved. */
+    private fun timesOf(ended: Ended): Pair<Instant, Instant> {
+        val all = "$facts\n${ended.output}"
+        val times = facts.single { it.startsWith(TIMES) }.removePrefix(TIMES).split(' ').map { Instant.parseOrNull(it) }
+        return assertNotNull(times[0], all) to assertNotNull(times[1], all)
+    }
+
     @Test
-    fun `a throw before the first window`() = assertShownAndQuit(run(ThrowIn.Main))
+    fun `a throw before the first window`() {
+        val ended = run(ThrowIn.Main)
+        assertShownAndQuit(ended)
+        val times = timesOf(ended)
+        assertEquals(times.first, times.second, "the window and the saved report differ")
+    }
+
+    @Test
+    fun `a report built again after a save that never ends keeps the time of the first one`() {
+        val times = timesOf(run(ThrowIn.Main, save = Save.Never))
+        assertEquals(times.first, times.second, "the window and the report given to the store differ")
+    }
+
+    @Test
+    fun `a report that could not be built has the time from before the handler waited for it`() {
+        val times = timesOf(run(ThrowIn.StuckMessage))
+        assertTrue(times.first <= times.second, "${times.first} is after the message was read at ${times.second}")
+    }
 
     @Test
     fun `a throw in the first composition`() = assertShownAndQuit(run(ThrowIn.Composition))
@@ -285,7 +311,7 @@ class CrashWindowTest {
                 "saved $STATE_EXCEPTION earlier",
                 "app shown, saved null, report showing false",
             ),
-            facts,
+            facts.filterNot { it.startsWith(TIMES) },
         )
     }
 

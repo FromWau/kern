@@ -42,6 +42,7 @@ internal enum class CrashChoice {
 
 /** A window of this module's as a user sees it, with its buttons to press. */
 internal class ShownWindow(
+    val report: CrashReport,
     val restart: (() -> Unit)?,
     val close: () -> Unit,
 )
@@ -121,7 +122,7 @@ private fun CrashWindow(
         }
         WhenShowing {
             onShown()
-            onWindowShown.get()?.invoke(ShownWindow(restart = onRestart, close = onQuit))
+            onWindowShown.get()?.invoke(ShownWindow(report, restart = onRestart, close = onQuit))
         }
     }
 }

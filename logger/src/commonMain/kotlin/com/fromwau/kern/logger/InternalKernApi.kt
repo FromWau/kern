@@ -91,6 +91,16 @@ public fun lineRenderer(format: LogFormat): (entry: LogEntry, timestamp: Timesta
     return { entry, timestamp -> render(entry, timestamp).toString() }
 }
 
+/**
+ * Renders a time the way a [LogFormat.TEXT] line starts with it, such as `2027-01-01T23:10:04.512+01:00`. The local
+ * zone is looked up once, on the first time rendered.
+ */
+@InternalKernApi
+public fun timeRenderer(): (Instant) -> String {
+    val localClock by lazy(LazyThreadSafetyMode.PUBLICATION) { systemLocalClock() }
+    return { it.toTextTime(localClock) }
+}
+
 /** [lineRenderer] for a console: the line keeps the styles its [format] gave it. */
 internal fun styledRenderer(format: LogFormat): (entry: LogEntry, timestamp: Timestamp) -> CharSequence =
     renderer(format, isStyled = true)

@@ -2,6 +2,7 @@ package com.fromwau.kern.crash.screen
 
 import com.fromwau.kern.text.takeUtf8Bytes
 import com.fromwau.kern.text.utf8Size
+import kotlin.time.Instant
 
 /**
  * What a crash screen shows of a crash.
@@ -16,6 +17,9 @@ import com.fromwau.kern.text.utf8Size
  *   reading. Frames of kern, klap and kortex are passed over, as those of the platform, Kotlin and Compose are. Where
  *   what was thrown has no such frame it is the first one of its causes, as Android wraps what an activity throws in
  *   `onCreate`. Null where none has one, and always on Apple's platforms and the web.
+ * @property crashedAt when the crash was caught, or for a report you make yourself when you called [reportOf]. Null
+ *   where that is not known, as where the app had no memory left to read the clock. [text] and [CrashScreen] give it as
+ *   local time like a log line, in the zone that the process showing it found when it first needed one.
  * @property trace the stack trace, causes included.
  * @property recentLog the app's last log lines before the crash, oldest first.
  */
@@ -24,15 +28,20 @@ public data class CrashReport(
     val type: String,
     val message: String?,
     val where: String?,
+    val crashedAt: Instant?,
     val trace: String,
     val recentLog: List<String>,
 ) {
     /** The report as plain text, to copy or send. */
-    public fun text(): String = buildString {
+    public fun text(): String = text(localTime)
+
+    /** [text] with [crashedAt] as [timeText] renders it. */
+    internal fun text(timeText: (Instant) -> String): String = buildString {
         append("$app stopped: $type")
         message?.let { append(": $it") }
         append('\n')
         where?.let { append("at $it\n") }
+        timeOrNull(timeText)?.let { append("on $it\n") }
         append('\n')
         append(trace)
         if (!trace.endsWith('\n')) append('\n')
@@ -47,7 +56,8 @@ public data class CrashReport(
  * Makes the report of a crash, for an app that catches its crashes and shows a [CrashScreen] itself.
  *
  * It holds the type and message of [thrown], its stack trace with the causes, the first frame in this app's own code
- * or a library it added, and the lines its [CrashApp.recentLog] keeps, unless [CrashApp.showLog] is false.
+ * or a library it added, the time of this call, and the lines its [CrashApp.recentLog] keeps, unless
+ * [CrashApp.showLog] is false.
  *
  * Flush your logger first, or the last lines before the crash can be missing:
  *
@@ -63,10 +73,17 @@ public data class CrashReport(
  * @param thrown what the app crashed on. Where its message or its stack trace throws when read, the report says so in
  *   that place.
  */
-public fun CrashApp.reportOf(thrown: Throwable): CrashReport = reportOf(
+public fun CrashApp.reportOf(thrown: Throwable): CrashReport = reportOf(thrown, nowOrNull())
+
+/** [reportOf] for a crash caught at [crashedAt], which is earlier than now where the log was flushed in between. */
+internal fun CrashApp.reportOf(
+    thrown: Throwable,
+    crashedAt: Instant?,
+): CrashReport = reportOf(
     type = thrown.typeName,
     message = readOr({ "<the message threw ${it.typeName}>" }) { thrown.message },
     where = readOr({ null }) { thrown.firstOwnFrame(ownPackage) },
+    crashedAt = crashedAt,
     trace = readOr({ "${thrown.typeName}: <the stack trace threw ${it.typeName}>" }) { thrown.stackTraceToString() },
 )
 
@@ -75,12 +92,14 @@ internal fun CrashApp.reportOf(
     type: String,
     message: String?,
     where: String?,
+    crashedAt: Instant?,
     trace: String,
 ): CrashReport = CrashReport(
     app = name,
     type = type,
     message = message,
     where = where,
+    crashedAt = crashedAt,
     trace = trace,
     recentLog = recentLog?.takeIf { showLog }?.lines().orEmpty(),
 ).bounded()
@@ -116,8 +135,11 @@ private const val MAX_LOG_BYTES = 64 * 1024
 /** At least what a note of something cut takes. */
 private const val NOTE_BYTES = 64
 
+/** The most bytes the text of this report takes, in whatever zone it is read. */
+private fun CrashReport.mostBytes(): Int = text(longestTime).utf8Size()
+
 private fun CrashReport.bounded(): CrashReport {
-    if (text().utf8Size() <= MAX_REPORT_BYTES) return this
+    if (mostBytes() <= MAX_REPORT_BYTES) return this
     val withoutTrace = copy(
         app = app.startWithin(MAX_NAME_BYTES),
         type = type.startWithin(MAX_NAME_BYTES),
@@ -129,7 +151,7 @@ private fun CrashReport.bounded(): CrashReport {
     // A trace repeats the message ahead of its frames, where a huge one would leave them no room.
     val shortened = message?.let(trace::shortening) ?: trace
     return withoutTrace.copy(
-        trace = shortened.cutInTheMiddle(MAX_REPORT_BYTES - withoutTrace.text().utf8Size()),
+        trace = shortened.cutInTheMiddle(MAX_REPORT_BYTES - withoutTrace.mostBytes()),
     )
 }
 

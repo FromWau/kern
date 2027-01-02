@@ -231,7 +231,7 @@ class CrashActivityTest {
 
     @Test
     fun `a crash while the gate shows a report deletes it and opens no second screen`() {
-        val waiting = CrashReport("Test app", "Bug", "seen before", where = null, "the trace", recentLog = emptyList())
+        val waiting = CrashReport("Test app", "Bug", "seen before", null, crashedAt = null, "the trace", emptyList())
         assertTrue(store.save(waiting))
 
         val crashed = crash(TestActivity.ON_MAIN)

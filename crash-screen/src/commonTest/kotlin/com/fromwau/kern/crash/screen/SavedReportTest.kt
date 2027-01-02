@@ -9,7 +9,7 @@ class SavedReportTest {
     @Test
     fun `a saved report loads as it was`() {
         val report = someReport()
-        val withoutExtras = report.copy(message = null, where = null, recentLog = emptyList())
+        val withoutExtras = report.copy(message = null, where = null, crashedAt = null, recentLog = emptyList())
 
         assertEquals(report, savedReportOrNull(report.toSavedText()))
         assertEquals(withoutExtras, savedReportOrNull(withoutExtras.toSavedText()))
@@ -20,6 +20,19 @@ class SavedReportTest {
         val text = someReport().toSavedText().replaceFirst("{", """{"later":{"a":[1,2]},""")
 
         assertEquals(someReport(), savedReportOrNull(text))
+    }
+
+    @Test
+    fun `a report without a time or with a broken one loads without it`() {
+        val report = someReport()
+        val text = report.toSavedText()
+        val saved = "\"crashedAt\":\"2027-01-01T22:10:04.512Z\""
+        assertTrue(saved in text, text)
+
+        val broken = listOf("\"\"", "\"yesterday\"", "\"2027-13-41T99:10:04Z\"", "null")
+            .map { text.replace(saved, "\"crashedAt\":$it") } + text.replace("$saved,", "")
+
+        for (each in broken) assertEquals(report.copy(crashedAt = null), savedReportOrNull(each), each)
     }
 
     @Test
@@ -58,7 +71,7 @@ class SavedReportTest {
     private fun assertLargestLoads(recentLog: RecentLog) {
         // Without the message in it, which would be cut there too and leave the trace far below the limit.
         val trace = "\u0002".repeat(300_000)
-        val report = someApp(recentLog).reportOf(type = worst, message = worst, where = worst, trace = trace)
+        val report = someApp(recentLog).reportOf(type = worst, message = worst, where = worst, CRASHED_AT, trace)
         val text = report.toSavedText()
 
         val size = text.encodeToByteArray().size

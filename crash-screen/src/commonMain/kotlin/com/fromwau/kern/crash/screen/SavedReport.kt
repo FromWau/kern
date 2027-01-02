@@ -16,6 +16,7 @@ private class SavedReport(
     val type: String,
     val message: String?,
     val where: String?,
+    val crashedAt: String? = null,
     val trace: String,
     val recentLog: List<String>,
 )
@@ -31,6 +32,7 @@ internal fun CrashReport.toSavedText(): String = json.encodeToString(
         type = type,
         message = message,
         where = where,
+        crashedAt = portableTimeOrNull(),
         trace = trace,
         recentLog = recentLog,
     ),
@@ -49,6 +51,7 @@ internal fun savedReportOrNull(text: String): CrashReport? {
         type = saved.type,
         message = saved.message,
         where = saved.where,
+        crashedAt = saved.crashedAt?.instantOrNull(),
         trace = saved.trace,
         recentLog = saved.recentLog,
     )

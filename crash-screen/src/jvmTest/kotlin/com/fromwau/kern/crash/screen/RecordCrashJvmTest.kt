@@ -16,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
@@ -51,7 +52,9 @@ class RecordCrashJvmTest {
     @Test
     fun `a crash that ran out of memory is recorded`() {
         assertEquals(listOf("saved"), lastLineOf(FilledByCrashProgram::class))
-        assertEquals("OutOfMemoryError", store.load()?.type?.substringAfterLast('.'))
+        val report = assertNotNull(store.load())
+        assertEquals("OutOfMemoryError", report.type.substringAfterLast('.'))
+        assertNotNull(report.crashedAt)
     }
 
     @Test
@@ -109,7 +112,11 @@ class RecordCrashJvmTest {
                 val took = measureTime { assertTrue(someApp().recordCrash(store, thrown).isSaved) }
 
                 assertTrue(took < 3.seconds, "took $took")
-                assertEquals("no track", store.load()?.message)
+                val report = assertNotNull(store.load())
+                assertEquals("no track", report.message)
+                // The flush waits a second for the sink, and the time is from before it.
+                val ago = Clock.System.now() - assertNotNull(report.crashedAt)
+                assertTrue(ago >= 900.milliseconds, "the time was taken $ago ago")
             } finally {
                 release.countDown()
             }
@@ -169,17 +176,22 @@ internal object FullHeapProgram {
         val thrown = OutOfMemoryError("full")
         var escaped: Throwable? = null
         var unnamed = 0
+        // Of the last round alone, as the first ones may leave no room for an Instant.
+        var isTimed = false
         for (round in 0 until ROUNDS) {
             fill()
             for (freed in 0 until round * FREED_PER_ROUND) if (size > 0) held[--size] = null
             try {
-                if (app.recordCrash(store, thrown).report.app != "echo") unnamed++
+                val report = app.recordCrash(store, thrown).report
+                if (report.app != "echo") unnamed++
+                isTimed = report.crashedAt != null
             } catch (e: Throwable) {
                 escaped = e
             }
         }
         held.fill(null)
-        println(if (escaped == null && unnamed == 0) "fine" else "escaped: $escaped, without the app: $unnamed")
+        val isFine = escaped == null && unnamed == 0 && isTimed
+        println(if (isFine) "fine" else "escaped: $escaped, without the app: $unnamed, last with a time: $isTimed")
         exitProcess(0)
     }
 }

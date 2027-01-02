@@ -34,6 +34,15 @@ class RenderingTest {
     }
 
     @Test
+    fun `a time by itself reads as the one a text line starts with`() {
+        val vienna = TimeZoneContext.Bundled.get("Europe/Vienna").asLocalClock()
+        val line = lineRenderer(LogFormat.TEXT)(entry, Timestamp.On)
+
+        assertEquals("2026-08-11T14:34:56.789+02:00", entry.timestamp.toTextTime(vienna))
+        assertEquals(line.substringBefore(' '), timeRenderer()(entry.timestamp))
+    }
+
+    @Test
     fun `a text line carries the level tag message and fields`() {
         val line = entry.toTextLine(TimeZone.UTC.asLocalClock())
 

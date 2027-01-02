@@ -205,6 +205,8 @@ private fun ScrollingReport(
 
 @Composable
 private fun Headline(report: CrashReport) {
+    val time = remember(report) { report.timeOrNull(localTime) }
+
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(bottom = 12.dp),
@@ -226,6 +228,14 @@ private fun Headline(report: CrashReport) {
         report.where?.let { where ->
             Text(
                 text = "at $where",
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = MonospaceFont,
+            )
+        }
+
+        if (time != null) {
+            Text(
+                text = "on $time",
                 style = MaterialTheme.typography.bodyMedium,
                 fontFamily = MonospaceFont,
             )

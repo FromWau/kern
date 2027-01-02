@@ -54,7 +54,7 @@ class LocalStorageStoreBrowserTest {
     fun `a report with a huge message and log fits`() {
         val huge = "x".repeat(2_000_000)
         val app = someApp(recentLogOf(listOf(huge)))
-        val report = app.reportOf(type = "Error", message = huge, where = null, trace = huge)
+        val report = app.reportOf("Error", message = huge, where = null, CRASHED_AT, huge)
 
         assertTrue(store.save(report))
         assertEquals(report, store.load())

@@ -70,7 +70,7 @@ src/webMain/       CrashScreens.web.kt, LocalStorageStore.kt
 **Produces:**
 ```kotlin
 public data class CrashReport(val app: String, val type: String, val message: String?, val where: String?,
-    val trace: String, val recentLog: List<String>) { public fun text(): String }
+    val crashedAt: Instant?, val trace: String, val recentLog: List<String>) { public fun text(): String }
 public class CrashApp(public val id: AppId, public val ownPackage: String, public val name: String = id.application,
     public val recentLog: RecentLog? = null, public val showLog: Boolean = true)
 public class RecentLog(lines: Int = 40) : LogSink { public fun lines(): List<String> }

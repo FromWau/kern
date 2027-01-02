@@ -1,9 +1,14 @@
 package com.fromwau.kern.crash.screen
 
 import com.fromwau.kern.dirs.AppId
+import com.fromwau.kern.logger.timeRenderer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 class CrashReportTest {
     @Test
@@ -20,12 +25,13 @@ class CrashReportTest {
     }
 
     @Test
-    fun `the text holds the type and message then the frame then the trace then the log lines`() {
+    fun `the text holds the type and message then the frame then the time then the trace then the log lines`() {
         val report = CrashReport(
             app = "echo",
             type = "IllegalStateException",
             message = "no track selected",
             where = "com.fromwau.echo.Queue.next(Queue.kt:42)",
+            crashedAt = CRASHED_AT,
             trace = "the trace\n",
             recentLog = listOf("INFO bar: up", "WARN bar: slow"),
         )
@@ -33,6 +39,7 @@ class CrashReportTest {
         val expected = """
             |echo stopped: IllegalStateException: no track selected
             |at com.fromwau.echo.Queue.next(Queue.kt:42)
+            |on 2027-01-01T23:10:04.512+01:00
             |
             |the trace
             |
@@ -41,8 +48,8 @@ class CrashReportTest {
             |WARN bar: slow
             |
         """.trimMargin()
-        assertEquals(expected, report.text())
-        assertEquals(expected, report.copy(trace = "the trace").text())
+        assertEquals(expected, report.text(TIME_TEXT))
+        assertEquals(expected, report.copy(trace = "the trace").text(TIME_TEXT))
     }
 
     @Test
@@ -52,11 +59,66 @@ class CrashReportTest {
             type = "Error",
             message = null,
             where = null,
+            crashedAt = null,
             trace = "the trace",
             recentLog = emptyList(),
         )
 
         assertEquals("echo stopped: Error\n\nthe trace\n", report.text())
+    }
+
+    @Test
+    fun `without a frame the time follows the first line`() {
+        val text = someReport(message = null).copy(where = null, trace = "the trace", recentLog = emptyList())
+            .text(TIME_TEXT)
+
+        assertEquals("echo stopped: IllegalStateException\non 2027-01-01T23:10:04.512+01:00\n\nthe trace\n", text)
+    }
+
+    @Test
+    fun `a time that cannot be rendered is left out of the text`() {
+        val report = someReport()
+
+        val text = report.text { throw Error("no memory") }
+
+        assertEquals(report.copy(crashedAt = null).text(), text)
+    }
+
+    @Test
+    fun `the public text gives the time as a log line does`() {
+        assertEquals(someReport().text(timeRenderer()), someReport().text())
+    }
+
+    @Test
+    fun `a report made by hand has the time it was made`() {
+        val before = Clock.System.now()
+        val report = someApp().reportOf(IllegalStateException("boom"))
+
+        assertTrue(assertNotNull(report.crashedAt) in before..Clock.System.now(), "${report.crashedAt}")
+    }
+
+    @Test
+    fun `a clock that throws gives no time`() {
+        val broken = object : Clock {
+            override fun now(): Instant = throw Error("no memory")
+        }
+
+        assertNull(nowOrNull(broken))
+    }
+
+    @Test
+    fun `a report at the limit leaves room for the longest time`() {
+        val longest = "+1000000000-12-31T23:59:59.999+18:00:00"
+        // Around its trace the text takes 22 bytes, and the line with the time 43.
+        val whole = "x".repeat(MAX_BYTES - 65)
+
+        val atLimit = someApp().reportOf("Error", message = null, where = null, CRASHED_AT, whole)
+        val over = someApp().reportOf("Error", message = null, where = null, CRASHED_AT, whole + "x")
+
+        assertEquals(whole, atLimit.trace)
+        assertEquals(MAX_BYTES, atLimit.text { longest }.encodeToByteArray().size)
+        assertTrue(" bytes cut here ..." in over.trace, "nothing is cut")
+        assertTrue(over.text { longest }.encodeToByteArray().size <= MAX_BYTES)
     }
 
     @Test
@@ -74,8 +136,8 @@ class CrashReportTest {
         // Around its trace the text of this report takes 22 bytes.
         val whole = "x".repeat(MAX_BYTES - 22)
 
-        val atLimit = someApp().reportOf(type = "Error", message = null, where = null, trace = whole)
-        val over = someApp().reportOf(type = "Error", message = null, where = null, trace = whole + "x")
+        val atLimit = someApp().reportOf("Error", message = null, where = null, crashedAt = null, whole)
+        val over = someApp().reportOf("Error", message = null, where = null, crashedAt = null, whole + "x")
 
         assertEquals(whole, atLimit.trace)
         assertEquals(MAX_BYTES, atLimit.bytes())
@@ -86,7 +148,7 @@ class CrashReportTest {
     fun `a trace over the limit keeps its start and end`() {
         val trace = "first\n${EMOJI.repeat(100_000)}\nlast"
 
-        val report = someApp().reportOf(type = "Error", message = null, where = null, trace = trace)
+        val report = someApp().reportOf(type = "Error", message = null, where = null, crashedAt = null, trace = trace)
 
         assertTrue(report.bytes() in MAX_BYTES - 100..MAX_BYTES, "${report.bytes()} bytes")
         assertTrue(report.trace.startsWith("first\n$EMOJI"), report.trace.take(20))
@@ -95,7 +157,7 @@ class CrashReportTest {
 
     @Test
     fun `a cut trace never holds half a character`() {
-        val report = someApp().reportOf(type = "Error", message = null, where = null, trace = EMOJI.repeat(70_000))
+        val report = someApp().reportOf("Error", message = null, where = null, crashedAt = null, EMOJI.repeat(70_000))
 
         // 32,757 characters of four bytes are the most that fit in 131,029 bytes.
         val kept = EMOJI.repeat(32_757)
@@ -107,7 +169,7 @@ class CrashReportTest {
         val frames = "\tat x".repeat(30_000)
         val trace = "Error: top\n$frames\nCaused by: Middle\n$frames\nCaused by: Root: why\n$frames"
 
-        val report = someApp().reportOf(type = "Error", message = "top", where = null, trace = trace)
+        val report = someApp().reportOf(type = "Error", message = "top", where = null, crashedAt = null, trace = trace)
 
         assertTrue(report.bytes() <= MAX_BYTES, "${report.bytes()} bytes")
         assertTrue(report.trace.startsWith("Error: top\n\tat x"), report.trace.take(20))
@@ -120,7 +182,7 @@ class CrashReportTest {
         val message = "\u00e9".repeat(200_000)
         val trace = "Error: $message\n\tat first\n\tat last"
 
-        val report = someApp().reportOf(type = "Error", message = message, where = "first", trace = trace)
+        val report = someApp().reportOf("Error", message, where = "first", crashedAt = null, trace)
 
         val start = "\u00e9".repeat(8_160) + " ... 383680 bytes cut here ..."
         assertEquals(start, report.message)
@@ -133,7 +195,7 @@ class CrashReportTest {
         val messages = (10 until 50).map { "$it" + "x".repeat(9_988) }
 
         val recent = recentLogOf(messages)
-        val report = someApp(recent).reportOf(type = "Error", message = null, where = null, trace = "trace")
+        val report = someApp(recent).reportOf("Error", message = null, where = null, crashedAt = null, "trace")
 
         // Of each line 4,032 bytes stay, and 16 such lines fit in 64 KiB.
         val newest = recent.lines().takeLast(16).map { "${it.take(4_032)} ... ${it.length - 4_032} bytes cut here ..." }
@@ -150,7 +212,7 @@ class CrashReportTest {
             recentLog = recentLogOf(listOf("old", "up$huge")),
         )
 
-        val report = app.reportOf(type = "Type$huge", message = "why$huge", where = "place$huge", trace = "trace$huge")
+        val report = app.reportOf("Type$huge", "why$huge", "place$huge", CRASHED_AT, "trace$huge")
 
         val text = report.text()
         val bytes = text.encodeToByteArray()
