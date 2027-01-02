@@ -1,7 +1,5 @@
 package com.fromwau.kern.terminal
 
-import com.fromwau.kern.text.encodeUtf8
-
 /**
  * Whether this code point prints, as glibc's `iswprint` answers in a UTF-8 locale and so as GNU coreutils decides what
  * to escape: C0 and C1 controls, DEL, the line and paragraph separators, surrogates, noncharacters and unassigned
@@ -35,10 +33,33 @@ internal fun Int.escapeInto(out: StringBuilder) {
         out.append('\\').append(letter)
         return
     }
-    for (byte in utf8()) out.append('\\').append((byte.toInt() and 0xFF).toString(8).padStart(3, '0'))
+    // By hand, as a text and an array made for each character took most of the time of a text full of them.
+    when {
+        this < 0x80 -> out.appendOctal(this)
+        this < 0x800 -> {
+            out.appendOctal(0xC0 or (this shr 6))
+            out.appendFollowing(this)
+        }
+        this < 0x10000 -> {
+            out.appendOctal(0xE0 or (this shr 12))
+            out.appendFollowing(this shr 6)
+            out.appendFollowing(this)
+        }
+        else -> {
+            out.appendOctal(0xF0 or (this shr 18))
+            out.appendFollowing(this shr 12)
+            out.appendFollowing(this shr 6)
+            out.appendFollowing(this)
+        }
+    }
 }
 
-private fun Int.utf8(): ByteArray = buildString { appendPoint(this@utf8) }.encodeUtf8()
+/** Writes the UTF-8 byte that follows the first one and holds the lowest six bits of [bits]. */
+private fun StringBuilder.appendFollowing(bits: Int) = appendOctal(0x80 or (bits and 0x3F))
+
+private fun StringBuilder.appendOctal(byte: Int) {
+    append('\\').append('0' + (byte shr 6)).append('0' + (byte shr 3 and 7)).append('0' + (byte and 7))
+}
 
 /** This text's code points; a lone surrogate stands for itself. */
 internal fun String.codePointList(): List<Int> {

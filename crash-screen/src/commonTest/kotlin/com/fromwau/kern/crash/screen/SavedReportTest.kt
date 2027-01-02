@@ -41,17 +41,28 @@ class SavedReportTest {
     }
 
     @Test
-    fun `the largest reports an app makes are within what a store reads and load as they were`() {
-        // A control character takes six bytes in JSON, the most any character of one byte does.
-        val worst = "\u0001".repeat(200_000)
-        val recentLogs = listOf(recentLogOf(List(20) { worst }), recentLogOf(List(3_000) { "" }))
+    fun `the largest report with huge log lines is within what a store reads and loads as it was`() {
+        // The logger escapes control characters itself. Of what it leaves, a quote takes the most in JSON.
+        val quotes = "\"".repeat(200_000)
+        assertLargestLoads(recentLogOf(List(20) { if (it % 5 == 0) worst else quotes }))
+    }
 
-        for (recentLog in recentLogs) {
-            val report = someApp(recentLog).reportOf(type = worst, message = worst, where = worst, trace = worst)
-            val text = report.toSavedText()
+    @Test
+    fun `the largest report with very many log lines is within what a store reads and loads as it was`() {
+        assertLargestLoads(recentLogOf(List(3_000) { "" }))
+    }
 
-            assertTrue(text.encodeToByteArray().size <= MAX_SAVED_BYTES, "${text.length} characters")
-            assertEquals(report, savedReportOrNull(text))
-        }
+    /** A control character takes six bytes in JSON, the most any character of one byte does. */
+    private val worst = "\u0001".repeat(200_000)
+
+    private fun assertLargestLoads(recentLog: RecentLog) {
+        // Without the message in it, which would be cut there too and leave the trace far below the limit.
+        val trace = "\u0002".repeat(300_000)
+        val report = someApp(recentLog).reportOf(type = worst, message = worst, where = worst, trace = trace)
+        val text = report.toSavedText()
+
+        val size = text.encodeToByteArray().size
+        assertTrue(size in MAX_SAVED_BYTES / 2..MAX_SAVED_BYTES, "$size bytes")
+        assertEquals(report, savedReportOrNull(text))
     }
 }
