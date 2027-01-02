@@ -104,13 +104,11 @@ internal sealed interface Offered {
     }
 }
 
-/** What a queue dropped as it was [full], and what because it had ended, all logged between [from] and [to]. */
-internal class QueueDrops(
-    val full: Long,
-    val atEnd: Long,
-    val from: Instant,
-    val to: Instant,
-)
+/** Counts what a queue dropped, and how many of that because the queue has ended and not because it was full. */
+// No function type, which would make an object of the number while the count is under way.
+internal fun interface CountDropped {
+    fun count(dropped: Gap, atEnd: Long)
+}
 
 /**
  * What waits for one sink, at most [capacity] entries, in the order they were logged. Past that, [drop] decides which
@@ -370,17 +368,17 @@ internal class EntryQueue(
     }
 
     /**
-     * Has [count] count what was dropped since the last call, where there is anything. Where that breaks off,
+     * Has [drops] count what was dropped since the last call, where there is anything. Where that breaks off,
      * [isCountBroken] says so.
      */
-    fun takeDropped(count: (QueueDrops) -> Unit) {
+    fun takeDropped(drops: CountDropped) {
         if (!hasDropped.load()) return
         lock.withLock {
             val none = 0L
             if (droppedCount != none) {
-                val dropped = QueueDrops(droppedCount - droppedAtEnd, droppedAtEnd, droppedFrom, droppedTo)
+                val dropped = Gap(droppedCount, droppedFrom, droppedTo)
                 counting {
-                    count(dropped)
+                    drops.count(dropped, droppedAtEnd)
                     droppedCount = none
                     droppedAtEnd = none
                     droppedFrom = distantFuture

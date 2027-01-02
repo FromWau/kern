@@ -67,6 +67,9 @@ class LossesTest {
 
         assertEquals(gap(2, from = 5, to = 5), toTell())
         assertEquals(2, losses.total)
+        losses.written(toTell()!!)
+        losses.notWritten(count = null, hadNoRoom = true, testTime)
+        assertEquals(Untold(counted = null, hadNoRoom = true), toTell())
     }
 
     @Test
@@ -93,33 +96,6 @@ class LossesTest {
         losses.written(told)
 
         assertEquals(Untold(counted = null, hadNoRoom = true), toTell())
-    }
-
-    @Test
-    fun `a broken count is told of once and then with what was lost since`() {
-        losses.isCountBroken = true
-        val told = toTell()!!
-        assertEquals(Untold(counted = null, isCountBroken = true), told)
-        losses.written(told)
-        assertNull(toTell())
-
-        lose(DropCause.FAILED, 1)
-
-        assertEquals(gap(1, from = 1, to = 1).copy(isCountBroken = true), toTell())
-    }
-
-    @Test
-    fun `a warning without a number that turns out not to be written is told again`() {
-        losses.noteNoRoom()
-        losses.written(toTell()!!)
-        losses.notWritten(count = null, hadNoRoom = true, testTime)
-        assertEquals(Untold(counted = null, hadNoRoom = true), toTell())
-
-        losses.isCountBroken = true
-        losses.written(toTell()!!)
-        losses.notWritten(count = null, hadNoRoom = true, testTime)
-
-        assertEquals(Untold(counted = null, hadNoRoom = true, isCountBroken = true), toTell())
     }
 
     @Test

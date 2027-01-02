@@ -13,14 +13,11 @@ internal fun lostByName(losses: List<Named<SinkError.Lost>>): Map<String, SinkEr
     losses.groupBy({ it.name }, { it.value }).mapValues { (val all = value) -> all.summed() }
 
 /** With no count where one of them has none, as that is then not known of all together either. */
-private fun List<SinkError.Lost>.summed(): SinkError.Lost {
-    val counts = mapNotNull { it.count }
-    return SinkError.Lost(
-        count = if (counts.size == size) counts.sum() else null,
-        lastError = firstNotNullOfOrNull { it.lastError },
-        hadNoRoom = any { it.hadNoRoom },
-    )
-}
+private fun List<SinkError.Lost>.summed() = SinkError.Lost(
+    count = if (any { it.count == null }) null else sumOf { it.count ?: 0L },
+    lastError = firstNotNullOfOrNull { it.lastError },
+    hadNoRoom = any { it.hadNoRoom },
+)
 
 /**
  * Each name's [Pending]s summed into one, in the order each name first comes: [Pending.TimedOut] when all timed out,

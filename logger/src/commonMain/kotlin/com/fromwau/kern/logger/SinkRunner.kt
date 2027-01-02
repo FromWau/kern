@@ -176,14 +176,8 @@ internal class SinkRunner(
     /** Has the calls from the next one on use the settings and the transform of [configured], for the same sink. */
     fun configure(configured: ConfiguredSink) {
         calls.configured.store(configured)
-        books.lookForNoRoomFrom(configured.config.leastSevere, isToWiden = false)
+        books.lookForNoRoomFrom(configured.config.leastSevere)
     }
-
-    /**
-     * Says that [config] is about to be in force, for [configure] to be called once it is. Until then a log call
-     * without room is noticed under both.
-     */
-    fun expect(config: SinkConfig) = books.lookForNoRoomFrom(config.leastSevere, isToWiden = true)
 
     /**
      * Queues [entry], or drops one as the sink's [DropPolicy] says when the queue is full, or [entry] itself once the

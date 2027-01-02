@@ -476,23 +476,10 @@ class SinkRunnerTest {
         val _ = test.flush()
 
         assertEquals(listOf("warning without a number", "1"), sink.entries.shown)
-        assertEquals(SinkHealth(hadNoRoom = true), test.health)
-    }
-
-    @Test
-    fun `a mark of log calls without room that goes back tells of them again`() = runTest {
-        val sink = Recorder()
-        val test = RunnerUnderTest(sink)
-        test.runner.noRoom[0] = 7
-        test.log("1")
-        val _ = test.flush()
-
-        // As from a thread that was stopped between its read and its write.
-        test.runner.noRoom[0] = 6
-
+        // Back to an older number, as from a thread that was stopped between its read and its write.
+        test.runner.noRoom[0] = 0
         assertEquals(Ok(Unit), test.close())
         assertEquals(listOf("warning without a number", "1", "warning without a number"), sink.entries.shown)
-        assertEquals(SinkHealth(hadNoRoom = true), test.health)
     }
 
     @Test

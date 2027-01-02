@@ -251,7 +251,6 @@ public class Logger {
         val change = RemovedSinks.Change(current, current.sinks.filter { it !in installed }, terms.retireTimeout)
         // Of no effect while current is in force.
         following.follow(current)
-        installed.forEachIndexed { index, sink -> sink.runner.expect(next.sinks[index].config) }
         lock.withLock {
             removedSinks.add(change)
             inForce = following

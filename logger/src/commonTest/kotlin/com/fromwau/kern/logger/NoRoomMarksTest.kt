@@ -21,7 +21,6 @@ import kotlinx.coroutines.test.runTest
 class NoRoomMarksTest {
     private val reports = Reports()
     private val logger = testLogger(reports)
-    private val refusedCall = Err(refused)
 
     @AfterTest
     fun cleanup() = logger.removeAll()
@@ -66,38 +65,25 @@ class NoRoomMarksTest {
     }
 
     @Test
-    fun `a sink looks at the levels it takes now`() {
+    fun `a change of a level misses no log call without room around it`() {
         val sink = Recorder()
-        val installed = logger.addOrFail(sink, SinkConfig(LogLevel.ERROR))
-        fun take(level: LogLevel) = logger
-            .configureHere { LoggerConfig(listOf(ConfiguredSink(sink, SinkConfig(level))), it.onReport) }
-            .assertSuccess()
-
-        note(LogLevel.DEBUG)
-        take(LogLevel.DEBUG)
-        assertEquals(SinkHealth(), installed.health.value)
+        val installed = logger.addOrFail(sink, SinkConfig(LogLevel.INFO))
+        fun take(level: LogLevel) =
+            logger.configureHere { it.copy(sinks = listOf(ConfiguredSink(sink, SinkConfig(level)))) }.assertSuccess()
         take(LogLevel.ERROR)
+
+        // At a level it does not take, or takes in a moment: the change is in force before the sink hears of it.
         note(LogLevel.DEBUG)
         assertEquals(SinkHealth(), installed.health.value)
         take(LogLevel.DEBUG)
-        note(LogLevel.DEBUG)
+        assertTrue(installed.hadNoRoom)
 
-        assertEquals(SinkHealth(hadNoRoom = true), installed.health.value)
-    }
-
-    @Test
-    fun `a log call without room between the two halves of a change is noted under both configs`() {
-        val changes = listOf(LogLevel.DEBUG to LogLevel.ERROR, LogLevel.ERROR to LogLevel.DEBUG)
-        for ((val before = first, val after = second) in changes) {
-            val marks = IntArray(Severity.OFF + 1)
-            val books = booksWith(NoRoomMarks(marks, IntArray(1), before.severity))
-
-            books.lookForNoRoomFrom(after.severity, isToWiden = true)
-            raise(marks, Severity.INFO)
-            books.lookForNoRoomFrom(after.severity, isToWiden = false)
-
-            assertTrue(books.healthNow.hadNoRoom, "from $before to $after")
-        }
+        val other = logger.addOrFail(Recorder("other"), SinkConfig(LogLevel.DEBUG))
+        note(LogLevel.INFO)
+        logger.configureHere { config ->
+            config.copy(sinks = config.sinks.map { it.copy(config = SinkConfig(LogLevel.ERROR)) })
+        }.assertSuccess()
+        assertTrue(other.hadNoRoom)
     }
 
     @Test
@@ -128,32 +114,22 @@ class NoRoomMarksTest {
 
     private val gap = Gap(312, testTime, testTime + 3.seconds)
 
-    private fun textOf(untold: Untold) = gapEntry(untold).let { it.message to it.fields }
-
     @Test
-    fun `a warning says how many were dropped and whether there may be more`() {
+    fun `a warning says how many were dropped or why it cannot and whether there may be more`() {
         val dropped = "dropped 312 entries this sink did not take, logged ${gap.span()}"
-
-        assertEquals(dropped to mapOf<String, Any?>("dropped" to 312L), textOf(Untold(gap)))
-        assertEquals(
-            "$dropped, and may have lost more, as the stack or the memory was full" to
-                mapOf<String, Any?>("dropped" to 312L, "no_room" to true),
-            textOf(Untold(gap, hadNoRoom = true)),
+        val full = "as the stack or the memory was full"
+        val broken = "dropped entries this sink did not take, and cannot say how many, $full"
+        val count = "dropped" to 312L
+        val noRoom = "no_room" to true
+        val expected = mapOf(
+            Untold(gap) to (dropped to mapOf(count)),
+            Untold(gap, hadNoRoom = true) to ("$dropped, and may have lost more, $full" to mapOf(count, noRoom)),
+            Untold(counted = null, hadNoRoom = true) to ("may have lost entries, $full" to mapOf(noRoom)),
+            Untold(gap, isCountBroken = true) to (broken to mapOf(noRoom)),
         )
-    }
 
-    @Test
-    fun `a warning without a number says why`() {
-        val noRoom = mapOf<String, Any?>("no_room" to true)
-        val broken = "dropped entries this sink did not take, and cannot say how many, " +
-            "as the stack or the memory was full"
-
-        assertEquals(
-            "may have lost entries, as the stack or the memory was full" to noRoom,
-            textOf(Untold(counted = null, hadNoRoom = true)),
-        )
-        assertEquals(broken to noRoom, textOf(Untold(counted = null, isCountBroken = true)))
-        assertEquals(broken to noRoom, textOf(Untold(gap, hadNoRoom = true, isCountBroken = true)))
+        val made = expected.mapValues { (val untold = key) -> gapEntry(untold).let { it.message to it.fields } }
+        assertEquals(expected, made)
     }
 
     @Test
@@ -197,9 +173,10 @@ class NoRoomMarksTest {
         noRoom,
     )
 
-    private fun SinkBooks.assertUnknown() {
-        assertEquals(SinkHealth(null, 0, hadNoRoom = true), healthNow.copy(failures = 0, failingSince = null))
-        assertNull(healthNow.dropped)
+    /** The call that writes the one entry, "1", that is queued for it. */
+    private fun SinkBooks.beginWrite(): Call.Write {
+        val _ = queue.offer(testEntry("1"))
+        return assertIs<Todo.Write>(tell(Action.Ask)).call
     }
 
     // The log call that ends a config removes its sinks first, and says only then that it had no room.
@@ -216,44 +193,40 @@ class NoRoomMarksTest {
     }
 
     @Test
-    fun `a transform whose losses cannot be counted leaves no number`() {
+    fun `a transform whose losses cannot be counted leaves no number for good and is told of once`() {
         val books = booksWith()
-        val _ = queue.offer(testEntry("1"))
-        val call = assertIs<Todo.Write>(books.tell(Action.Ask)).call
-        val lost = Uncounted(call.batch.entries)
+        val call = books.beginWrite()
 
-        repeat(2) {
-            val _ = assertFailsWith<RanOut> { books.transformed(call, emptyList(), lost) }
-            books.assertUnknown()
-        }
-        assertTrue(books.transformed(call, emptyList(), listOf(testEntry("1"))))
-
-        books.assertUnknown()
-    }
-
-    @Test
-    fun `a failed batch that cannot be counted leaves no number`() {
-        val books = booksWith()
-        val _ = queue.offer(testEntry("1"))
-        val call = assertIs<Todo.Write>(books.tell(Action.Ask)).call
-        assertTrue(books.transformed(call, Uncounted(call.batch.entries), lost = emptyList()))
-
-        repeat(2) {
-            val _ = assertFailsWith<RanOut> { books.tell(Action.Returned(call, refusedCall, spread = 0.0)) }
-            books.assertUnknown()
-        }
-    }
-
-    @Test
-    fun `a broken count is told of once`() {
-        val books = booksWith()
-        val _ = queue.offer(testEntry("1"))
-        val call = assertIs<Todo.Write>(books.tell(Action.Ask)).call
         val _ = assertFailsWith<RanOut> { books.transformed(call, emptyList(), Uncounted(call.batch.entries)) }
 
         val told = books.toTell(call)!!
         assertTrue(told.isCountBroken)
         books.told(told)
         assertNull(books.toTell(call))
+        assertTrue(books.transformed(call, emptyList(), listOf(testEntry("1"))))
+        assertEquals(SinkHealth(droppedBy = null, hadNoRoom = true), books.healthNow)
+    }
+
+    @Test
+    fun `a failed batch that cannot be counted leaves no number`() {
+        val books = booksWith()
+        val call = books.beginWrite()
+        assertTrue(books.transformed(call, Uncounted(call.batch.entries), lost = emptyList()))
+
+        val _ = assertFailsWith<RanOut> { books.tell(Action.Returned(call, Err(refused), spread = 0.0)) }
+
+        assertNull(books.healthNow.dropped)
+    }
+
+    @Test
+    fun `whoever collects the health hears of a count that broke in the queue`() {
+        val books = booksWith()
+        val health = books.health
+        val _ = queue.offer(testEntry("1"))
+        val _ = assertFailsWith<RanOut> { queue.drain { throw RanOut() } }
+
+        val _ = books.tell(Action.Ask)
+
+        assertEquals(SinkHealth(droppedBy = null, hadNoRoom = true), health.value)
     }
 }

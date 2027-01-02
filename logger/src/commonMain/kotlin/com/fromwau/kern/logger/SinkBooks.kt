@@ -37,10 +37,7 @@ internal class SinkBooks(
     private val losses = Losses()
     private var failures = Failures()
 
-    // What noRoom came to as the losses last noted it: it is never set back, as log calls raise it meanwhile.
-    private var seenNoRoom = noRoom.sum
-
-    // Whether the health was told of anew since the count broke, which whatever broke it had no room to do.
+    // Whether it was noted that the count broke, which whatever broke it had no room to do.
     private var isBreakSeen = false
 
     // What a BatchSink failed on and is not handed again, until its worker says so to it between two calls.
@@ -71,10 +68,10 @@ internal class SinkBooks(
     private var isEndReported = false
 
     // Made ahead, as a class that is first needed on a full heap stays broken.
-    private val countDrops: (QueueDrops) -> Unit = { dropped ->
+    private val countDrops = CountDropped { dropped, atEnd ->
         isUntold = true
-        losses.count(DropCause.QUEUE_FULL, dropped.full, dropped.from, dropped.to)
-        losses.count(DropCause.CLOSED, dropped.atEnd, dropped.from, dropped.to)
+        losses.count(DropCause.QUEUE_FULL, dropped.count - atEnd, dropped.from, dropped.to)
+        losses.count(DropCause.CLOSED, atEnd, dropped.from, dropped.to)
     }
 
     private val publishedHealth = MutableStateFlow(SinkHealth())
@@ -233,17 +230,11 @@ internal class SinkBooks(
         wait.end()
     }
 
-    /**
-     * Looks from now on for log calls without room at the level of the severity [leastSevere] and above, and where
-     * [isToWiden] at no fewer levels than before.
-     */
-    fun lookForNoRoomFrom(leastSevere: Int, isToWiden: Boolean) = lock.withLock {
-        val next = if (isToWiden) minOf(leastSevere, noRoom.leastSevere) else leastSevere
-        if (next != noRoom.leastSevere) {
-            countDropped()
-            noRoom.leastSevere = next
-            seenNoRoom = noRoom.sum
-        }
+    /** Looks from now on for log calls without room at the level of the severity [leastSevere] and above. */
+    fun lookForNoRoomFrom(leastSevere: Int) = lock.withLock {
+        // Those so far, at the levels of before.
+        noRoom.look { noteNoRoom() }
+        noRoom.leastSevere = leastSevere
     }
 
     fun isSettled(target: Long): Boolean = queue.isSettled(target)
@@ -369,7 +360,8 @@ internal class SinkBooks(
             answerFor(call, result)
         }
         // The sink may have written it, so nobody can say whether it is lost.
-        if (result == null && call is Call.Write && call.batch.isTransformed) breakCount(call)
+        val isUnknown = result == null && call is Call.Write && call.batch.isTransformed
+        if (isUnknown) lock.withLock { losses.isCountBroken = true }
         val hasTaken = failure == null || failure is SinkError.Rejected && failure.entries != null
         val thrown = ((failure as? SinkError.Dropped)?.error as? Thrown)?.throwable
         val isNew = answered(call, failure, hasTaken)
@@ -380,11 +372,6 @@ internal class SinkBooks(
         val left = tell(Action.Returned(call, resultOf(failure), spread = 0.0))
         // Let go of before its close got to the sink's own, which nobody else calls any more.
         return if (call is Call.Close && !call.isReached && isLetGo) Todo.CloseAndEnd else left
-    }
-
-    /** Says that no number of lost entries can be trusted any more, where [call] is what the sink does now. */
-    private fun breakCount(call: Call) = lock.withLock {
-        if (runningPhase?.call === call) losses.isCountBroken = true
     }
 
     /** The error in [result] as far as it is about the entries of [call]; null for none. */
@@ -504,16 +491,16 @@ internal class SinkBooks(
     private fun countDropped() {
         queue.takeDropped(countDrops)
         // Looked at while a removal goes on, as the log call that lets it begin may yet say that it had no room.
-        val raised = if (core.phase is Phase.Dead) seenNoRoom else noRoom.sum
-        if (raised != seenNoRoom) {
-            losses.noteNoRoom()
-            isUntold = true
-            seenNoRoom = raised
-        }
+        if (core.phase !is Phase.Dead) noRoom.look { noteNoRoom() }
         if (isCountBroken && !isBreakSeen) {
-            isUntold = true
+            noteNoRoom()
             isBreakSeen = true
         }
+    }
+
+    private fun noteNoRoom() {
+        losses.noteNoRoom()
+        isUntold = true
     }
 
     /**

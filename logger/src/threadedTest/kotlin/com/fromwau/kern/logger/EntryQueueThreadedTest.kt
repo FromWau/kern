@@ -26,7 +26,7 @@ class EntryQueueThreadedTest {
     /** How many entries the queue dropped since this last looked. */
     private fun EntryQueue.newlyDropped(): Long {
         var count = 0L
-        takeDropped { count = it.full + it.atEnd }
+        takeDropped { dropped, _ -> count = dropped.count }
         return count
     }
 
@@ -84,7 +84,7 @@ class EntryQueueThreadedTest {
         val isCounting = atomic(false)
         val gate = Gate()
         val step = launch(Dispatchers.IO) {
-            queue.takeDropped {
+            queue.takeDropped { _, _ ->
                 isCounting.value = true
                 gate.await()
             }

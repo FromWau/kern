@@ -1,5 +1,6 @@
 package com.fromwau.kern.logger
 
+import kotlin.jvm.JvmField
 import kotlin.time.Instant
 
 /**
@@ -10,6 +11,8 @@ internal class Losses {
     private val byCause = LongArray(DropCause.entries.size)
 
     /** Whether a count here may be wrong. Never set back, as nobody can say any more what was missed. */
+    // A field, as a setter that finds the stack full would leave it set after a step that went well.
+    @JvmField
     var isCountBroken: Boolean = false
 
     /** Whether log calls that had no room may have lost it entries too. */
@@ -25,9 +28,6 @@ internal class Losses {
 
     // Whether a log call had no room since the last warning was made.
     private var isNoRoomUntold = false
-
-    // Whether a warning that was written told that the count is broken.
-    private var isBreakTold = false
 
     // The last warning made, until it is known to be written: the next one tells of its entries too.
     private var unwritten: Untold? = null
@@ -67,7 +67,7 @@ internal class Losses {
         byCause[cause.ordinal] += count
     }
 
-    /** Notes that a log call had no room, which may have lost the sink its entry. */
+    /** Notes that the sink may have lost entries that are not counted, for the next warning to tell of. */
     fun noteNoRoom() {
         hadNoRoom = true
         isNoRoomUntold = true
@@ -89,10 +89,8 @@ internal class Losses {
         val before = unwritten
         val counted = newlyCounted(before?.counted)
         val hasNoRoomToTell = isNoRoomUntold || before?.hadNoRoom == true
-        // Once told, it is for the entries counted since alone.
-        val hasBreakToTell = isCountBroken && (counted != null || !isBreakTold)
-        if (counted == null && !hasNoRoomToTell && !hasBreakToTell) return null
-        val untold = Untold(counted, hasNoRoomToTell, hasBreakToTell)
+        if (counted == null && !hasNoRoomToTell) return null
+        val untold = Untold(counted, hasNoRoomToTell, isCountBroken)
         lostFrom = null
         lostTo = null
         isNoRoomUntold = false
@@ -112,7 +110,6 @@ internal class Losses {
     /** Says that a warning which told of [untold] was written. */
     fun written(untold: Untold) {
         told += untold.counted?.count ?: 0L
-        if (untold.isCountBroken) isBreakTold = true
         if (unwritten === untold) unwritten = null
     }
 
@@ -124,8 +121,6 @@ internal class Losses {
         if (count != null) {
             widen(at, at)
             told = (told - count).coerceAtLeast(0)
-        } else {
-            isBreakTold = false
         }
         if (hadNoRoom) isNoRoomUntold = true
     }

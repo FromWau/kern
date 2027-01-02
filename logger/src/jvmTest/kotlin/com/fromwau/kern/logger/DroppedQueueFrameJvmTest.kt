@@ -49,7 +49,7 @@ internal object DroppedQueueFrameProgram {
 
     private fun inLine(level: LogLevel) = offer(level) as Offered.Waiting
 
-    private fun countDropped() = queue.takeDropped { dropped += it.full + it.atEnd }
+    private fun countDropped() = queue.takeDropped { gap, _ -> dropped += gap.count }
 
     @JvmStatic
     fun main(args: Array<String>) {

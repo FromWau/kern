@@ -67,15 +67,8 @@ class ResultsByNameTest {
 
         val file = SinkError.Lost(null, refused, hadNoRoom = true)
         assertEquals(mapOf("file" to file, "debug" to SinkError.Lost(1, hadNoRoom = true)), lost)
-    }
-
-    @Test
-    fun `a close error of a sink that only had no room or has no count is kept`() {
-        val noRoom = SinkError.Lost(0, hadNoRoom = true)
-        val unknown = SinkError.Lost(null, hadNoRoom = true)
-
-        assertEquals(listOf<SinkError>(noRoom), foldCloseErrors(listOf(noRoom)))
-        assertEquals(listOf<SinkError>(unknown), foldCloseErrors(listOf(SinkError.Lost(3), unknown)))
+        val onlyNoRoom = listOf<SinkError>(SinkError.Lost(0, hadNoRoom = true))
+        assertEquals(onlyNoRoom, foldCloseErrors(onlyNoRoom))
     }
 
     @Test

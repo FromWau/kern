@@ -45,7 +45,7 @@ internal class TriedStep(private val step: QueueStep) {
     fun assertNoneLost(tried: String) {
         val isCountBroken = queue.isCountBroken
         var dropped = 0L
-        queue.takeDropped { dropped = it.full }
+        queue.takeDropped { gap, _ -> dropped = gap.count }
         val inHand = drained + queue.unsettledBatch?.entries.orEmpty()
         val size = queue.size
         var left = emptyList<LogEntry>()

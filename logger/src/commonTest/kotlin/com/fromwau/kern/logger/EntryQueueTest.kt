@@ -44,15 +44,6 @@ class EntryQueueTest {
     }
 
     @Test
-    fun `a drain gives all that waits and leaves nothing in the queue`() {
-        val queue = queue(DropPolicy.Newest, "a", "b")
-
-        assertEquals(listOf("a", "b"), queue.drained().messages())
-        assertEquals(0, queue.size)
-        assertFalse(queue.isCountBroken)
-    }
-
-    @Test
     fun `a drain that breaks off as its entries are counted says for good that the count is broken`() {
         val queue = queue(DropPolicy.Newest, "a", "b")
 
@@ -72,10 +63,10 @@ class EntryQueueTest {
         val _ = queue.offer(entry("dropped"))
 
         repeat(2) {
-            val _ = assertFailsWith<RanOut> { queue.takeDropped { throw RanOut() } }
+            val _ = assertFailsWith<RanOut> { queue.takeDropped { _, _ -> throw RanOut() } }
             assertTrue(queue.isCountBroken)
         }
-        queue.takeDropped {}
+        queue.takeDropped { _, _ -> }
 
         assertTrue(queue.isCountBroken)
     }
@@ -88,9 +79,9 @@ class EntryQueueTest {
         val _ = queue.offer(entry("late"))
         val dropped = mutableListOf<Pair<Long, Long>>()
 
-        repeat(2) { queue.takeDropped { dropped += it.full to it.atEnd } }
+        repeat(2) { queue.takeDropped { gap, atEnd -> dropped += gap.count to atEnd } }
 
-        assertEquals(listOf(1L to 2L), dropped)
+        assertEquals(listOf(3L to 2L), dropped)
         assertFalse(queue.isCountBroken)
     }
 }

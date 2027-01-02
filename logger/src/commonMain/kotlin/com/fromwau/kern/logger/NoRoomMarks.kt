@@ -42,11 +42,26 @@ internal class NoRoomMarks(
     private val atQueue: IntArray,
     @JvmField var leastSevere: Int,
 ) {
-    /** Another one than before once a log call had no room. */
-    val sum: Int
-        get() {
-            var sum = atQueue[0]
-            for (severity in leastSevere..<Severity.OFF) sum += byLevel[severity]
-            return sum
+    // What each came to at the last look that found it raised.
+    private val seen = byLevel.copyOf()
+    private var seenAtQueue = atQueue[0]
+
+    /**
+     * Runs [note] for each number raised since the last look. One at a level the sink does not take stays as it is for
+     * a look once the sink does, as a log call may have seen the new level first.
+     */
+    inline fun look(note: () -> Unit) {
+        val calls = atQueue[0]
+        if (calls != seenAtQueue) {
+            note()
+            seenAtQueue = calls
         }
+        for (severity in leastSevere..<Severity.OFF) {
+            val raised = byLevel[severity]
+            if (raised != seen[severity]) {
+                note()
+                seen[severity] = raised
+            }
+        }
+    }
 }
