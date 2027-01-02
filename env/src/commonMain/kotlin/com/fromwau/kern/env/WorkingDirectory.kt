@@ -44,7 +44,7 @@ public sealed interface WorkingDirectoryError : ResultError {
     /**
      * The system refused for [cause], read from the error number [errno]: `getcwd`'s errno, or the Win32 error
      * `GetLastError` answers on Windows. [SystemCause.Denied] (`EACCES`) is a folder on the way that may not be read.
-     * A JVM that answers `user.dir` is told no number, and gives 0.
+     * A JVM that answers `user.dir` is told no number, and gives 0, as does a native image that cannot read it.
      */
     public data class Refused(val cause: SystemCause, val errno: Int) : WorkingDirectoryError
 }

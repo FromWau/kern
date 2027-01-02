@@ -17,7 +17,7 @@ private const val FIRST_JDK_WITH_FFM = 22
 internal actual val foreignGetcwd: Getcwd? by lazy {
     if (hostOs == HostOs.Windows || Runtime.version().feature() < FIRST_JDK_WITH_FFM) return@lazy null
     try {
-        ForeignGetcwd()
+        unlessJdkFails { ForeignGetcwd() }
     } catch (_: ReflectiveOperationException) {
         // Refused native access arrives wrapped in an InvocationTargetException.
         null

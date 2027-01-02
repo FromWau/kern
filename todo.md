@@ -1181,8 +1181,10 @@ only (b89fe1ce). The limits below stay in `fs/docs/known-limits.md` as untested,
       not enabled (asked by klap, 2026-12-29; to decide).
     - [ ] `env`: `ForeignGetcwd` builds its class names at run time, which an image cannot resolve, so `user.dir` answers.
       Only where there is no `/proc`, so macOS (not run). The metadata for it is on the branch and worked on Linux.
-    - [ ] `env`: in a deleted folder `System.getProperty("user.dir")` throws a `java.lang.Error` in an image, uncaught.
-      kern never throws, so catch it. Also macOS only.
+    - [x] `env`: in a deleted folder `System.getProperty("user.dir")` throws a `java.lang.Error` in an image, uncaught.
+      It is `Refused(Other, 0)` now, as the JDK does not say why. Run in an image on Linux x64 (GraalVM CE 25,
+      2027-01-02), with the way without `/proc` called directly: before, the program ended with the error. An entry
+      that is missing leads to `user.dir` too. A Mac image is not run.
     - [ ] A missing entry throws `MissingReflectionRegistrationError`, which is no `ReflectiveOperationException`. The
       tracing agent misses paths a run did not take, so write the entries from the code or catch `LinkageError` too.
     - `Args = --enable-native-access=ALL-UNNAMED` in `native-image.properties` silences the warning in an image. The calls
