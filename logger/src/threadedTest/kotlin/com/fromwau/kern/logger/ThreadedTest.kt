@@ -14,6 +14,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -363,7 +364,7 @@ class ThreadedTest {
         }
         val flushed = logger.awaitFlushed(10.seconds)
 
-        val dropped = installed.health.value.dropped
+        val dropped = assertNotNull(installed.health.value.dropped)
         val lost = if (dropped == 0L) {
             Ok(Flushed.FullyWritten)
         } else {

@@ -1,7 +1,7 @@
 package com.fromwau.kern.logger
 
-import com.fromwau.kern.result.Err
 import com.fromwau.kern.result.Ok
+import com.fromwau.kern.result.assertError
 import com.fromwau.kern.result.assertSuccess
 import com.fromwau.kern.test.support.eventually
 import kotlin.test.AfterTest
@@ -92,7 +92,9 @@ class NoRoomMarksTest {
         note(LogLevel.INFO)
         val lost = SinkError.Lost(0, hadNoRoom = true)
 
-        assertEquals(Err(FlushError.Lost(mapOf(installed.name to lost), emptyMap())), logger.awaitFlushed())
+        // The sink a logger starts with may still be closing, and then notes the call too.
+        val flushed = logger.awaitFlushed().assertError<FlushError.Lost>()
+        assertEquals(lost, flushed.lost[installed.name])
         assertEquals(installed.closeFailed(lost), logger.awaitClosed())
     }
 
@@ -104,10 +106,11 @@ class NoRoomMarksTest {
         logger.removeAll()
         eventually { installed.isDone }
 
-        eventually { reports.isNotEmpty() }
-        val told = "kern.logger: sink \"removed\" was removed and closed: " +
+        fun told() = reports.toList().filter { "\"removed\"" in it }
+        eventually { told().isNotEmpty() }
+        val expected = "kern.logger: sink \"removed\" was removed and closed: " +
             "entries may be lost, as the stack or the memory was full"
-        assertEquals(listOf(told), reports.toList())
+        assertEquals(listOf(expected), told())
     }
 
     // The texts
