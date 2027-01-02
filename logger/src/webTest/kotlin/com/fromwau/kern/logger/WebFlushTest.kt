@@ -379,7 +379,7 @@ class WebFlushTest {
         assertEquals(List(3) { 1 }, sinks.map { it.closes })
         // One is written or lost, and what is lost is said.
         val written = sinks.filter { "entry" in it.messages }.map { it.name }.toSet()
-        val lost = installed.associate { it.name to it.health.value.dropped }.filterValues { it > 0 }
+        val lost = installed.associate { it.name to it.health.value.dropped!! }.filterValues { it > 0 }
         assertEquals(sinks.map { it.name }.toSet(), written + lost.keys)
         assertEquals(emptySet(), written intersect lost.keys)
         val said = closed.errorOrNull()?.errors.orEmpty().mapValues { (_, errors) -> errors.last() }

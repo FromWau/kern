@@ -38,8 +38,8 @@ internal const val MAX_THROW_REPORTS = 64
 /** What of a sink threw, each with reports of its own, so that no other's many throws keep one unsaid. */
 internal enum class ThrowSource { RENDERING, TRANSFORM, TRANSFORMED_FIELDS, GIVEN_UP }
 
-/** The entry written to stand for [gap]. */
-internal class GapEntry(val gap: Gap, val entry: LogEntry)
+/** The entry written to tell of [untold]. */
+internal class GapEntry(val untold: Untold, val entry: LogEntry)
 
 /** How often a warning about dropped entries goes into a sink at most, but for the one before a close. */
 private val WARNING_INTERVAL = 1.seconds
@@ -202,7 +202,7 @@ internal class SinkCalls(
         val isRejected = error is SinkError.Rejected && error.entries?.let(warning.entry::isIn) != false
         if (error == null || error is SinkError.Rejected) warnedAt = TimeSource.Monotonic.markNow()
         if (error == null || error is SinkError.Rejected && !isRejected) {
-            books.told(warning.gap)
+            books.told(warning.untold)
         } else if (isRejected) {
             tellGivenUp(listOf(warning.entry))
         }

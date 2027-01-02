@@ -38,16 +38,21 @@ internal class HeldEntries(
      */
     fun add(entry: LogEntry, writer: InstalledSink?, at: IntArray): Boolean {
         val isFull = heldCount == MAX_HELD
+        val count = if (isFull) heldCount else heldCount + 1
         val fromThisHold = droppedFromThisHold + (if (isFull) 1 else 0)
         val fromHolds = droppedFromHolds + (if (isFull) 1 else 0)
         val added = Held(entry, writer)
+        val oldest = firstHeld
         // None where a replay broke off at its very end.
-        val last = if (firstHeld == null) null else lastHeld
-        // Plain fields from here on, as nothing may fail once one of them has changed.
-        if (last == null) firstHeld = added else last.next = added
+        val last = if (oldest == null) null else lastHeld
+        val first = if (oldest == null) added else if (isFull) oldest.next else oldest
+        if (last != null) last.next = added
+        // Plain fields from here on, as nothing may fail once one of them has changed. No branch either, as a full JVM
+        // heap can end this at one not taken before.
+        firstHeld = first
         lastHeld = added
+        heldCount = count
         at[0] = OWED_TO_NONE
-        if (isFull) firstHeld = firstHeld?.next else heldCount++
         droppedFromThisHold = fromThisHold
         droppedFromHolds = fromHolds
         return isFull

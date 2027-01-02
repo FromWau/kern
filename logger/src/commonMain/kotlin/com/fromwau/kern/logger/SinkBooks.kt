@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.update
  * @param tellsGivenUp whether the sink is told what it is not handed again, by whoever calls [takeGivenUp].
  * @param sends whether the sink suspends in its calls, which it then knows as sends.
  * @param gather how long entries wait for more to be written with them.
- * @param noRoom how many log calls had no room to queue their entry.
+ * @param noRoom tells whether log calls had no room to queue their entry.
  */
 internal class SinkBooks(
     private val queue: EntryQueue,
@@ -29,7 +29,7 @@ internal class SinkBooks(
     private val sends: Boolean,
     private val gather: Duration,
     private val host: SinkHost,
-    private val noRoom: NoRoomOfSink,
+    private val noRoom: NoRoomMarks,
 ) {
     // Guards every field below. The queue has a lock of its own, for the log calls, which is only ever taken inside.
     private val lock = Lock()
@@ -37,8 +37,11 @@ internal class SinkBooks(
     private val losses = Losses()
     private var failures = Failures()
 
-    // How many of noRoom the losses count already: noRoom itself is never set back, as log calls add to it meanwhile.
-    private var countedNoRoom = 0
+    // What noRoom came to as the losses last noted it: it is never set back, as log calls raise it meanwhile.
+    private var seenNoRoom = noRoom.sum
+
+    // Whether the health was told of anew since the count broke, which whatever broke it had no room to do.
+    private var isBreakSeen = false
 
     // What a BatchSink failed on and is not handed again, until its worker says so to it between two calls.
     private var givenUp = emptyList<LogEntry>()
@@ -67,12 +70,11 @@ internal class SinkBooks(
     // than the removal took is lost after that, and shows in health alone.
     private var isEndReported = false
 
-    // Made ahead, as every write looks for what the queue dropped.
-    private val countDrops = object : CountDropped {
-        override fun count(dropped: Gap, atEnd: Long) {
-            isUntold = true
-            losses.countDropped(dropped.count - atEnd, atEnd, dropped.from, dropped.to)
-        }
+    // Made ahead, as a class that is first needed on a full heap stays broken.
+    private val countDrops: (QueueDrops) -> Unit = { dropped ->
+        isUntold = true
+        losses.count(DropCause.QUEUE_FULL, dropped.full, dropped.from, dropped.to)
+        losses.count(DropCause.CLOSED, dropped.atEnd, dropped.from, dropped.to)
     }
 
     private val publishedHealth = MutableStateFlow(SinkHealth())
@@ -231,9 +233,18 @@ internal class SinkBooks(
         wait.end()
     }
 
-    /** Has the losses count what [counts] has for this sink at [place] too, which is to replace [inForce]. */
-    fun countIn(counts: NoRoomCounts, place: Int, inForce: NoRoomCounts) =
-        lock.withLock { noRoom.follow(counts, place, inForce) }
+    /**
+     * Looks from now on for log calls without room at the level of the severity [leastSevere] and above, and where
+     * [isToWiden] at no fewer levels than before.
+     */
+    fun lookForNoRoomFrom(leastSevere: Int, isToWiden: Boolean) = lock.withLock {
+        val next = if (isToWiden) minOf(leastSevere, noRoom.leastSevere) else leastSevere
+        if (next != noRoom.leastSevere) {
+            countDropped()
+            noRoom.leastSevere = next
+            seenNoRoom = noRoom.sum
+        }
+    }
 
     fun isSettled(target: Long): Boolean = queue.isSettled(target)
 
@@ -275,29 +286,30 @@ internal class SinkBooks(
         }
 
     /** What the sink's next warning has to tell; null for nothing, or where [call] is not current any more. */
-    fun toTell(call: Call): Gap? = lock.withLock {
+    fun toTell(call: Call): Untold? = lock.withLock {
         if (runningPhase?.call !== call) return null
         countDropped()
-        losses.toTell()
+        losses.toTell(isCountBroken)
     }
 
-    /** Says that the warning about [gap] went into the sink. */
-    fun told(gap: Gap) = lock.withLock { losses.written(gap) }
+    /** Says that the warning about [untold] went into the sink. */
+    fun told(untold: Untold) = lock.withLock { losses.written(untold) }
 
     /** Counts [count] entries that the sink took and then lost by itself. */
     fun lostBySink(count: Long, from: Instant, to: Instant) = telling {
-        losses.count(DropCause.OTHER, count, from, to)
         isUntold = true
+        losses.counting { losses.count(DropCause.OTHER, count, from, to) }
     }
 
     /** Counts [entry] as lost to [error] though its write went well. A warning is written again instead. */
     fun lostAfterWrite(entry: LogEntry, error: SinkError) {
         val told = entry.fields[DROPPED_FIELD] as? Long
+        val toldNoRoom = entry.fields[NO_ROOM_FIELD] as? Boolean ?: false
         telling {
-            if (entry.tag == INTERNAL_TAG && told != null) {
-                losses.notWritten(told, entry.timestamp)
+            if (entry.tag == INTERNAL_TAG && (told != null || toldNoRoom)) {
+                losses.notWritten(told, toldNoRoom, entry.timestamp)
             } else {
-                losses.count(DropCause.FAILED, listOf(entry))
+                losing(DropCause.FAILED, listOf(entry)) {}
             }
             failures = failures.copy(count = failures.count + 1, last = error)
             isUntold = true
@@ -356,6 +368,8 @@ internal class SinkBooks(
         } else {
             answerFor(call, result)
         }
+        // The sink may have written it, so nobody can say whether it is lost.
+        if (result == null && call is Call.Write && call.batch.isTransformed) breakCount(call)
         val hasTaken = failure == null || failure is SinkError.Rejected && failure.entries != null
         val thrown = ((failure as? SinkError.Dropped)?.error as? Thrown)?.throwable
         val isNew = answered(call, failure, hasTaken)
@@ -366,6 +380,11 @@ internal class SinkBooks(
         val left = tell(Action.Returned(call, resultOf(failure), spread = 0.0))
         // Let go of before its close got to the sink's own, which nobody else calls any more.
         return if (call is Call.Close && !call.isReached && isLetGo) Todo.CloseAndEnd else left
+    }
+
+    /** Says that no number of lost entries can be trusted any more, where [call] is what the sink does now. */
+    private fun breakCount(call: Call) = lock.withLock {
+        if (runningPhase?.call === call) losses.isCountBroken = true
     }
 
     /** The error in [result] as far as it is about the entries of [call]; null for none. */
@@ -403,8 +422,8 @@ internal class SinkBooks(
     }
 
     /**
-     * The state after [action], with the entries that loses counted. Where this breaks off nothing has changed but what
-     * is counted already, and the same action may be told again.
+     * The state after [action], with the entries that loses counted. Where this breaks off the state is as before, and
+     * the same action may be told again.
      */
     private fun move(action: Action): Todo {
         val next = next(core, action, onFailure, viewOfQueue(), TimeSource.Monotonic.markNow())
@@ -420,10 +439,10 @@ internal class SinkBooks(
         val batch = core.batchInHand
         losing(lost?.cause ?: DropCause.OTHER, lost?.entries.orEmpty()) {
             if (batch != null && batch !== following.batchInHand) queue.settle(batch)
+            // Plain fields from here on, as nothing may fail once one of them has changed.
+            givenUp = allGivenUp
+            core = following
         }
-        // Plain fields from the count on, as nothing may fail once one of them has changed.
-        givenUp = allGivenUp
-        core = following
         if (hasNewState || hasEnded) isUntold = true
         return todo
     }
@@ -460,45 +479,40 @@ internal class SinkBooks(
             val _ = queue.end()
             countDropped()
         } else {
-            queue.drain(
-                losses.byCause,
-                cause.ordinal,
-                object : CountLost {
-                    override fun countWith(entries: List<LogEntry>): Long {
-                        if (entries.isNotEmpty()) isUntold = true
-                        return losses.with(cause, entries)
-                    }
-                },
-            )
+            isUntold = true
+            queue.drain { entries -> losses.count(cause, entries) }
         }
         gatherEnd = null
     }
 
-    /**
-     * Counts [entries] as lost to [cause] once [leave] has taken them from where they were, in one go: where [leave]
-     * throws they are still there and not counted, and nothing after it may fail.
-     */
+    /** Counts [entries] as lost to [cause] and has [leave] take them from where they were. */
     private inline fun losing(cause: DropCause, entries: List<LogEntry>, leave: () -> Unit) {
-        val counts = losses.byCause
-        val place = cause.ordinal
-        val count = losses.with(cause, entries)
-        if (entries.isNotEmpty()) isUntold = true
-        leave()
-        counts[place] = count
+        // Without a count to break, as a full stack can end what most steps have to do here too.
+        if (entries.isEmpty()) return leave()
+        isUntold = true
+        losses.counting {
+            losses.count(cause, entries)
+            leave()
+        }
     }
 
-    /** Counts what the queue dropped by itself and the log calls that had no room. */
+    /** Whether nobody can say any more how many entries were lost. */
+    private val isCountBroken: Boolean
+        get() = queue.isCountBroken || losses.isCountBroken
+
+    /** Counts what the queue dropped by itself, and notes that log calls had no room or that a count broke. */
     private fun countDropped() {
         queue.takeDropped(countDrops)
-        val calls = noRoom.total
-        if (calls != countedNoRoom) {
-            // Fewer than before where a thread that was stopped while it added one wrote back an old value.
-            if (calls > countedNoRoom) {
-                val now = now()
-                losses.count(DropCause.NO_ROOM, (calls - countedNoRoom).toLong(), now, now)
-                isUntold = true
-            }
-            countedNoRoom = calls
+        // No log call under way sends to a sink that is removed.
+        val raised = if (core.order is Order.Remove) seenNoRoom else noRoom.sum
+        if (raised != seenNoRoom) {
+            losses.noteNoRoom()
+            isUntold = true
+            seenNoRoom = raised
+        }
+        if (isCountBroken && !isBreakSeen) {
+            isUntold = true
+            isBreakSeen = true
         }
     }
 
@@ -508,17 +522,22 @@ internal class SinkBooks(
      */
     private fun lossToReport(): LossReport? {
         val phase = core.phase
-        val inAll = losses.total
+        val isBroken = isCountBroken
         val closed = losses[DropCause.CLOSED]
         val dropped = closed - reportedClosed
         val report = when {
             isEndReported -> null
-            phase is Phase.Dead -> lossAtEnd(phase, inAll, sends)
+            phase is Phase.Dead -> lossAtEnd(
+                phase,
+                inAll = losses.total.takeUnless { isBroken },
+                hadNoRoom = losses.hadNoRoom || isBroken,
+                sends,
+            )
             // Told of as the removal ends.
             dropped == 0L || core.order is Order.Remove -> null
             // A failing sink has been reported for its failure already.
             failures.since != null -> null
-            else -> lossOfClose(dropped)
+            else -> lossOfClose(dropped.takeUnless { isBroken })
         }
         isEndReported = phase is Phase.Dead
         reportedClosed = closed
@@ -528,10 +547,11 @@ internal class SinkBooks(
     private fun madeHealth(): SinkHealth {
         val start = failures.start
         return SinkHealth(
-            losses.toMap(),
+            losses.toMap().takeUnless { isCountBroken },
             failures.count,
             failingSince = failures.since ?: start?.since,
             lastError = start?.error ?: failures.last,
+            hadNoRoom = losses.hadNoRoom || isCountBroken,
         )
     }
 

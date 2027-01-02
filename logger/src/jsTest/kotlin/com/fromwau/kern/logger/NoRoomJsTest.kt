@@ -187,23 +187,42 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
         val hasNoSinksInForce: Boolean
             get() = logger.inForce.sinks.isEmpty()
 
-        /** What each sink wrote and lost, where that is not every entry once. */
+        /** What each sink wrote and lost, where that is not every entry once, or a note that it may have lost some. */
         fun wrong(): List<String> = deaf.messages + sinks.zip(installed) { sink, handle ->
             val written = sink.messages.filter { it.startsWith("entry") }
-            val lost = handle.health.value.dropped
-            "${sink.name}: $written written, $lost lost, ${handle.queued} queued, ${handle.state.value}".takeIf {
-                written.toSet().size != written.size || written.size + lost != entries.toLong() || handle.queued != 0
+            val health = handle.health.value
+            "${sink.name}: $written written, $health, ${handle.queued} queued, ${handle.state.value}".takeIf {
+                written.toSet().size != written.size || !health.accountsFor(entries, written.size) || handle.queued != 0
             }
         }.filterNotNull()
+
+        val hasNoted: Boolean
+            get() = installed.any { it.health.value.hadNoRoom }
+
+        /** What is wrong of a log call to this, which is to be there once, or noted and told of. */
+        suspend fun wrongAfterLog(hasThrown: Boolean): List<String> {
+            log.i { "after" }
+            val flushed = (logger.awaitFlushed().errorOrNull() as? FlushError.Lost)?.lost.orEmpty()
+            return sinks.zip(installed) { sink, handle ->
+                val written = sink.entries.filter { it.tag == "app" && it.message != "after" }.map { it.message }
+                val health = handle.health.value
+                val expected = SinkError.Lost(0, hadNoRoom = true).takeIf { health.hadNoRoom }
+                val isRight = written.size <= 1 && (written.size == 1 || hasThrown || health.hadNoRoom) &&
+                    health == SinkHealth(hadNoRoom = health.hadNoRoom) &&
+                    flushed[sink.name] == expected &&
+                    sink.entries.any { it.warnsOfNoRoom } == health.hadNoRoom &&
+                    sink.messages.last() == "after"
+                "${sink.name}: ${sink.messages}, $health, $flushed, thrown: $hasThrown".takeUnless { isRight }
+            }.filterNotNull()
+        }
     }
 
     // Plain fields and arrays, as noting a call must need no room either.
     private var calling = LOG
     private var targets = emptyArray<Target>()
     private var loggers = emptyArray<Logger>()
+    private var logs = emptyArray<TaggedLogger>()
     private var handles = emptyArray<InstalledSink>()
-    private val logger = testLogger()
-    private val log = logger.tag("app")
     private var framesLeft = 0
 
     /** Only each frame of a full stack whose number this divides makes a call. */
@@ -228,7 +247,7 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
     @AfterTest
     fun cleanup() {
         traces.reset()
-        (targets.map { it.logger } + logger).forEach { it.removeAll() }
+        targets.forEach { it.logger.removeAll() }
     }
 
     /** Runs [test], then has its targets end: the next test shares their dispatcher, and its waits have a limit. */
@@ -267,12 +286,12 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
         // Each call is one step on what was looked up before, so whatever is thrown from here on comes from it.
         tries += 1
         when (calling) {
-            LOG -> log.i(message = message)
-            LOG_THROWABLE -> log.e(FullStack, message = message)
-            LOG_ERROR -> failure.logError(log, message = message)
-            LOG_ERROR_AT -> failure.logError(log, level = level, message = message)
-            LOG_ERROR_PICKED -> failure.logError(log, level = pick, message = message)
-            LOGGER_LOG -> logger.log("app", level, message = message)
+            LOG -> logs[tries - 1].i(message = message)
+            LOG_THROWABLE -> logs[tries - 1].e(FullStack, message = message)
+            LOG_ERROR -> failure.logError(logs[tries - 1], message = message)
+            LOG_ERROR_AT -> failure.logError(logs[tries - 1], level = level, message = message)
+            LOG_ERROR_PICKED -> failure.logError(logs[tries - 1], level = pick, message = message)
+            LOGGER_LOG -> loggers[tries - 1].log("app", level, message = message)
             FLUSH -> answers[tries - 1] = loggers[tries - 1].flush()
             CLOSE -> answers[tries - 1] = loggers[tries - 1].close()
             CLOSE_SINK -> answers[tries - 1] = handles[tries - 1].close()
@@ -327,53 +346,46 @@ abstract class NoRoomJsTest(private val firstStack: Int) {
     private fun makeTargets(target: () -> Target) {
         targets = Array(MOST_CALLS) { target() }
         loggers = Array(targets.size) { targets[it].logger }
+        logs = Array(targets.size) { targets[it].log }
         handles = Array(targets.size) { targets[it].installed[0] }
     }
 
-    /** That each entry one kind of log call logs is written or counted, and told of. */
-    private suspend fun assertWrittenOrCounted(calling: Int) {
-        val sinks = listOf(Recorder("first"), Recorder("second"))
-        val installed = sinks.map { logger.addOrFail(it) }
+    /** That each entry one kind of log call logs is written once, or that a sink without it says that it lost some. */
+    private suspend fun assertWrittenOrNoted(calling: Int) {
+        makeTargets { Target() }
         callOnFullStack(calling)
-        val counted = installed.map { it.health.value.dropped }
-        log.i { "after" }
+        assertTrue(targets.any { it.hasNoted }, "nothing had no room")
 
-        val flushed = assertIs<FlushError.Lost>(logger.awaitFlushed().errorOrNull()).lost
-        val began = tries - thrown
-        sinks.zip(installed).forEachIndexed { index, (sink, handle) ->
-            val written = sink.messages.filter { it != "after" && !it.startsWith("dropped") }
-            assertEquals(written.toSet().size, written.size, "written twice")
-            assertEquals(began.toLong(), written.size + counted[index], "written or counted, of $tries")
-            assertEquals(mapOf(DropCause.NO_ROOM to counted[index]), handle.health.value.droppedBy)
-            assertEquals(counted[index], flushed[sink.name]?.count)
-            assertEquals(counted[index], sink.entries.sumOf { it.warnsOf ?: 0 })
-            assertEquals("after", sink.messages.last())
+        val wrong = targets.take(tries).flatMapIndexed { index, target ->
+            target.wrongAfterLog(hasThrown = throws[index] != null)
         }
+
+        assertEquals(emptyList(), wrong)
     }
 
     @Test
-    fun `every log call on a full stack is written or counted and told of`() =
-        runTest { assertWrittenOrCounted(LOG) }
+    fun `every log call on a full stack is written or noted as lost and told of`() =
+        targetTest { assertWrittenOrNoted(LOG) }
 
     @Test
-    fun `every throwable logged on a full stack is written or counted and told of`() =
-        runTest { assertWrittenOrCounted(LOG_THROWABLE) }
+    fun `every throwable logged on a full stack is written or noted as lost and told of`() =
+        targetTest { assertWrittenOrNoted(LOG_THROWABLE) }
 
     @Test
-    fun `every error logged on a full stack is written or counted and told of`() =
-        runTest { assertWrittenOrCounted(LOG_ERROR) }
+    fun `every error logged on a full stack is written or noted as lost and told of`() =
+        targetTest { assertWrittenOrNoted(LOG_ERROR) }
 
     @Test
-    fun `every error logged at a level on a full stack is written or counted and told of`() =
-        runTest { assertWrittenOrCounted(LOG_ERROR_AT) }
+    fun `every error logged at a level on a full stack is written or noted as lost and told of`() =
+        targetTest { assertWrittenOrNoted(LOG_ERROR_AT) }
 
     @Test
-    fun `every error logged at a picked level on a full stack is written or counted and told of`() =
-        runTest { assertWrittenOrCounted(LOG_ERROR_PICKED) }
+    fun `every error logged at a picked level on a full stack is written or noted as lost and told of`() =
+        targetTest { assertWrittenOrNoted(LOG_ERROR_PICKED) }
 
     @Test
-    fun `every entry given to the logger itself on a full stack is written or counted and told of`() =
-        runTest { assertWrittenOrCounted(LOGGER_LOG) }
+    fun `every entry given to the logger itself on a full stack is written or noted as lost and told of`() =
+        targetTest { assertWrittenOrNoted(LOGGER_LOG) }
 
     @Test
     fun `an entry pending as a flush meets a full stack is written once`() =

@@ -51,6 +51,7 @@ private const val ASKED_AGAIN = 2
  *
  * @param batch the most entries of one write.
  * @param gather how long entries wait for more to be written with them.
+ * @param noRoomAt the marks of the sink's logger for log calls that had no room before they got here.
  * @param scope what the worker runs in, for as long as the program does. Its handler gets what a worker died of.
  * @param dispatchers makes a dispatcher that runs one task at a time and may be blocked: one is the worker's, and each
  *   deadline and each caller that waits has its own, as a sink that hangs blocks the worker's.
@@ -65,9 +66,10 @@ internal class SinkRunner(
     gather: Duration,
     private val host: SinkHost,
     private val scope: CoroutineScope,
+    noRoomAt: IntArray = IntArray(Severity.OFF + 1),
     private val dispatchers: () -> CoroutineDispatcher = ::sinkDispatcher,
 ) {
-    /** One number: how many entries this had no room to queue. Those that did not get here are in [NoRoomCounts]. */
+    /** One number that [raise] marks where this had no room to queue an entry. */
     val noRoom = IntArray(1)
 
     private val queue = EntryQueue(capacity, drop)
@@ -79,7 +81,7 @@ internal class SinkRunner(
         sends = configured.sink is SuspendingSink,
         gather,
         host,
-        NoRoomOfSink(noRoom),
+        NoRoomMarks(noRoomAt, noRoom, configured.config.leastSevere),
     )
 
     // Made ahead, as a log call says so of a full queue again and again, mostly for a report already made.
@@ -172,10 +174,16 @@ internal class SinkRunner(
         get() = books.isDead && !(books.isLetGo && isInCall)
 
     /** Has the calls from the next one on use the settings and the transform of [configured], for the same sink. */
-    fun configure(configured: ConfiguredSink) = calls.configured.store(configured)
+    fun configure(configured: ConfiguredSink) {
+        calls.configured.store(configured)
+        books.lookForNoRoomFrom(configured.config.leastSevere, isToWiden = false)
+    }
 
-    /** Has the sink's losses count what [counts] has for the sink at [place] too, which is to replace [inForce]. */
-    fun countIn(counts: NoRoomCounts, place: Int, inForce: NoRoomCounts) = books.countIn(counts, place, inForce)
+    /**
+     * Says that [config] is about to be in force, for [configure] to be called once it is. Until then a log call
+     * without room is noticed under both.
+     */
+    fun expect(config: SinkConfig) = books.lookForNoRoomFrom(config.leastSevere, isToWiden = true)
 
     /**
      * Queues [entry], or drops one as the sink's [DropPolicy] says when the queue is full, or [entry] itself once the
@@ -194,10 +202,8 @@ internal class SinkRunner(
         val offered = orWithoutRoom(
             call = { queue.offer(entry, behindOwn, mayWait, at) },
             failed = {
-                if (at[0] != at[1]) {
-                    settled(at)
-                    noRoom[0] = noRoom[0] + 1
-                }
+                settled(at)
+                raise(noRoom, 0)
                 // It may have the entry all the same, and then nothing woke the worker.
                 isWakeLost = true
                 return null

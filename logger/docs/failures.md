@@ -105,12 +105,15 @@ Log.sinks.value.forEach { sink ->
         var known = 0L
         sink.health.collect { health ->
             val since = health.failingSince
+            val dropped = health.dropped
             if (since != null) {
                 showBanner("${sink.name} has failed since $since: ${health.lastError}")
-            } else if (health.dropped > known) {
-                showBanner("${sink.name} lost ${health.dropped - known} entries")
+            } else if (dropped == null) {
+                showBanner("${sink.name} lost entries, and nobody can say how many")
+            } else if (dropped > known) {
+                showBanner("${sink.name} lost ${dropped - known} entries")
             }
-            known = health.dropped
+            known = dropped ?: known
         }
     }
 }

@@ -1,9 +1,7 @@
 package com.fromwau.kern.logger
 
-import com.fromwau.kern.result.assertSuccess
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlinx.coroutines.test.runTest
 
 /** What one count of an entry that had no room means for each sink. */
 class NoRoomCountsTest {
@@ -46,35 +44,5 @@ class NoRoomCountsTest {
         levels.count(LogLevel.WTF)
 
         assertEquals(listOf(0, 1), levels.noRoom.lost(2))
-    }
-
-    @Test
-    fun `a sink keeps what was counted while other configs were in force`() = runTest {
-        val logger = testLogger()
-        val sink = Recorder("kept")
-        val installed = logger.addOrFail(sink)
-        fun countOne() = countNoRoom(logger.noRoomInForce[0], noRoomCell(LogLevel.INFO.severity))
-
-        countOne()
-        repeat(3) { round ->
-            logger.configureHere { it.copy(sinks = listOf(ConfiguredSink(Recorder("$round"))) + it.sinks.last()) }
-                .assertSuccess()
-            countOne()
-        }
-
-        assertEquals(mapOf(DropCause.NO_ROOM to 4L), installed.health.value.droppedBy)
-        logger.removeAll()
-    }
-
-    @Test
-    fun `what counts for a sink once it was removed is in its health`() = runTest {
-        val logger = testLogger()
-        val installed = logger.addOrFail(Recorder("removed"))
-        val cells = logger.noRoomInForce[0]
-
-        logger.removeAll()
-        countNoRoom(cells, noRoomCell(LogLevel.INFO.severity))
-
-        assertEquals(mapOf(DropCause.NO_ROOM to 1L), installed.health.value.droppedBy)
     }
 }

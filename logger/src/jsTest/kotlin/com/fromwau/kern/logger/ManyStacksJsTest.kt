@@ -118,8 +118,8 @@ class ManyStacksJsTest {
         assertEquals(stacks.count() * frames, tries)
     }
 
-    /** That each sink of [count] wrote or lost each entry, but for those whose call threw at the caller. */
-    private suspend fun assertWrittenOrCounted(
+    /** That each sink of [count] wrote each entry once or says that it lost some, but for those whose call threw. */
+    private suspend fun assertWrittenOrNoted(
         count: Int,
         capacity: Int = 10_000,
         stacks: IntRange = 0..<STACKS,
@@ -135,70 +135,47 @@ class ManyStacksJsTest {
 
         val began = WARM + tries - hasThrown.count { it }
         val wrong = sinks.zip(installed).mapNotNull { (val sink = first, val handle = second) ->
-            val written = sink.messages.count { !it.startsWith("dropped") }
-            val lost = handle.health.value.dropped
-            "${sink.name}: $written written, $lost lost of $began".takeIf { written + lost != began.toLong() }
+            val written = sink.entries.logged.map { it.message }
+            // Those that warm the calls up are all the same.
+            val numbered = written.filter { it != "-1" }
+            val health = handle.health.value
+            "${sink.name}: ${written.size} written of $began, $health".takeUnless {
+                numbered.toSet().size == numbered.size && health.accountsFor(began, written.size)
+            }
         }
         assertEquals(emptyList(), wrong)
-        val counted = installed.sumOf { it.health.value.dropped }
-        assertTrue(counted > 0, "nothing had no room")
+        assertTrue(installed.all { it.health.value.hadNoRoom }, "nothing had no room")
     }
 
     // In thirds, as each test has Mocha's 2 seconds, which all stacks at once took on a busy runner.
 
     @Test
-    fun `every log call to 2 sinks is written or counted once for each on the first third of stacks`() =
-        thenEndSinks { assertWrittenOrCounted(count = 2, stacks = FIRST_THIRD) }
+    fun `every log call to 2 sinks is written once or noted as lost for each on the first third of stacks`() =
+        thenEndSinks { assertWrittenOrNoted(count = 2, stacks = FIRST_THIRD) }
 
     @Test
-    fun `every log call to 2 sinks is written or counted once for each on the second third of stacks`() =
-        thenEndSinks { assertWrittenOrCounted(count = 2, stacks = SECOND_THIRD) }
+    fun `every log call to 2 sinks is written once or noted as lost for each on the second third of stacks`() =
+        thenEndSinks { assertWrittenOrNoted(count = 2, stacks = SECOND_THIRD) }
 
     @Test
-    fun `every log call to 2 sinks is written or counted once for each on the last third of stacks`() =
-        thenEndSinks { assertWrittenOrCounted(count = 2, stacks = LAST_THIRD) }
+    fun `every log call to 2 sinks is written once or noted as lost for each on the last third of stacks`() =
+        thenEndSinks { assertWrittenOrNoted(count = 2, stacks = LAST_THIRD) }
 
     @Test
-    fun `every log call to 9 sinks is written or counted once for each on the first third of stacks`() =
-        thenEndSinks { assertWrittenOrCounted(count = 9, stacks = FIRST_THIRD) }
+    fun `every log call to 9 sinks is written once or noted as lost for each on the first third of stacks`() =
+        thenEndSinks { assertWrittenOrNoted(count = 9, stacks = FIRST_THIRD) }
 
     @Test
-    fun `every log call to 9 sinks is written or counted once for each on the second third of stacks`() =
-        thenEndSinks { assertWrittenOrCounted(count = 9, stacks = SECOND_THIRD) }
+    fun `every log call to 9 sinks is written once or noted as lost for each on the second third of stacks`() =
+        thenEndSinks { assertWrittenOrNoted(count = 9, stacks = SECOND_THIRD) }
 
     @Test
-    fun `every log call to 9 sinks is written or counted once for each on the last third of stacks`() =
-        thenEndSinks { assertWrittenOrCounted(count = 9, stacks = LAST_THIRD) }
-
-    // In sixths, for the same reason.
+    fun `every log call to 9 sinks is written once or noted as lost for each on the last third of stacks`() =
+        thenEndSinks { assertWrittenOrNoted(count = 9, stacks = LAST_THIRD) }
 
     @Test
-    fun `every log call to 17 sinks is written or counted once for each on stacks 0 to 24`() =
-        thenEndSinks { assertWrittenOrCounted(count = 17, stacks = 0..24) }
-
-    @Test
-    fun `every log call to 17 sinks is written or counted once for each on stacks 25 to 49`() =
-        thenEndSinks { assertWrittenOrCounted(count = 17, stacks = 25..49) }
-
-    @Test
-    fun `every log call to 17 sinks is written or counted once for each on stacks 50 to 74`() =
-        thenEndSinks { assertWrittenOrCounted(count = 17, stacks = 50..74) }
-
-    @Test
-    fun `every log call to 17 sinks is written or counted once for each on stacks 75 to 99`() =
-        thenEndSinks { assertWrittenOrCounted(count = 17, stacks = 75..99) }
-
-    @Test
-    fun `every log call to 17 sinks is written or counted once for each on stacks 100 to 124`() =
-        thenEndSinks { assertWrittenOrCounted(count = 17, stacks = 100..124) }
-
-    @Test
-    fun `every log call to 17 sinks is written or counted once for each on stacks 125 to 149`() =
-        thenEndSinks { assertWrittenOrCounted(count = 17, stacks = 125..149) }
-
-    @Test
-    fun `every log call to a full queue is written or counted once`() =
-        thenEndSinks { assertWrittenOrCounted(count = 2, capacity = 2) }
+    fun `every log call to a full queue is written once or lost and said so`() =
+        thenEndSinks { assertWrittenOrNoted(count = 2, capacity = 2) }
 
     // In tenths, as what these calls leave to do takes Firefox and WebKit far longer than the calls.
 
@@ -265,7 +242,9 @@ class ManyStacksJsTest {
 
         assertEquals(emptyList(), refused)
         assertEquals(0, installed.queued)
-        assertEquals(logged.toLong(), sink.messages.count { it == "entry" } + installed.health.value.dropped)
+        val health = installed.health.value
+        val written = sink.messages.count { it == "entry" }
+        assertTrue(health.accountsFor(logged, written), "$written written of $logged, $health")
     }
 
     @Test

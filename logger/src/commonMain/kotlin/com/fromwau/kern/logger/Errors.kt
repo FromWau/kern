@@ -66,9 +66,16 @@ public sealed interface SinkError : ResultError {
      * close reporting this dropped included. Every flush and close reports the whole count, so the last one alone
      * tells whether anything was lost.
      *
+     * @param count null where nobody can say how many, as [SinkHealth.droppedBy] tells. Zero where [hadNoRoom] is all
+     *   there is to say.
      * @param lastError what the sink failed with last, as [SinkHealth.lastError]; null if it never did.
+     * @param hadNoRoom whether the sink may have lost more than [count], as [SinkHealth.hadNoRoom].
      */
-    public data class Lost(val count: Long, val lastError: SinkError? = null) : SinkError
+    public data class Lost(
+        val count: Long?,
+        val lastError: SinkError? = null,
+        val hadNoRoom: Boolean = false,
+    ) : SinkError
 }
 
 /**

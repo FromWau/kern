@@ -57,7 +57,9 @@ private fun Logger.shutDown() {
     close().getOrElse { failed ->
         val errors = (failed as? CloseError.Failed)?.errors?.values?.flatten() ?: error("$failed")
         if (errors.any { it !is SinkError.Lost }) error("$failed")
-        println("dropped ${errors.sumOf { (it as SinkError.Lost).count }} entries the sink could not keep up with")
+        val counts = errors.map { (it as SinkError.Lost).count }
+        val dropped = if (null in counts) "uncounted" else "${counts.sumOf { it ?: 0L }}"
+        println("dropped $dropped entries the sink could not keep up with")
     }
     configure { LoggerConfig(emptyList()) }.getOrElse { error("$it") }
     file.deleteRecursively().getOrElse { error("$it") }

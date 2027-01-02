@@ -41,10 +41,10 @@ class DropReportTest {
 
     /** Fills the queue of [installed] until it drops, then lets it write everything left. */
     private suspend fun burst(installed: InstalledSink, log: TaggedLogger = this.log) {
-        val dropped = installed.health.value.dropped
+        val dropped = installed.health.value.dropped!!
         open.value = false
         repeat(10) { log.i { "entry $it" } }
-        assertEquals(true, installed.health.value.dropped > dropped, "the burst dropped nothing")
+        assertEquals(true, installed.health.value.dropped!! > dropped, "the burst dropped nothing")
         open.value = true
         eventually { installed.queued == 0 }
     }

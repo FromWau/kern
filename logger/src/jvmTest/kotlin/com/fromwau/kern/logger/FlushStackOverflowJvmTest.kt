@@ -78,10 +78,11 @@ internal object FlushOverflowProgram {
         logger.tag("app").i { "after" }
         val flushed = logger.flush()
         val installed = logger.sinks.value.single()
-        val dropped = installed.health.value.dropped
-        val lost = Err(FlushError.Lost(mapOf(installed.name to SinkError.Lost(dropped)), emptyMap()))
-        val isRight = flushed == if (dropped == 0L) Ok(Flushed.FullyWritten) else lost
-        return if (isRight && sink.messages.last() == "after") null else "a flush gives $flushed, $dropped dropped"
+        val health = installed.health.value
+        val error = SinkError.Lost(health.dropped, hadNoRoom = health.hadNoRoom)
+        val lost = Err(FlushError.Lost(mapOf(installed.name to error), emptyMap()))
+        val isRight = flushed == if (error == SinkError.Lost(0)) Ok(Flushed.FullyWritten) else lost
+        return if (isRight && sink.messages.last() == "after") null else "a flush gives $flushed for $health"
     }
 
     @JvmStatic

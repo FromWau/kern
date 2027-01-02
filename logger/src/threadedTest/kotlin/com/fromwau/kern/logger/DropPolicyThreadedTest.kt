@@ -145,7 +145,7 @@ class DropPolicyThreadedTest {
         val _ = logger.awaitFlushed(10.seconds)
 
         val written = sink.entries.filter { it.tag != INTERNAL_TAG }
-        assertEquals(threads * perThread.toLong(), written.size + installed.health.value.dropped)
+        assertEquals(threads * perThread.toLong(), written.size + installed.health.value.dropped!!)
         assertEquals(0, installed.queued)
         written.groupBy { it.tag }.forEach { (val thread = key, val entries = value) ->
             val seqs = entries.map { it.fields["seq"] as Int }

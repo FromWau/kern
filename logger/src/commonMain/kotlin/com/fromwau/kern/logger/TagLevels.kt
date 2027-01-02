@@ -24,8 +24,7 @@ internal class TagLevels(configs: List<SinkConfig>) {
 
     /** The least severe level each sink takes for any tag. */
     val leastSevere: SinkLevels = levelsWith { index ->
-        val config = configs[index]
-        (config.tags.values + config.level).minOf { it.severity }
+        configs[index].leastSevere
     }
 
     private val untagged = levelsWith { index -> configs[index].level.severity }
@@ -79,6 +78,10 @@ private fun Array<String>.longestCovering(tag: String): Int {
     }
     return longest
 }
+
+/** The severity of the least severe level that a sink with these settings takes for any tag. */
+internal val SinkConfig.leastSevere: Int
+    get() = (tags.values + level).minOf { it.severity }
 
 /** These settings with a copy of their tags, which nothing changes any more. */
 internal fun SinkConfig.withOwnTags(): SinkConfig = copy(tags = tags.toMap())

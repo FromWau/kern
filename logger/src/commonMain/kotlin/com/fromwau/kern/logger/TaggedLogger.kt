@@ -36,7 +36,7 @@ public class TaggedLogger internal constructor(
     private val bound: BoundFields? = null,
 ) {
     @JvmField
-    internal val noRoom: Array<IntArray> = logger.noRoomInForce
+    internal val noRoomAt: IntArray = logger.noRoomAt
 
     internal val levels: Array<LogLevel> = logger.levels
 
@@ -301,7 +301,7 @@ public class TaggedLogger internal constructor(
                 owed = now
                 if (now != null) send(level, throwable, error, fields, message, now)
             },
-            failed = { countOwed(owed, noRoom[0], noRoomCell(severity)) },
+            failed = { raiseIfOwed(owed, noRoomAt, severity) },
         )
     }
 
@@ -372,7 +372,7 @@ public fun <S, E : ResultError> Result<S, E>.logError(
                 if (now != null) log.send(log.levels[Severity.ERROR], null, error, fields, message, now)
             }
         },
-        failed = { if (isErrorWithoutCall) countOwed(owed, log.noRoom[0], noRoomCell(Severity.ERROR)) },
+        failed = { if (isErrorWithoutCall) raiseIfOwed(owed, log.noRoomAt, Severity.ERROR) },
     )
     return this
 }
@@ -404,7 +404,7 @@ public fun <S, E : ResultError> Result<S, E>.logError(
                 if (now != null) log.send(level, null, error, fields, message, now)
             }
         },
-        failed = { if (isErrorWithoutCall) countOwed(owed, log.noRoom[0], noRoomCell(severityIn(log.levels, level))) },
+        failed = { if (isErrorWithoutCall) raiseIfOwed(owed, log.noRoomAt, severityIn(log.levels, level)) },
     )
     return this
 }
@@ -447,7 +447,7 @@ public fun <S, E : ResultError> Result<S, E>.logError(
         failed = {
             // At the level of an error whose level could not be picked.
             val severity = picked?.let { severityIn(log.levels, it) } ?: Severity.ERROR
-            if (isErrorWithoutCall) countOwed(owed, log.noRoom[0], noRoomCell(severity))
+            if (isErrorWithoutCall) raiseIfOwed(owed, log.noRoomAt, severity)
         },
     )
     return this

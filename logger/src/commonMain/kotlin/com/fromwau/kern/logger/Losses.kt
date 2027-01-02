@@ -3,12 +3,18 @@ package com.fromwau.kern.logger
 import kotlin.time.Instant
 
 /**
- * How many entries one sink lost to each [DropCause], and how many of them its warnings have yet to tell of. Guarded by
- * the sink's lock.
+ * How many entries one sink lost to each [DropCause], and what of its losses its warnings have yet to tell of. Guarded
+ * by the sink's lock.
  */
 internal class Losses {
-    /** How many entries were lost to each cause, by its ordinal. What [with] gives is put in here. */
-    val byCause = LongArray(DropCause.entries.size)
+    private val byCause = LongArray(DropCause.entries.size)
+
+    /** Whether a count here may be wrong. Never set back, as nobody can say any more what was missed. */
+    var isCountBroken: Boolean = false
+
+    /** Whether log calls that had no room may have lost it entries too. */
+    var hadNoRoom: Boolean = false
+        private set
 
     // How many of all lost entries the warnings that were written told of. The counters themselves only grow.
     private var told = 0L
@@ -17,49 +23,54 @@ internal class Losses {
     private var lostFrom: Instant? = null
     private var lostTo: Instant? = null
 
+    // Whether a log call had no room since the last warning was made.
+    private var isNoRoomUntold = false
+
+    // Whether a warning that was written told that the count is broken.
+    private var isBreakTold = false
+
     // The last warning made, until it is known to be written: the next one tells of its entries too.
-    private var unwritten: Gap? = null
+    private var unwritten: Untold? = null
 
     val total: Long
         get() = byCause.sum()
 
     operator fun get(cause: DropCause): Long = byCause[cause.ordinal]
 
-    // None of the counts makes an object on a full heap, not even an iterator, and the number itself is the last thing
-    // each changes: one that failed halfway would lose entries or count them again.
-
     /**
-     * How many entries were lost to [cause] once [entries] are too, for the caller to put in [byCause] when nothing
-     * may fail any more.
+     * Runs [change], which counts entries and takes them from where they were, with the count as broken meanwhile. It
+     * stays so where [change] does not get to its end, which a full JVM heap can do with no `catch` run. What may fail
+     * for an ordinary reason comes before this, or the count is broken for nothing.
      */
-    fun with(cause: DropCause, entries: List<LogEntry>): Long {
+    inline fun counting(change: () -> Unit) {
+        val before = isCountBroken
+        isCountBroken = true
+        change()
+        isCountBroken = before
+    }
+
+    // None of the counts makes an object, not even an iterator, which a full heap has no room for.
+
+    /** Counts [entries]. To be called in [counting]. */
+    fun count(cause: DropCause, entries: List<LogEntry>) {
         for (index in entries.indices) {
             val at = entries[index].timestamp
             widen(at, at)
         }
-        return byCause[cause.ordinal] + entries.size
+        byCause[cause.ordinal] += entries.size.toLong()
     }
 
-    fun count(cause: DropCause, entries: List<LogEntry>) {
-        byCause[cause.ordinal] = with(cause, entries)
-    }
-
-    /** Counts what a queue dropped as it was full, and what as it had ended, all logged between [from] and [to]. */
-    fun countDropped(full: Long, atEnd: Long, from: Instant, to: Instant) {
-        val byFull = DropCause.QUEUE_FULL.ordinal
-        val byEnd = DropCause.CLOSED.ordinal
-        val inAllFull = byCause[byFull] + full
-        val inAllAtEnd = byCause[byEnd] + atEnd
-        widen(from, to)
-        byCause[byFull] = inAllFull
-        byCause[byEnd] = inAllAtEnd
-    }
-
-    /** Counts [count] entries logged between [from] and [to]. */
+    /** Counts [count] entries logged between [from] and [to]. To be called in [counting]. */
     fun count(cause: DropCause, count: Long, from: Instant, to: Instant) {
         if (count == 0L) return
         widen(from, to)
         byCause[cause.ordinal] += count
+    }
+
+    /** Notes that a log call had no room, which may have lost the sink its entry. */
+    fun noteNoRoom() {
+        hadNoRoom = true
+        isNoRoomUntold = true
     }
 
     private fun widen(from: Instant, to: Instant) {
@@ -69,30 +80,54 @@ internal class Losses {
         if (last == null || to > last) lostTo = to
     }
 
-    /** What a warning written now has to tell; null for nothing. The same again, and more, until [written] says so. */
-    fun toTell(): Gap? {
-        val count = total - told
+    /**
+     * What a warning written now has to tell; null for nothing. The same again, and more, until [written] says so.
+     *
+     * @param isCountBroken whether this count or that of the sink's queue is.
+     */
+    fun toTell(isCountBroken: Boolean): Untold? {
         val before = unwritten
+        val counted = newlyCounted(before?.counted)
+        val hasNoRoomToTell = isNoRoomUntold || before?.hadNoRoom == true
+        // Once told, it is for the entries counted since alone.
+        val hasBreakToTell = isCountBroken && (counted != null || !isBreakTold)
+        if (counted == null && !hasNoRoomToTell && !hasBreakToTell) return null
+        val untold = Untold(counted, hasNoRoomToTell, hasBreakToTell)
+        lostFrom = null
+        lostTo = null
+        isNoRoomUntold = false
+        unwritten = untold
+        return untold
+    }
+
+    /** The entries no warning that was written told of, those [before] that one failed to tell of included. */
+    private fun newlyCounted(before: Gap?): Gap? {
+        val count = total - told
         val from = lostFrom ?: before?.from
         val to = lostTo ?: before?.to
         if (count == 0L || from == null || to == null) return null
-        val gap = Gap(count, minOf(from, before?.from ?: from), maxOf(to, before?.to ?: to))
-        lostFrom = null
-        lostTo = null
-        unwritten = gap
-        return gap
+        return Gap(count, minOf(from, before?.from ?: from), maxOf(to, before?.to ?: to))
     }
 
-    /** Says that a warning which told of [gap] was written. */
-    fun written(gap: Gap) {
-        told += gap.count
-        if (unwritten === gap) unwritten = null
+    /** Says that a warning which told of [untold] was written. */
+    fun written(untold: Untold) {
+        told += untold.counted?.count ?: 0L
+        if (untold.isCountBroken) isBreakTold = true
+        if (unwritten === untold) unwritten = null
     }
 
-    /** Says that a warning about [count] entries, logged at [at], counted as written and was not. */
-    fun notWritten(count: Long, at: Instant) {
-        widen(at, at)
-        told = (told - count).coerceAtLeast(0)
+    /**
+     * Says that a warning logged at [at] counted as written and was not. It told of [count] entries, null for one
+     * without a number, and whether there may be more, by [hadNoRoom].
+     */
+    fun notWritten(count: Long?, hadNoRoom: Boolean, at: Instant) {
+        if (count != null) {
+            widen(at, at)
+            told = (told - count).coerceAtLeast(0)
+        } else {
+            isBreakTold = false
+        }
+        if (hadNoRoom) isNoRoomUntold = true
     }
 
     /** The counters as [SinkHealth.droppedBy] shows them. */

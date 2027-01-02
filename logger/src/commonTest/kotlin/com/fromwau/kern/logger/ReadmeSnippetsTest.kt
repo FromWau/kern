@@ -323,7 +323,7 @@ class ReadmeSnippetsTest {
             }
         }
 
-        val lost = "Lost(count=2, lastError=Dropped(error=Refused))"
+        val lost = "Lost(count=2, lastError=Dropped(error=Refused), hadNoRoom=false)"
         assertEquals(listOf("file:app.log lost 2", "file:app.log lost 2", "app.log: [$lost]"), printed)
     }
 

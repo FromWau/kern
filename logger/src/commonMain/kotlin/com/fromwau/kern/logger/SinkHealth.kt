@@ -6,22 +6,29 @@ import kotlin.time.Instant
  * What one sink has failed to take, read from [InstalledSink.health]. Counts are since the sink was configured. It
  * changes only when something is dropped, fails or recovers, so collecting it costs nothing while all is well.
  *
- * @param droppedBy how many entries the sink never got, by what lost them. A cause that lost none is not in it.
+ * @param droppedBy how many entries the sink never got, by what lost them. A cause that lost none is not in it. Null
+ *   once the count may be wrong, as a full memory can end the logger in the middle of counting, and after a write of
+ *   which nobody knows whether the sink took the entries. It stays null for as long as the sink is configured, and
+ *   [hadNoRoom] is true then too.
  * @param failures writes that failed, retries included, and closes that failed.
  * @param failingSince the first failure of the current streak, or null once a write succeeds again. Also set while the
  *   logger cannot start what writes to the sink, as where no thread can be had.
  * @param lastError the most recent failure, kept after the sink recovers; null if it never failed. While the logger
  *   cannot start what writes to the sink it says why, as [SinkError.Dropped] with a [Thrown], and the entries wait.
+ * @param hadNoRoom whether the sink may have lost entries that [droppedBy] does not count, as the stack or the memory
+ *   was full: a log call that finds it so drops its entry, and has no room to count it. True also where the sink lost
+ *   none, as the logger knows only that a log call at a level the sink takes broke off.
  */
 public data class SinkHealth(
-    val droppedBy: Map<DropCause, Long> = emptyMap(),
+    val droppedBy: Map<DropCause, Long>? = emptyMap(),
     val failures: Long = 0,
     val failingSince: Instant? = null,
     val lastError: SinkError? = null,
+    val hadNoRoom: Boolean = false,
 ) {
-    /** How many entries the sink never got, for any [DropCause]. */
-    val dropped: Long
-        get() = droppedBy.values.sum()
+    /** How many entries the sink never got, for any [DropCause]; null where [droppedBy] is. */
+    val dropped: Long?
+        get() = droppedBy?.values?.sum()
 }
 
 /** What made a sink lose entries, as [SinkHealth.droppedBy] counts them. */
@@ -40,9 +47,6 @@ public enum class DropCause {
 
     /** A close or the sink's removal gave up on them, or they were logged to a sink that was closed for good. */
     CLOSED,
-
-    /** Their log calls found the stack or the memory full, and so had no room to queue them. */
-    NO_ROOM,
 
     /**
      * Anything else: a [ConfiguredSink.transform] that threw, or lines a `FileSink` could not put back after its file

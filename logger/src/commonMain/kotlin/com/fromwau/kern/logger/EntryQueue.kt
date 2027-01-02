@@ -104,18 +104,13 @@ internal sealed interface Offered {
     }
 }
 
-// For whoever counts what leaves a queue, which is to throw nothing once it has counted. No function types, as on JS a
-// lambda that returns nothing makes a call to return.
-
-/** Works out the count of lost entries once [EntryQueue.drain] has added those it gives up, and changes none itself. */
-internal fun interface CountLost {
-    fun countWith(entries: List<LogEntry>): Long
-}
-
-/** Counts what a queue dropped, and how many of that because the queue has ended and not because it was full. */
-internal fun interface CountDropped {
-    fun count(dropped: Gap, atEnd: Long)
-}
+/** What a queue dropped as it was [full], and what because it had ended, all logged between [from] and [to]. */
+internal class QueueDrops(
+    val full: Long,
+    val atEnd: Long,
+    val from: Instant,
+    val to: Instant,
+)
 
 /**
  * What waits for one sink, at most [capacity] entries, in the order they were logged. Past that, [drop] decides which
@@ -175,6 +170,16 @@ internal class EntryQueue(
     private val distantPast = Instant.DISTANT_PAST
     private var droppedFrom = distantFuture
     private var droppedTo = distantPast
+
+    /**
+     * Whether a count of what this dropped, or gave to be counted, may be wrong. Set ahead of each step that counts and
+     * taken back after it, so that one which a full heap ends with no `catch` run leaves it set. Never taken back then,
+     * as nobody can say what was missed.
+     */
+    // Read without the lock, and only ever set and taken back under it.
+    @Volatile
+    var isCountBroken: Boolean = false
+        private set
 
     // Whether takeDropped has something to take, read without the lock since every write asks.
     private val hasDropped = AtomicBoolean(false)
@@ -331,17 +336,15 @@ internal class EntryQueue(
     val unsettledBatch: Batch?
         get() = taken
 
-    /**
-     * Takes every waiting entry out and puts what [counting] says of them in [counts] at [place], in one step: where
-     * it throws they are all still there and not counted.
-     */
-    fun drain(counts: LongArray, place: Int, counting: CountLost) {
+    /** Takes every waiting entry out and has [count] count them. Where that breaks off, [isCountBroken] says so. */
+    fun drain(count: (List<LogEntry>) -> Unit) {
         lock.withLock {
-            val count = counting.countWith(findOldest(waiting))
-            // Plain fields from here on, as nothing may come between the count and the entries.
-            counts[place] = count
-            isUnlinking = true
-            waiting = 0
+            val entries = findOldest(waiting)
+            counting {
+                isUnlinking = true
+                waiting = 0
+                count(entries)
+            }
             unlinkTaken()
             admitCallers()
         }
@@ -365,25 +368,29 @@ internal class EntryQueue(
         while (true) {
             val caller = firstCaller ?: break
             if (!caller.node.isSettled) dropped++
-            leave(caller) { dropAtEnd(it.entry) { it.position = DROPPED } }.also { caller.thread.unpark() }
+            leave(caller) { dropping(it.entry, atEnd = 1) { it.position = DROPPED } }.also { caller.thread.unpark() }
         }
         dropped
     }
 
     /**
-     * Has [counting] count what was dropped since the last call, where there is anything. One that throws leaves it all
-     * for the next call.
+     * Has [count] count what was dropped since the last call, where there is anything. Where that breaks off,
+     * [isCountBroken] says so.
      */
-    fun takeDropped(counting: CountDropped) {
+    fun takeDropped(count: (QueueDrops) -> Unit) {
         if (!hasDropped.load()) return
         lock.withLock {
             val none = 0L
-            if (droppedCount != none) counting.count(Gap(droppedCount, droppedFrom, droppedTo), droppedAtEnd)
-            // Plain fields from here on, as nothing may fail once it is counted.
-            droppedCount = none
-            droppedAtEnd = none
-            droppedFrom = distantFuture
-            droppedTo = distantPast
+            if (droppedCount != none) {
+                val dropped = QueueDrops(droppedCount - droppedAtEnd, droppedAtEnd, droppedFrom, droppedTo)
+                counting {
+                    count(dropped)
+                    droppedCount = none
+                    droppedAtEnd = none
+                    droppedFrom = distantFuture
+                    droppedTo = distantPast
+                }
+            }
             hasDropped.store(false)
         }
     }
@@ -398,7 +405,7 @@ internal class EntryQueue(
 
     private fun place(node: Node, behindOwn: Boolean, mayWait: Boolean, at: IntArray): Offered {
         goOn()
-        if (isEnded) return dropAtEnd(node.entry) { settled(at) }
+        if (isEnded) return dropping(node.entry, atEnd = 1) { settled(at) }
         if (waiting < capacity) return add(node, at)
         val getsInLine = behindOwn || !isStuck && mayWait && callerMayWait()
         if (drop !is DropPolicy.Wait || !getsInLine) return replaceWith(node, at)
@@ -491,7 +498,7 @@ internal class EntryQueue(
                 lines.first { it.first != null }.takeIf { it.first!!.entry.level.severity <= entry.level.severity }
         }
         if (gaveWay == null) {
-            return dropping(entry) {
+            return dropping(entry, atEnd = 0) {
                 node.position = DROPPED
                 settled(at)
             }
@@ -506,38 +513,46 @@ internal class EntryQueue(
         val first = line.first!!
         val next = first.next
         val left = waiting - 1
-        val ended = droppedAtEnd + atEnd
-        val outcome = dropping(first.entry) {
+        val outcome = dropping(first.entry, atEnd) {
             line.first = next
             waiting = left
         }
-        droppedAtEnd = ended
         line.forget(first)
         return outcome
     }
 
-    /** Drops [entry], which [leave] takes out of the queue, as that has ended, which whoever ended it reports. */
-    private inline fun dropAtEnd(entry: LogEntry, leave: () -> Unit): Offered.Outcome {
-        val atEnd = droppedAtEnd + 1
-        val outcome = Offered.Outcome.DroppedAtEnd
-        val _ = dropping(entry, leave)
-        droppedAtEnd = atEnd
-        return outcome
-    }
-
-    /** Counts [entry] as dropped once [leave] has taken it out of the queue, by writes of plain fields alone. */
-    private inline fun dropping(entry: LogEntry, leave: () -> Unit): Offered.Outcome {
+    /**
+     * Counts [entry] as dropped once [leave] has taken it out of the queue, by writes of plain fields alone. One for
+     * [atEnd] because the queue has ended, which whoever ended it reports, and else zero.
+     */
+    private inline fun dropping(entry: LogEntry, atEnd: Int, leave: () -> Unit): Offered.Outcome {
         // Without a count [takeDropped] finds nothing.
         hasDropped.store(true)
         val from = minOf(entry.timestamp, droppedFrom)
         val to = maxOf(entry.timestamp, droppedTo)
         val count = droppedCount + 1
-        val outcome = if (count == 1L) Offered.Outcome.DroppedFirst else Offered.Outcome.Dropped
-        leave()
-        droppedCount = count
-        droppedFrom = from
-        droppedTo = to
+        val ended = droppedAtEnd + atEnd
+        val outcome = when {
+            atEnd > 0 -> Offered.Outcome.DroppedAtEnd
+            count == 1L -> Offered.Outcome.DroppedFirst
+            else -> Offered.Outcome.Dropped
+        }
+        counting {
+            leave()
+            droppedCount = count
+            droppedAtEnd = ended
+            droppedFrom = from
+            droppedTo = to
+        }
         return outcome
+    }
+
+    /** Runs [change], a step that counts, with [isCountBroken] set until it is over. */
+    private inline fun counting(change: () -> Unit) {
+        val before = isCountBroken
+        isCountBroken = true
+        change()
+        isCountBroken = before
     }
 
     private fun admitCallers() {

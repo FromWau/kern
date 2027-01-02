@@ -148,7 +148,7 @@ class FileRotationJvmTest {
             closed = closed,
             logged = threads * perThread.toLong(),
             distinct = seen.size.toLong(),
-            dropped = installed.health.value.dropped,
+            dropped = installed.health.value.dropped!!,
             gapCounts = gapCounts,
             torn = torn,
         )

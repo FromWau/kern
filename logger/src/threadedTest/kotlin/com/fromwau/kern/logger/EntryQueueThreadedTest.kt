@@ -16,7 +16,7 @@ class EntryQueueThreadedTest {
     /** How many entries the queue dropped since this last looked. */
     private fun EntryQueue.newlyDropped(): Long {
         var count = 0L
-        takeDropped { dropped, _ -> count = dropped.count }
+        takeDropped { count = it.full + it.atEnd }
         return count
     }
 

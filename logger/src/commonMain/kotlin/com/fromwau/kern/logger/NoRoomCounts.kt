@@ -71,14 +71,10 @@ internal inline fun settled(at: IntArray) {
     at[0] = at[1]
 }
 
-/** Counts what a log call that broke off still [owed], in [cell] of [inForce] where no sink was asked, with no call. */
+/** Marks in [marks] at [severity] that a log call broke off which still [owed] its entry, with no call. */
 @Suppress("NOTHING_TO_INLINE")
-internal inline fun countOwed(owed: Owed?, inForce: IntArray, cell: Int) {
-    val at = if (owed == null) OWED_TO_ALL else owed[1][0]
-    // Once in the code, as the JVM inlines no log function that gets too large into the app's.
-    if (at != OWED_TO_NONE) {
-        countNoRoom(if (owed == null || at == OWED_TO_ALL) inForce else owed[0], if (at == OWED_TO_ALL) cell else at)
-    }
+internal inline fun raiseIfOwed(owed: Owed?, marks: IntArray, severity: Int) {
+    if (owed == null || owed[1][0] != OWED_TO_NONE) raise(marks, severity)
 }
 
 /**

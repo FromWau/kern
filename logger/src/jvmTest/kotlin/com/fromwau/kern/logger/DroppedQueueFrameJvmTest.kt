@@ -15,8 +15,9 @@ private const val NOTHING_ENDED = "nothing ended"
 
 /**
  * Has the JVM end the step that takes the last entry of a level out of a full queue, on a full heap, and prints what
- * the queue then says of the entries it was given. Every step before that left the level an entry, so the JIT may have
- * no code for a level that runs empty, and then needs an object back there that it left out.
+ * the queue then says of the entries it was given: where each is, or that its count is broken. Every step before that
+ * left the level an entry, so the JIT may have no code for a level that runs empty, and then needs an object back there
+ * that it left out.
  */
 internal object DroppedQueueFrameProgram {
     private const val CALLS = 1_000_000
@@ -48,7 +49,7 @@ internal object DroppedQueueFrameProgram {
 
     private fun inLine(level: LogLevel) = offer(level) as Offered.Waiting
 
-    private fun countDropped() = queue.takeDropped { gap, _ -> dropped += gap.count }
+    private fun countDropped() = queue.takeDropped { dropped += it.full + it.atEnd }
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -80,7 +81,7 @@ internal object DroppedQueueFrameProgram {
         val told = "of $offered entries $dropped dropped and $left left, with a size of $size"
         println(
             when {
-                offered != dropped + left || size != left -> told
+                offered != dropped + left && !queue.isCountBroken || size != left -> told
                 thrown?.message?.contains(DROPPED_FRAME) != true -> NOTHING_ENDED
                 else -> FINE
             },
@@ -91,7 +92,7 @@ internal object DroppedQueueFrameProgram {
 
 class DroppedQueueFrameJvmTest {
     @Test
-    fun `no entry vanishes uncounted where a full heap ends the step that drops it`() {
+    fun `no entry vanishes unsaid where a full heap ends the step that drops it`() {
         val outputs = outputsOf(
             List(4) { listOf(DroppedQueueFrameProgram::class.java.name) },
             heap = "64m",

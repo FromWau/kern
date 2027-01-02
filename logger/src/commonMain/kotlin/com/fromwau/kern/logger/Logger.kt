@@ -38,8 +38,8 @@ import kotlinx.coroutines.launch
  * with its stack trace, to standard error and to the other sinks: a sink's throw once until it writes again, a value's
  * once per field and kind of throw for each sink. [configure] is setup, and does not catch what its block throws.
  *
- * A log call that finds the stack or the memory full drops its entry and counts it for each sink that would have taken
- * it, as [DropCause.NO_ROOM]. The next write of such a sink begins with a warning saying how many it lost.
+ * A log call that finds the stack or the memory full drops its entry, and each sink that takes its level says so with
+ * [SinkHealth.hadNoRoom]. The next write of such a sink begins with a warning that it may have lost entries.
  *
  * ```kotlin
  * Log.configure { it.copy(sinks = it.sinks + ConfiguredSink(StderrSink(format = LogFormat.JSON))) }
@@ -79,6 +79,10 @@ public class Logger {
     /** One element: the [NoRoomCounts.cells] in force, for an entry that finds no room before more is known of it. */
     @JvmField
     internal val noRoomInForce: Array<IntArray> = arrayOf(inForce.noRoom.cells)
+
+    /** At the place of each severity, that a log call at that level had no room, as [raise] marks it. */
+    @JvmField
+    internal val noRoomAt: IntArray = IntArray(Severity.OFF + 1)
 
     /** Each level at the place of its severity, for a log call with no room for a call to ask for either. */
     @JvmField
@@ -252,8 +256,7 @@ public class Logger {
         // Of no effect while current is in force.
         following.follow(current)
         val noRoom = following.noRoom.cells
-        val replacedCounts = current.noRoom
-        installed.forEachIndexed { place, sink -> sink.runner.countIn(following.noRoom, place, replacedCounts) }
+        installed.forEachIndexed { index, sink -> sink.runner.expect(next.sinks[index].config) }
         lock.withLock {
             removedSinks.add(change)
             // Plain fields from here on, as nothing may fail once one of them has changed.
@@ -636,7 +639,7 @@ public class Logger {
                     )
                 }
             },
-            failed = { countOwed(owed, noRoomInForce[0], noRoomCell(severityIn(levels, level))) },
+            failed = { raiseIfOwed(owed, noRoomAt, severityIn(levels, level)) },
         )
     }
 
@@ -694,7 +697,7 @@ public class Logger {
                     )
                 }
             },
-            failed = { countOwed(owed, noRoomInForce[0], noRoomCell(severityIn(levels, level))) },
+            failed = { raiseIfOwed(owed, noRoomAt, severityIn(levels, level)) },
         )
     }
 
@@ -721,7 +724,7 @@ public class Logger {
 
     /**
      * Builds the entry and sends it, where a sink takes [level] for [tag] or it is held. Throws where it could not go
-     * on for want of stack or memory; the function the app calls then counts what is still [owed], with [countOwed].
+     * on for want of stack or memory; the function the app calls then counts what is still [owed], with [raiseIfOwed].
      * Without [copyFields] nothing changes [fields] any more, so the entry takes the map as it is, after [bound]'s.
      */
     internal fun buildAndSend(
@@ -888,7 +891,7 @@ public class Logger {
                 val missed = at[0]
                 if (missed == OWED_TO_ALL) throw thrown
                 at[0] = OWED_TO_NONE
-                if (missed != OWED_TO_NONE) countNoRoom(owed[0], missed)
+                if (missed != OWED_TO_NONE) raise(noRoomAt, severity)
             },
         )
         return all

@@ -45,7 +45,7 @@ class SinkBooksThreadedTest {
             sends = false,
             gather = Duration.ZERO,
             host,
-            NoRoomOfSink(IntArray(1)),
+            NoRoomMarks(IntArray(Severity.OFF + 1), IntArray(1), Severity.VERBOSE),
         )
         val deadline = TimeSource.Monotonic.markNow() + 200.milliseconds
         books.remove(deadline)

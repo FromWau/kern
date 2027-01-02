@@ -55,22 +55,23 @@ class HeldOfferJsTest {
     private val written: List<List<String>>
         get() = sinks.map { sink -> sink.messages.filter { it == "held" } }
 
-    private val lost: List<Long>
-        get() = installed.map { it.health.value.dropped }
+    private val health: List<SinkHealth>
+        get() = installed.map { it.health.value }
 
     @Test
     fun `it stays held where the first sink that takes it did not get it`() = runTest {
         assertIs<FlushError.NoRoom>(flushTwiceBreakingOffAt(place = 0))
 
         assertEquals(listOf(listOf("held"), listOf("held")), written)
-        assertEquals(listOf(0L, 0L), lost)
+        assertEquals(List(2) { SinkHealth() }, health)
     }
 
     @Test
-    fun `it counts for the next sink and does not reach the first again`() = runTest {
+    fun `it is noted as lost where the next sink did not get it and does not reach the first again`() = runTest {
         val _ = flushTwiceBreakingOffAt(place = 1)
 
         assertEquals(listOf(listOf("held"), emptyList()), written)
-        assertEquals(listOf(0L, 1L), lost)
+        // The first has it, but is not told apart.
+        assertEquals(List(2) { SinkHealth(hadNoRoom = true) }, health)
     }
 }

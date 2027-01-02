@@ -209,7 +209,7 @@ internal object DroppedLoggerFrameProgram {
         }
         step("last flush before the end of a method")
         val _ = logger.flush(10.seconds)
-        val lostBefore = installed.health.value.dropped
+        val lostBefore = checkNotNull(installed.health.value.dropped)
         sink.hasEnds.store(false)
         step("end of a method")
         val _ = DroppedFrames.endOne { logWaking(log, ENDS) }
@@ -225,8 +225,11 @@ internal object DroppedLoggerFrameProgram {
         if (!runBlocking { becomesTrue(5.seconds) { sink.written.load() > before } }) wrong += "not written by itself"
         val flushed = logger.flush(5.seconds)
         if (flushed != Ok(Flushed.FullyWritten) && sink.last.load()?.message != "after") wrong += "flush: $flushed"
-        val lost = installed.health.value.dropped - lostBefore
-        if (lost != (if (sink.hasEnds.load()) 0L else 1L)) wrong += "written: ${sink.hasEnds.load()}, yet $lost lost"
+        val health = installed.health.value
+        // Null where the logger says that it cannot know, which is never wrong.
+        val lost = health.dropped?.minus(lostBefore)
+        val isRight = if (sink.hasEnds.load()) lost == null || lost == 0L else lost != 0L || health.hadNoRoom
+        if (!isRight || lost != null && lost !in 0L..1L) wrong += "written: ${sink.hasEnds.load()}, yet $health"
         log.i { "last" }
         val _ = logger.flush(5.seconds)
         if (sink.last.load()?.message != "last") wrong += "last line not written"

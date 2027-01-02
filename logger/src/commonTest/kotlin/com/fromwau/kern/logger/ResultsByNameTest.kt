@@ -55,6 +55,30 @@ class ResultsByNameTest {
     }
 
     @Test
+    fun `the losses of a name have no count where one of them has none and say that one had no room`() {
+        val lost = lostByName(
+            listOf(
+                Named("file", SinkError.Lost(2, refused)),
+                Named("file", SinkError.Lost(null, hadNoRoom = true)),
+                Named("debug", SinkError.Lost(1)),
+                Named("debug", SinkError.Lost(0, hadNoRoom = true)),
+            ),
+        )
+
+        val file = SinkError.Lost(null, refused, hadNoRoom = true)
+        assertEquals(mapOf("file" to file, "debug" to SinkError.Lost(1, hadNoRoom = true)), lost)
+    }
+
+    @Test
+    fun `a close error of a sink that only had no room or has no count is kept`() {
+        val noRoom = SinkError.Lost(0, hadNoRoom = true)
+        val unknown = SinkError.Lost(null, hadNoRoom = true)
+
+        assertEquals(listOf<SinkError>(noRoom), foldCloseErrors(listOf(noRoom)))
+        assertEquals(listOf<SinkError>(unknown), foldCloseErrors(listOf(SinkError.Lost(3), unknown)))
+    }
+
+    @Test
     fun `the close errors of a name keep one TimedOut and one Lost summed and every other error once in order`() {
         val closed = closeResult(
             listOf(

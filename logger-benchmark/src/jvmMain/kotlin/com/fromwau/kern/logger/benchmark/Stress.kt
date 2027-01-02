@@ -82,7 +82,7 @@ private fun run(threads: Int, total: Int, queue: Queue, file: Path): String {
     val drain = System.nanoTime() - closing
 
     val check = verify(file)
-    val dropped = sink.health.value.dropped
+    val dropped = checkNotNull(sink.health.value.dropped) { "the count of dropped entries broke" }
     logger.configure { LoggerConfig(emptyList()) }.getOrElse { error("$it") }
     latencies.sort()
 

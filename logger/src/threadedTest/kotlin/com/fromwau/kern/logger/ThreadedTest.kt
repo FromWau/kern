@@ -740,7 +740,7 @@ class ThreadedTest {
 
         fun gaps() = sink.entries.filter { it.tag == INTERNAL_TAG }
         fun gapCounts() = gaps().sumOf { it.fields["dropped"] as Long }
-        val dropped = installed.health.value.dropped
+        val dropped = installed.health.value.dropped!!
         assertEquals(Err(FlushError.Lost(mapOf(installed.name to SinkError.Lost(dropped)), emptyMap())), flushed)
         assertTrue(dropped > 1_000, "only $dropped dropped")
         assertTrue(gaps().size in 1..4, "${gaps().size} gap entries")

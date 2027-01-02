@@ -79,25 +79,6 @@ class EntryQueueJvmTest {
         return allocated
     }
 
-    private fun bytesToTakeDropped(): Long {
-        val queue = EntryQueue(capacity = 1, DropPolicy.Newest)
-        repeat(2) { val _ = queue.offer(entry("same")) }
-        var taken: Gap? = null
-        val count = CountDropped { dropped, _ -> taken = dropped }
-        return bytesOf {
-            queue.takeDropped(count)
-            taken
-        }
-    }
-
-    // On a full heap it could fail once the count was gone, which health then never showed.
-    @Test
-    fun `taking what was dropped allocates nothing but the gap`() {
-        val at = Instant.fromEpochSeconds(1)
-
-        assertEquals(leastOf { bytesOf { Gap(1, at, at) } }, leastOf { bytesToTakeDropped() })
-    }
-
     private fun bytesToLeaveLine(): Long {
         val queue = EntryQueue(capacity = 2, DropPolicy.Wait(1.minutes))
         repeat(2) { val _ = queue.offer(entry("queued")) }

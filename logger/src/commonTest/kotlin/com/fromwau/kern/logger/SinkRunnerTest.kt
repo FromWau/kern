@@ -13,7 +13,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -240,7 +239,7 @@ class SinkRunnerTest {
         sends = false,
         gather,
         host,
-        NoRoomOfSink(IntArray(1)),
+        NoRoomMarks(IntArray(Severity.OFF + 1), IntArray(1), Severity.VERBOSE),
     )
 
     /** What is kept of an entry that a sink failed on, for whoever tells the sink. */
@@ -273,7 +272,9 @@ class SinkRunnerTest {
 
         val _ = books.endBrokenCall()
 
-        assertNotEquals(mapOf(DropCause.FAILED to 1L), books.healthNow.droppedBy)
+        assertNull(books.healthNow.droppedBy)
+        assertNull(books.healthNow.dropped)
+        assertTrue(books.healthNow.hadNoRoom)
     }
 
     @Test
@@ -464,38 +465,34 @@ class SinkRunnerTest {
     }
 
     @Test
-    fun `log calls without room are counted and told of in the next write`() = runTest {
+    fun `a log call without room is noted and told of in the next write`() = runTest {
         val sink = Recorder()
         val test = RunnerUnderTest(sink)
-        test.runner.noRoom[0] += 3
+        raise(test.runner.noRoom, 0)
 
-        assertEquals(mapOf(DropCause.NO_ROOM to 3L), test.runner.healthNow.droppedBy)
-        assertEquals(mapOf(DropCause.NO_ROOM to 3L), test.health.droppedBy)
+        assertEquals(SinkHealth(hadNoRoom = true), test.runner.healthNow)
+        assertEquals(SinkHealth(hadNoRoom = true), test.health)
         test.log("1")
         val _ = test.flush()
 
-        assertEquals(listOf("warning of 3", "1"), sink.entries.shown)
-        assertEquals(mapOf(DropCause.NO_ROOM to 3L), test.health.droppedBy)
+        assertEquals(listOf("warning without a number", "1"), sink.entries.shown)
+        assertEquals(SinkHealth(hadNoRoom = true), test.health)
     }
 
     @Test
-    fun `a count of log calls without room that goes back takes nothing back`() = runTest {
+    fun `a mark of log calls without room that goes back tells of them again`() = runTest {
         val sink = Recorder()
         val test = RunnerUnderTest(sink)
         test.runner.noRoom[0] = 7
-        assertEquals(mapOf(DropCause.NO_ROOM to 7L), test.health.droppedBy)
+        test.log("1")
+        val _ = test.flush()
 
         // As from a thread that was stopped between its read and its write.
         test.runner.noRoom[0] = 6
 
-        assertEquals(mapOf(DropCause.NO_ROOM to 7L), test.health.droppedBy)
-        test.log("1")
-        val _ = test.flush()
         assertEquals(Ok(Unit), test.close())
-        assertEquals(listOf("warning of 7", "1"), sink.entries.shown)
-
-        test.runner.noRoom[0] = 8
-        assertEquals(mapOf(DropCause.NO_ROOM to 9L), test.health.droppedBy)
+        assertEquals(listOf("warning without a number", "1", "warning without a number"), sink.entries.shown)
+        assertEquals(SinkHealth(hadNoRoom = true), test.health)
     }
 
     @Test
@@ -516,17 +513,17 @@ class SinkRunnerTest {
     fun `a line lost after its write counts and a warning lost so is told again`() = runTest {
         val sink = Recorder()
         val test = RunnerUnderTest(sink)
-        test.runner.noRoom[0] += 1
+        raise(test.runner.noRoom, 0)
         test.log("1")
         val _ = test.flush()
-        assertEquals(listOf("warning of 1", "1"), sink.entries.shown)
+        assertEquals(listOf("warning without a number", "1"), sink.entries.shown)
 
         sink.entries.forEach { test.runner.lostAfterWrite(it, refused) }
-        assertEquals(mapOf(DropCause.FAILED to 1L, DropCause.NO_ROOM to 1L), test.health.droppedBy)
+        assertEquals(mapOf(DropCause.FAILED to 1L), test.health.droppedBy)
         assertEquals(refused, test.health.lastError)
         assertEquals(Ok(Unit), test.close())
 
-        assertEquals("warning of 2", sink.entries.shown.last())
+        assertEquals("warning of 1 or more", sink.entries.shown.last())
     }
 
     // Closing
