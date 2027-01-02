@@ -38,7 +38,8 @@ public enum class DropCause {
 
     /**
      * Their write failed under [SinkFailure.Drop], or its backoff was running. Also console lines that Node.js took and
-     * then could not write.
+     * then could not write. A call that was cut off, such as a send of a [SuspendingSink] that took longer than its
+     * timeout, counts as failed too: its server may have taken the entries all the same, which nobody can know.
      */
     FAILED,
 

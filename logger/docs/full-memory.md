@@ -28,12 +28,15 @@ until the next log call that this sink takes, or the next `flush` or `close`, th
 What a sink says has its limits:
 
 - `hadNoRoom` can be true though the sink lost nothing. It is true as well for a sink that takes the level for other
-  tags only, for one that got the entry before the call ran out of room, and for the sink whose own write logged it.
+  tags only or only since a later `configure`, for one that got the entry before the call ran out of room, for the sink
+  whose own write logged it, and for a removed sink that is not done yet.
 - `hadNoRoom` stays true for as long as the sink is configured, and so does every later `Lost`.
-- The number of entries that a full queue dropped is exact, and so are all others in `droppedBy`. On a full heap the
+- The number of entries that a full queue dropped is exact, and so are all others in `droppedBy`, but for a
+  [call that was cut off](failures.md#watching-a-sinks-health), whose entries count as failed. On a full heap the
   JVM can end the logger in the middle of counting, without its `catch`. Nobody can say then what was missed, so
   `droppedBy`, `dropped` and the `count` of a `Lost` are null from then on. They are null too when that ends a write of
-  which the logger does not learn whether the sink took the entries.
+  which the logger does not learn whether the sink took the entries. That holds under `Retry` too, which writes them
+  again and may lose none.
 - An entry of a hold can be written twice, when the JVM ends the method that queues it in that way.
 
 In these cases an error can reach you, and no sink may say that it lost the entry:

@@ -165,6 +165,10 @@ val full = installed.health.value.droppedBy?.get(DropCause.QUEUE_FULL) ?: 0
 
 `onFailure` does not apply to a line Node.js could not write, so `Retry` does not send it again.
 
+`FAILED` also counts the entries of a call that was cut off, such as a send of a `SuspendingSink` that
+[took longer than its `timeout`](your-own-sink.md#a-sink-that-suspends) or that the coroutine library ended on a full
+memory. The server may have taken them all the same, which the logger cannot know.
+
 `OTHER` counts:
 
 - a [function for the sink's entries](../README.md#changing-or-skipping-entries) that threw,
