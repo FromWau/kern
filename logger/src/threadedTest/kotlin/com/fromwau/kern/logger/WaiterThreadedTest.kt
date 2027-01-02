@@ -68,16 +68,22 @@ class WaiterThreadedTest {
 
     @Test
     fun `one thread stays to end every wait at its own limit and then itself`() = test {
-        val waits = List(200) { index ->
+        val long = List(200) { launch { waiter.awaitEnded(never, inTime(1.minutes)) } }
+        // Each asks for a thread twice, the second time for one to go on where the first ended halfway.
+        eventually(30.seconds) { waiter.waiting == 200 && starts.value == 400 && threads.value == 1 }
+
+        val short = List(200) { index ->
             launch {
-                val limit = (1_000 + index % 10 * 20).milliseconds
+                val limit = (100 + index % 10 * 20).milliseconds
                 val took = measureTime { waiter.awaitEnded(never, inTime(limit)) }
                 assertTrue(took >= limit, "$took of $limit")
             }
         }
-        // Each asks for a thread twice, the second time for one to go on where the first ended halfway.
-        eventually { waiter.waiting == 200 && starts.value == 400 && threads.value == 1 }
-        waits.joinAll()
+        short.joinAll()
+        // The long waits go on, so a slow machine has all the time it needs to look.
+        eventually(30.seconds) { waiter.waiting == 200 && starts.value == 800 && threads.value == 1 }
+
+        long.forEach { it.cancelAndJoin() }
         eventually { !waiter.isRunning && threads.value == 0 }
     }
 
