@@ -95,7 +95,8 @@ class NoRoomMarksTest {
         // The sink a logger starts with may still be closing, and then notes the call too.
         val flushed = logger.awaitFlushed().assertError<FlushError.Lost>()
         assertEquals(lost, flushed.lost[installed.name])
-        assertEquals(installed.closeFailed(lost), logger.awaitClosed())
+        val closed = logger.awaitClosed().assertError<CloseError.Failed>()
+        assertEquals(listOf<SinkError>(lost), closed.errors[installed.name])
     }
 
     @Test

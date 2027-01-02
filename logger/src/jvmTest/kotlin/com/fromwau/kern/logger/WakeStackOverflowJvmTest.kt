@@ -19,7 +19,7 @@ class WakeStackOverflowJvmTest {
 
         val outputs = outputsOf(programs, heap = "256m", limit = 60.seconds, withStandardError = false)
 
-        assertEquals(List(programs.size) { "fine\n" }, outputs)
+        assertEquals(List(programs.size) { "fine\n" }, outputs.map { it?.withoutNoRoomWarnings() })
     }
 }
 

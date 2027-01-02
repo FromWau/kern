@@ -105,7 +105,7 @@ class PoolStackOverflowJvmTest {
             withStandardError = false,
             // Compiled code has nearly all of a dispatch in one frame, so that few overflows end inside it.
             jvmArgs = listOf("-Xint"),
-        ).map { it?.trim() ?: DID_NOT_END }
+        ).map { it?.withoutNoRoomWarnings()?.trim() ?: DID_NOT_END }
 
     @Test
     fun `log calls that overflow leave the coroutines of the app and the sink running`() =

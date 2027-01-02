@@ -16,6 +16,16 @@ internal const val SHORT_STACK = 100_000L
 
 private const val MOST_OF_ERRORS = 500
 
+private val noRoomWarning =
+    Regex("""\S+ WARN +kern\.logger - may have lost entries, as the stack or the memory was full no_room=true""")
+
+/**
+ * This output of a program without the warnings that entries may be lost. The console sink that each logger begins with
+ * writes one where a log call finds the stack full before that sink, once replaced, is closed.
+ */
+internal fun String.withoutNoRoomWarnings(): String =
+    split("\n").filterNot(noRoomWarning::matches).joinToString("\n")
+
 private data class Child(val process: Process, val output: File, val errors: File)
 
 /**
