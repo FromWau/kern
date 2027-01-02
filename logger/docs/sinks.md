@@ -53,7 +53,8 @@ eleven seconds by default. A `close()` that begins only when that time is over m
   with each `flush` or `close` after that. A sink that is not closed in time is `Abandoned` as well.
 - When the sink lost entries, from when it was added, their number is reported once as it ends, in a line on standard
   error or to [`onReport`](failures.md#in-your-own-words). A sink that the logger let go of is reported in any case,
-  also with 0 entries lost. No later `flush` or `close` tells of it again.
+  also with 0 entries lost. Where [the stack or the memory was full](full-memory.md#a-log-call), it says that there may
+  be more. No later `flush` or `close` tells of it again.
 - A `flush` or `close` in the meantime waits for the sink too, and counts what it lost under its name. A `close` with a
   shorter timeout does not shorten the sink's own time.
 - `close()` on its `InstalledSink` is refused from the removal on, with `SinkError.ClosedAlready`.

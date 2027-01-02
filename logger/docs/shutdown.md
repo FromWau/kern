@@ -126,7 +126,8 @@ With no time, as in `close(Duration.ZERO)`, it drops what is queued before it re
 `close` returns `Ok` only when every sink did all of this:
 
 - wrote everything queued before the call,
-- never lost an entry since it was added,
+- never lost an entry since it was added, and had no log call that found
+  [the stack or the memory full](full-memory.md#a-log-call),
 - closed cleanly.
 
 So its result alone can decide an exit status. For a stop signal, return the status from the handler of
@@ -158,8 +159,10 @@ The errors of a sink come in this order:
 - The sink's own error when its close failed. One case is a `FileSink` that could not write lines again after its
   file was deleted. Another is an error when the warning for entries the sink dropped could not be written. A sink that
   [rejects](your-own-sink.md#what-a-server-refuses) that warning has closed cleanly all the same.
-- `Lost(count, lastError)` when the sink lost entries. `count` is all it lost since it was added, those that this close
-  dropped included. `lastError` is what the sink failed with last, or null if it never failed.
+- `Lost(count, lastError, hadNoRoom)` when the sink lost entries. `count` is all it lost since it was added, those that
+  this close dropped included. `lastError` is what the sink failed with last, or null if it never failed. `hadNoRoom`
+  says that it may have lost more, as [the stack or the memory was full](full-memory.md#a-log-call). `count` is then 0
+  if nothing else was lost, or null if nobody can say how many.
 
 So a close that runs out of time with three entries queued reports `TimedOut(3)` and `Lost(3)`. The next one reports
 `Lost(3)` alone.
@@ -220,15 +223,16 @@ A flush waits for the queues without closing anything. Use it to check that entr
 `flush(timeout)` waits the same way, five seconds by default, for configured and removed sinks alike. It drops nothing
 when its time is over: every entry stays queued. It succeeds with one of two `Flushed` values:
 
-- `FullyWritten` when every sink wrote everything queued before the call, and never lost an entry since it was added.
+- `FullyWritten` when every sink wrote everything queued before the call, never lost an entry since it was added, and
+  had no log call that found [the stack or the memory full](full-memory.md#a-log-call).
 - `StillQueued(pending)` when some sinks still hold entries and nothing is lost. Each name has a `Pending`. The sink
   writes those entries as its `onFailure` says.
 
 Otherwise it returns a `FlushError`:
 
 - `FlushError.Lost(lost, stillQueued)` once a sink has lost entries. `lost` maps the name of each such sink to its
-  `SinkError.Lost(count, lastError)`, as [`close`](#closing) reports it. `stillQueued` maps each sink name still holding
-  entries to its `Pending`. It is empty when every sink wrote everything.
+  `SinkError.Lost(count, lastError, hadNoRoom)`, as [`close`](#closing) reports it. `stillQueued` maps each sink name
+  still holding entries to its `Pending`. It is empty when every sink wrote everything.
 - `FlushError.CalledFromSink(sink)` when it was [called from inside a sink](#from-inside-a-sink). Nothing was flushed.
 - `FlushError.NoRoom` when [the stack or the memory is full](full-memory.md#flush-close-and-configure). What is queued
   stays queued.
@@ -246,7 +250,7 @@ Log.flush().onError { error ->
 
 **`count` is all the sink lost since it was added**, not since the last flush. So once a sink has lost an entry, every
 later flush and close returns an error and tells the whole count again. To learn what was lost in between, compare the
-counts of two calls.
+counts of two calls. A `count` that is null stays so.
 
 Both maps are keyed by sink name, and each name is one entry. A removed sink that is not done yet adds into the entry of
 its name.
@@ -376,6 +380,7 @@ or wait for its own threads.
 ## What flush and close count
 
 - `health.dropped` counts each dropped entry once, as it is dropped, whatever dropped it. That includes a close that ran
-  out of time.
+  out of time. Only the entries of log calls that found the stack or the memory full are
+  [not counted](full-memory.md#a-log-call), and `hadNoRoom` says that there may be some.
 - A `TimedOut(pending)` also counts a write still running, which is dropped only if it then fails, so `pending` can be
   one more than what that close added to `health.dropped`.

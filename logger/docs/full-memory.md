@@ -15,24 +15,28 @@ of a function than for later ones, as they [compile it then](#where-the-logger-c
 
 A log call that finds the stack or the memory full drops its entry and returns, but for the rare cases further down:
 
-- The entry counts for every sink that would have taken it, as `DropCause.NO_ROOM` in
-  [`health`](failures.md#watching-a-sinks-health). `flush` and `close` report it as lost.
-- A later write of such a sink begins with a warning that says how many it lost. A sink gets
+- Every sink that takes the level of the entry says that it may have lost some, with `hadNoRoom` in its
+  [`health`](failures.md#watching-a-sinks-health). `flush` and `close` report that sink in their `Lost`, also where it
+  has nothing else to report. How many entries it was is not counted.
+- A later write of such a sink begins with a warning that it may have lost entries. A sink gets
   [at most one such warning a second](failures.md#the-warning-in-the-log).
 - The next call that has room works as usual.
 
 A call can also have room to queue its entry and none to wake the sink. The entry is not lost then. It can stay queued
 until the next log call that this sink takes, or the next `flush` or `close`, that has room.
 
-The count has its limits:
+What a sink says has its limits:
 
-- It can be too high. The entry also counts for a sink that takes its level for other tags only, and for the sink whose
-  own write logged it.
-- On a full heap the JVM can end a method without its `catch`. An entry it had queued by then is written and not
-  counted, but one from a hold can be written twice.
-- Two threads that drop an entry in the same moment can count as one.
+- `hadNoRoom` can be true though the sink lost nothing. It is true as well for a sink that takes the level for other
+  tags only, for one that got the entry before the call ran out of room, and for the sink whose own write logged it.
+- `hadNoRoom` stays true for as long as the sink is configured, and so does every later `Lost`.
+- The number of entries that a full queue dropped is exact, and so are all others in `droppedBy`. On a full heap the
+  JVM can end the logger in the middle of counting, without its `catch`. Nobody can say then what was missed, so
+  `droppedBy`, `dropped` and the `count` of a `Lost` are null from then on. They are null too when that ends a write of
+  which the logger does not learn whether the sink took the entries.
+- An entry of a hold can be written twice, when the JVM ends the method that queues it in that way.
 
-In these cases an error can reach you, and the entry may not be counted:
+In these cases an error can reach you, and no sink may say that it lost the entry:
 
 - Your line of code makes the fields and the message block before it calls the logger. On a full heap it can throw an
   `OutOfMemoryError` there.
@@ -41,8 +45,8 @@ In these cases an error can reach you, and the entry may not be counted:
   `InternalError` in Firefox.
 - On a full heap the JVM can end a method that it has compiled without running its `catch` and `finally`. In rare cases
   that hits a log call, which then throws an `OutOfMemoryError` from inside the logger, and its entry may be neither
-  written nor counted. The logger goes on, and the next call that has room works as usual. Only an entry logged within
-  a second of that can stay queued until a further log call, `flush` or `close`.
+  written nor noted as lost. The logger goes on, and the next call that has room works as usual. Only an entry logged
+  within a second of that can stay queued until a further log call, `flush` or `close`.
 
 ## flush, close and configure
 
@@ -87,7 +91,7 @@ neither. So give a thread that logs 128 KB of stack or more. Where the system gi
 runtime ends it as well. The logger can only handle what the runtime throws as an `OutOfMemoryError`.
 
 **Wasm, a full stack.** Kotlin code cannot catch the engine's error. A log call, `flush` or `close` can end with it, and
-then nothing is counted.
+then no sink says that it lost the entry.
 
 **Node.js, a full heap.** The engine ends the process, and no `catch` runs.
 
@@ -104,7 +108,7 @@ made on a full stack, from one of the innermost 40 frames, where hardly anything
 three times before with room. On Node.js 26.2.0 the engine refused a first `close()` made there every time. These
 numbers are measurements and no promise. Other versions and browsers were not measured.
 
-| call                                           | made | done | counted, or `NoRoom` | thrown by the engine |
+| call                                           | made | done |   noted, or `NoRoom` | thrown by the engine |
 |------------------------------------------------|-----:|-----:|---------------------:|---------------------:|
 | `log.i { }`                                    | 1892 |  934 |                  820 |                  138 |
 | `log.e(throwable) { }`                         | 1886 |  537 |                 1206 |                  143 |
@@ -119,4 +123,4 @@ numbers are measurements and no promise. Other versions and browsers were not me
 | `close()` of one sink                          | 1890 |    0 |                 1836 |                   54 |
 | `configure { }`                                | 1890 | 1008 |                  840 |                   42 |
 
-No call threw from the inside of the logger, and no entry of a call that began was lost without being counted.
+No call threw from the inside of the logger, and no entry of a call that began was lost without a sink that says so.
