@@ -13,6 +13,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.jvm.JvmField
 import kotlin.random.Random
 import kotlin.time.ComparableTimeMark
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
@@ -42,7 +43,8 @@ internal enum class ThrowSource { RENDERING, TRANSFORM, TRANSFORMED_FIELDS, GIVE
 internal class GapEntry(val untold: Untold, val entry: LogEntry)
 
 /** How often a warning about dropped entries goes into a sink at most, but for the one before a close. */
-private val WARNING_INTERVAL = 1.seconds
+// As OVERDUE.
+private inline val WARNING_INTERVAL: Duration get() = 1.seconds
 
 /**
  * Makes the calls of one sink's worker into the sink and its transform, one at a time, and catches all they throw. Each
@@ -151,7 +153,10 @@ internal class SinkCalls(
         Step.Hand(call, call.batch.entries) { error -> returned(call, error) }
 
     private fun returned(call: Call.Write, error: SinkError?): Step =
-        Step.Report(Action.Returned(call, resultOf(error), spread = Random.nextDouble()))
+        Step.Report(Action.Returned(call, resultOf(error), spread = spread()))
+
+    /** A random number, or 0 where a full stack or heap broke those of the platform for good. */
+    private fun spread(): Double = orWithoutRoom(call = { Random.nextDouble() }, failed = { 0.0 })
 
     /** Whether a warning before [count] entries takes a call of its own. */
     private fun goesAlone(count: Int): Boolean = when {

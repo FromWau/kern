@@ -24,7 +24,8 @@ import kotlinx.coroutines.flow.update
  * How much longer than its own timeout a call of a removed [SuspendingSink] may run: its cancelling must come first, on
  * a slow machine too.
  */
-private val CANCEL_GRACE: Duration = 1.seconds
+// As OVERDUE.
+private inline val CANCEL_GRACE: Duration get() = 1.seconds
 
 /**
  * A [LogSink] in a [Logger]'s config, as [Logger.sinks] lists it: the settings it has there, its health, and
