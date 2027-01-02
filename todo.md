@@ -614,9 +614,16 @@ Each question with examples, evidence and sources is in `handoff/logger-decision
       line's level. A note can come though the sink lost nothing. No number only where the counting itself broke. The
       rest as the plan picks: a broken count stays unknown until the sink is removed, `count` and `dropped` are
       nullable, a held line may be written twice as in L4, a sink's own failed `write` counts as `FAILED`, and
-      `TimedOut(pending)` keeps its number. Plan: `~/.cache/kern-l1/l5/l5-c-plan.md` (local). Built on branch `l5-c`
-      (2027-01-02). Nothing of it was compiled or run as this was written, and the table of calls in
-      `logger/docs/full-memory.md` still has the numbers of the build before.
+      `TimedOut(pending)` keeps its number. Plan: `~/.cache/kern-l1/l5/l5-c-plan.md` (local). Built and
+      reviewed twice (2027-01-02). As fast as before (JVM, 16 runs each: within 0.5 %, a dropped line +1.4 %), and no
+      shorter: about 290 lines went and as many came. Bugs found with it: a written line counted as lost where the
+      memory ran out right after the write; classes that first load on a full heap stay broken, so the logger loads
+      them as it is configured (`LateClassesJvmTest` lists the rest).
+      - [ ] A sink already closed when a log call finds no room says nothing. Telling would cost every log call.
+      - [ ] The table of calls in `logger/docs/full-memory.md` still has the numbers of the build before.
+      - [ ] `terminal`: where the first use of `defaultTerminal()` hits a full heap, its class is broken for good: the
+        logger's own reports on standard error are lost, and each line of a console sink counts as `FAILED`. It could
+        load ahead if it read `System.in` only at the first read. Found by reading (2027-01-02).
     - [x] **L6, decided by the owner (2027-01-01): every feature stays, the bugs get fixed.** No smaller logger, no move
       to Kermit. Four independent reads came before it: kern is ahead for native command line tools, Kermit for phone
       apps, Logback for JVM services.
