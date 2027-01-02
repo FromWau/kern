@@ -2,10 +2,8 @@ package com.fromwau.kern.crash.screen
 
 import android.app.Activity
 import android.app.ActivityManager
-import android.app.ApplicationExitInfo
 import android.content.Intent
 import android.os.Process
-import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
@@ -22,7 +20,6 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import org.junit.AfterClass
@@ -81,41 +78,14 @@ class CrashActivityTest {
 
     @Test
     fun `a heap that stays full still gets its report saved and shown and the process ended`() {
-        val crashed = crashOnFullHeap()
+        val crashed = crash(TestActivity.ON_FULL_HEAP)
 
-        assertEquals("java.lang.OutOfMemoryError", store.load()?.type, "${exitsOf(crashed)}; ${events.all()}")
-        assertShows("java.lang.OutOfMemoryError")
+        await("the crashed process ended") { !isAlive(crashed.pid) }
+        val exits = activities.getHistoricalProcessExitReasons(context.packageName, crashed.pid, 0)
+        assertEquals("boom ${TestActivity.ON_FULL_HEAP}", store.load()?.message, "$exits; ${events.all()}")
+        assertShows("boom ${TestActivity.ON_FULL_HEAP}")
         assertShows("Quit")
     }
-
-    /**
-     * Tries again only where Android itself crashed before any handler ran. On a full heap its finalizer thread can,
-     * and no way to fill the heap avoids that: Android gives that thread work at every garbage collection.
-     */
-    private fun crashOnFullHeap(): Start {
-        repeat(FULL_HEAP_TRIES) { failed ->
-            val crashed = crash(TestActivity.ON_FULL_HEAP)
-            await("the crashed process ended") { !isAlive(crashed.pid) }
-            val isHandled = store.load() != null || PREVIOUS_RAN in events.all()
-            if (isHandled || !diedOfNativeCrash(crashed)) return crashed
-            val _ = Log.w("kern", "Android itself crashed on the full heap, try ${failed + 1} of $FULL_HEAP_TRIES")
-            startClean()
-        }
-        fail("Android itself crashed on the full heap in all $FULL_HEAP_TRIES tries")
-    }
-
-    /** Waits for the answer, as Android notes the cause only after the process ended. */
-    private fun diedOfNativeCrash(crashed: Start): Boolean {
-        val started = TimeSource.Monotonic.markNow()
-        while (exitsOf(crashed).none { it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE }) {
-            if (started.elapsedNow() > EXIT_NOTED) return false
-            Thread.sleep(50)
-        }
-        return true
-    }
-
-    private fun exitsOf(process: Start): List<ApplicationExitInfo> =
-        activities.getHistoricalProcessExitReasons(context.packageName, process.pid, 0)
 
     @Test
     fun `two crashes at once show one screen and end the app`() {
@@ -384,8 +354,6 @@ class CrashActivityTest {
 
     companion object {
         private val TIMEOUT = 20.seconds
-        private val EXIT_NOTED = 5.seconds
-        private const val FULL_HEAP_TRIES = 3
 
         // From the second crash in a minute on, Android's own dialog covers the screen and keeps the old process alive.
         @BeforeClass
