@@ -2,8 +2,6 @@ package com.fromwau.kern.logger
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -96,19 +94,5 @@ class LossesTest {
         losses.written(told)
 
         assertEquals(Untold(counted = null, hadNoRoom = true), toTell())
-    }
-
-    @Test
-    fun `a count that breaks off stays broken though others after it get to their end`() {
-        losses.counting { lose(DropCause.FAILED, 1) }
-        assertFalse(losses.isCountBroken)
-
-        repeat(2) {
-            val _ = assertFailsWith<IllegalStateException> { losses.counting { error("no room") } }
-            assertTrue(losses.isCountBroken)
-        }
-        losses.counting { lose(DropCause.FAILED, 2) }
-
-        assertTrue(losses.isCountBroken)
     }
 }

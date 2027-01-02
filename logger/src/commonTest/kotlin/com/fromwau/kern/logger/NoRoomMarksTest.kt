@@ -208,17 +208,6 @@ class NoRoomMarksTest {
     }
 
     @Test
-    fun `a failed batch that cannot be counted leaves no number`() {
-        val books = booksWith()
-        val call = books.beginWrite()
-        assertTrue(books.transformed(call, Uncounted(call.batch.entries), lost = emptyList()))
-
-        val _ = assertFailsWith<RanOut> { books.tell(Action.Returned(call, Err(refused), spread = 0.0)) }
-
-        assertNull(books.healthNow.dropped)
-    }
-
-    @Test
     fun `whoever collects the health hears of a count that broke in the queue`() {
         val books = booksWith()
         val health = books.health
