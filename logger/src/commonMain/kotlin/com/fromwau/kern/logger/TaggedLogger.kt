@@ -283,7 +283,7 @@ public class TaggedLogger internal constructor(
      */
     public fun takes(level: LogLevel): Boolean = logger.takes(tag, level)
 
-    // Inline, so that the call of the app's itself catches that there is no room to begin. Then it counts the entry
+    // Inline, so that the call of the app's itself catches that there is no room to begin. Then it marks that
     // without a call, and so without a look at a property of another object, which is one on JS.
     @Suppress("NOTHING_TO_INLINE")
     private inline fun log(
@@ -293,21 +293,18 @@ public class TaggedLogger internal constructor(
         fields: Array<out Pair<String, Any?>>,
         noinline message: () -> String,
     ) {
-        var owed: Owed? = null
         orWithoutRoom(
             call = {
                 val level = levels[severity]
-                val now = logger.owedOrNull(level)
-                owed = now
-                if (now != null) send(level, throwable, error, fields, message, now)
+                if (logger.mayTake(level)) send(level, throwable, error, fields, message)
             },
-            failed = { raiseIfOwed(owed, noRoomAt, severity) },
+            failed = { raise(noRoomAt, severity) },
         )
     }
 
-    /** For the functions beside this class, as [Logger.owedOrNull]. */
+    /** For the functions beside this class, as [Logger.mayTake]. */
     @Suppress("NOTHING_TO_INLINE")
-    internal inline fun owedOrNull(level: LogLevel): Owed? = logger.owedOrNull(level)
+    internal inline fun mayTake(level: LogLevel): Boolean = logger.mayTake(level)
 
     @Suppress("NOTHING_TO_INLINE")
     internal inline fun send(
@@ -316,7 +313,6 @@ public class TaggedLogger internal constructor(
         error: ResultError?,
         fields: Array<out Pair<String, Any?>>,
         noinline message: () -> String,
-        owed: Owed,
     ): Unit = logger.buildAndSend(
         tag,
         level,
@@ -327,11 +323,10 @@ public class TaggedLogger internal constructor(
         bound,
         at = null,
         message,
-        owed,
     )
 
     /** What [level] picks for [error], or [LogLevel.ERROR] with a report when it throws. */
-    // Not inline, as a caller with a smaller frame finds room for it, and so to count, on a fuller stack.
+    // Not inline, as a caller with a smaller frame finds room on a fuller stack.
     internal fun <E : ResultError> levelOrError(error: E, level: (E) -> LogLevel): LogLevel = try {
         level(error)
     } catch (e: Throwable) {
@@ -361,18 +356,16 @@ public fun <S, E : ResultError> Result<S, E>.logError(
     vararg fields: Pair<String, Any?>,
     message: () -> String,
 ): Result<S, E> {
-    var owed: Owed? = null
     // In this file and with nothing around it, as a full stack has no room for a call to what would share it: see
     // TaggedLogger.log.
     orWithoutRoom(
         call = {
             if (this is Result.Error) {
-                val now = log.owedOrNull(log.levels[Severity.ERROR])
-                owed = now
-                if (now != null) log.send(log.levels[Severity.ERROR], null, error, fields, message, now)
+                val level = log.levels[Severity.ERROR]
+                if (log.mayTake(level)) log.send(level, null, error, fields, message)
             }
         },
-        failed = { if (isErrorWithoutCall) raiseIfOwed(owed, log.noRoomAt, Severity.ERROR) },
+        failed = { if (isErrorWithoutCall) raise(log.noRoomAt, Severity.ERROR) },
     )
     return this
 }
@@ -395,16 +388,13 @@ public fun <S, E : ResultError> Result<S, E>.logError(
     level: LogLevel,
     message: () -> String,
 ): Result<S, E> {
-    var owed: Owed? = null
     orWithoutRoom(
         call = {
             if (this is Result.Error) {
-                val now = log.owedOrNull(level)
-                owed = now
-                if (now != null) log.send(level, null, error, fields, message, now)
+                if (log.mayTake(level)) log.send(level, null, error, fields, message)
             }
         },
-        failed = { if (isErrorWithoutCall) raiseIfOwed(owed, log.noRoomAt, severityIn(log.levels, level)) },
+        failed = { if (isErrorWithoutCall) raise(log.noRoomAt, severityIn(log.levels, level)) },
     )
     return this
 }
@@ -432,22 +422,19 @@ public fun <S, E : ResultError> Result<S, E>.logError(
     level: (E) -> LogLevel,
     message: () -> String,
 ): Result<S, E> {
-    var owed: Owed? = null
     var picked: LogLevel? = null
     orWithoutRoom(
         call = {
             if (this is Result.Error) {
                 val pickedNow = log.levelOrError(error, level)
                 picked = pickedNow
-                val now = log.owedOrNull(pickedNow)
-                owed = now
-                if (now != null) log.send(pickedNow, null, error, fields, message, now)
+                if (log.mayTake(pickedNow)) log.send(pickedNow, null, error, fields, message)
             }
         },
         failed = {
             // At the level of an error whose level could not be picked.
             val severity = picked?.let { severityIn(log.levels, it) } ?: Severity.ERROR
-            if (isErrorWithoutCall) raiseIfOwed(owed, log.noRoomAt, severity)
+            if (isErrorWithoutCall) raise(log.noRoomAt, severity)
         },
     )
     return this

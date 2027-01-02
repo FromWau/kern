@@ -31,12 +31,8 @@ internal class HeldEntries(
     /** How many entries gave way in all holds, as [showDropped] last saw it. */
     val dropped: StateFlow<Long> = publishedDropped
 
-    /**
-     * Holds [entry] for every sink but [writer], which logged it. Returns whether the oldest gave way for it.
-     *
-     * @param at the numbers of the log call's [Owed].
-     */
-    fun add(entry: LogEntry, writer: InstalledSink?, at: IntArray): Boolean {
+    /** Holds [entry] for every sink but [writer], which logged it. Returns whether the oldest gave way for it. */
+    fun add(entry: LogEntry, writer: InstalledSink?): Boolean {
         val isFull = heldCount == MAX_HELD
         val count = if (isFull) heldCount else heldCount + 1
         val fromThisHold = droppedFromThisHold + (if (isFull) 1 else 0)
@@ -52,7 +48,6 @@ internal class HeldEntries(
         firstHeld = first
         lastHeld = added
         heldCount = count
-        at[0] = OWED_TO_NONE
         droppedFromThisHold = fromThisHold
         droppedFromHolds = fromHolds
         return isFull

@@ -29,9 +29,6 @@ internal class Delivery(
 
     private val levels = TagLevels(config.sinks.map { it.config })
 
-    /** What log calls that find no room count their entries in while this is in force. */
-    val noRoom: NoRoomCounts = levels.noRoom
-
     /** The least severe level any sink takes for any tag, so a call below it returns without a look at its tag. */
     @JvmField
     val lowest: Int = levels.leastSevere.lowest
@@ -62,15 +59,15 @@ internal class Delivery(
     /** The least severe level each sink takes for [tag]. */
     fun levelsOf(tag: String): SinkLevels = levels.of(tag)
 
-    /** Runs [block] for every sink whose level in [levels] takes [severity], with its place in [taking]. */
+    /** Runs [block] for every sink whose level in [levels] takes [severity]. */
     inline fun forEachTaking(
         severity: Int,
         levels: SinkLevels,
-        block: (Int, InstalledSink) -> Unit,
+        block: (InstalledSink) -> Unit,
     ) {
         var index = 0
         while (index < taking.size) {
-            if (severity >= levels.severities[index]) block(index, taking[index])
+            if (severity >= levels.severities[index]) block(taking[index])
             index++
         }
     }
@@ -132,8 +129,6 @@ internal class Delivery(
     }
 
     private fun complete() {
-        // One that still sends may yet count an entry here.
-        if (senders.load() == 0) noRoom.isFinal = true
         val _ = ended.complete()
         // It would keep the sinks of that in memory.
         before.store(null)

@@ -93,24 +93,4 @@ class EntryQueueTest {
         assertEquals(listOf(1L to 2L), dropped)
         assertFalse(queue.isCountBroken)
     }
-
-    /** What a log call still owes once this queue was offered an entry, where it owes 7 once the queue has that. */
-    private fun EntryQueue.owedAfterOffer(level: LogLevel = LogLevel.INFO): Int {
-        val at = intArrayOf(OWED_TO_ALL, 7)
-        val _ = offer(entry("new", level), mayWait = false, at = at)
-        return at[0]
-    }
-
-    @Test
-    fun `a log call owes an entry no more once the queue has it or has dropped it`() {
-        val owed = mapOf(
-            "queued" to EntryQueue(capacity = 1, DropPolicy.Newest).owedAfterOffer(),
-            "dropped" to queue(DropPolicy.Newest, "a").owedAfterOffer(),
-            "in place of the oldest" to queue(DropPolicy.Oldest, "a").owedAfterOffer(),
-            "less severe than all" to queue(DropPolicy.LeastSevere, "a").owedAfterOffer(LogLevel.DEBUG),
-            "after the end" to EntryQueue(capacity = 1, DropPolicy.Newest).also { it.refuse() }.owedAfterOffer(),
-        )
-
-        assertEquals(owed.mapValues { 7 }, owed)
-    }
 }

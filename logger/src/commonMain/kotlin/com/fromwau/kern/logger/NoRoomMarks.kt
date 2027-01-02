@@ -15,6 +15,19 @@ internal inline fun raise(marks: IntArray, severity: Int) {
     marks[severity] = marks[severity] + 1
 }
 
+/** The severity of [level], one of all [levels], found without a call: on JS reading it is one. */
+// Without a loop, as for raise.
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun severityIn(levels: Array<LogLevel>, level: LogLevel): Int = when {
+    level === levels[Severity.VERBOSE] -> Severity.VERBOSE
+    level === levels[Severity.DEBUG] -> Severity.DEBUG
+    level === levels[Severity.INFO] -> Severity.INFO
+    level === levels[Severity.WARN] -> Severity.WARN
+    level === levels[Severity.ERROR] -> Severity.ERROR
+    level === levels[Severity.WTF] -> Severity.WTF
+    else -> Severity.OFF
+}
+
 /**
  * What one sink looks at to see whether log calls on their way to it had no room. Guarded by the sink's lock, but for
  * the numbers themselves.

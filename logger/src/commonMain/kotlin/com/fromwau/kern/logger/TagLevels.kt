@@ -32,9 +32,6 @@ internal class TagLevels(configs: List<SinkConfig>) {
     // Of the tags that a config names, by their place in tags.
     private val byTag = Array(tags.size) { tag -> levelsWith { byConfig[it].severityOf(tags[tag]) } }
 
-    /** What entries that found no room count in. */
-    val noRoom = NoRoomCounts(leastSevere)
-
     // Copied for each tag added, so a log call reads it without a lock.
     private val remembered = AtomicReference(emptyMap<String, SinkLevels>())
 

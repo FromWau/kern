@@ -191,18 +191,15 @@ internal class SinkRunner(
      *
      * @param mayWait false for a held entry, offered under the logger's lock, where no code of the app's may run, by a
      *   flush or close. That is to ask this runner next, which tells of what came of the offer.
-     * @param at the numbers of the log call's [Owed]. They say what it still owes, whichever calls a full heap ends.
      */
     fun offer(
         entry: LogEntry,
         behindOwn: Boolean = false,
         mayWait: Boolean = true,
-        at: IntArray = intArrayOf(OWED_TO_ALL, OWED_TO_NONE),
     ): Offered.Waiting? {
         val offered = orWithoutRoom(
-            call = { queue.offer(entry, behindOwn, mayWait, at) },
+            call = { queue.offer(entry, behindOwn, mayWait) },
             failed = {
-                settled(at)
                 raise(noRoom, 0)
                 // It may have the entry all the same, and then nothing woke the worker.
                 isWakeLost = true
