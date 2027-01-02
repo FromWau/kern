@@ -13,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -260,6 +261,19 @@ class SinkRunnerTest {
     fun `a lost entry is kept only for a sink that is told of it`() {
         assertEquals(listOf("1"), keptOfAFailedWrite(tellsGivenUp = true).shown)
         assertEquals(emptyList(), keptOfAFailedWrite(tellsGivenUp = false))
+    }
+
+    @Test
+    fun `a batch whose worker died before it noted the answer of the sink has no number`() {
+        val queue = EntryQueue(capacity = 10, DropPolicy.LeastSevere)
+        val books = booksOf(queue)
+        val _ = queue.offer(testEntry("1"))
+        val write = assertIs<Todo.Write>(books.tell(Action.Ask))
+        assertTrue(books.transformed(write.call, write.call.batch.entries, lost = emptyList()))
+
+        val _ = books.endBrokenCall()
+
+        assertNotEquals(mapOf(DropCause.FAILED to 1L), books.healthNow.droppedBy)
     }
 
     @Test

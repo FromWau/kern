@@ -5,6 +5,7 @@ package com.fromwau.kern.logger
 import com.fromwau.kern.result.EmptyResult
 import com.fromwau.kern.result.Ok
 import com.fromwau.kern.result.assertSuccess
+import com.fromwau.kern.test.support.DROPPED_FRAME
 import com.fromwau.kern.test.support.DROPPED_FRAME_ARGS
 import com.fromwau.kern.test.support.DroppedFrames
 import com.fromwau.kern.test.support.becomesTrue
@@ -87,6 +88,7 @@ internal object DroppedLoggerFrameProgram {
             if (entry.message == SHARED) shared += 1
             if (entry.message == ENDS || entry.message == THREW) hasEnds.store(true)
             last.store(entry)
+            if (place == EndedAt.WRITTEN.name) DroppedFrames.trap(entry)
             return done
         }
     }
@@ -172,6 +174,13 @@ internal object DroppedLoggerFrameProgram {
         return sink.shared.load()
     }
 
+    /** Whether no more than the write ended, which is a sink that throws to the logger. */
+    private fun hasThrownFromWrite(installed: InstalledSink): Boolean {
+        val _ = installed.owner.flush(5.seconds)
+        val error = (installed.health.value.lastError as? SinkError.Dropped)?.error
+        return (error as? Thrown)?.throwable?.message?.contains(DROPPED_FRAME) == true
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         place = args.single()
@@ -207,7 +216,10 @@ internal object DroppedLoggerFrameProgram {
 
         step("look at what still works")
         val wrong = mutableListOf<String>()
-        if (!DroppedFrames.hasEnded) return println(NOTHING_ENDED).also { exitProcess(0) }
+        if (!DroppedFrames.hasEnded || place == EndedAt.WRITTEN.name && hasThrownFromWrite(installed)) {
+            println(NOTHING_ENDED)
+            exitProcess(0)
+        }
         val before = sink.written.load()
         log.i { "after" }
         if (!runBlocking { becomesTrue(5.seconds) { sink.written.load() > before } }) wrong += "not written by itself"
@@ -232,10 +244,10 @@ internal object DroppedLoggerFrameProgram {
 /**
  * Where a method that ends leaves something undone that the logger has to repair, so a run fails without that repair:
  * before and after a log call hands its sink's worker a task, before it does so for the report of a block that threw,
- * and in a write. Inside the queue there is no code of a test's to end one, so for the steps before and after an entry
- * is queued `FullHeapCountProgram` alone fills the heap.
+ * in a write, and once that has the line but has not returned. Inside the queue there is no code of a test's to end one,
+ * so for the steps before and after an entry is queued `FullHeapCountProgram` alone fills the heap.
  */
-private enum class EndedAt { WAKING, WOKEN, THROWING, WRITE }
+private enum class EndedAt { WAKING, WOKEN, THROWING, WRITE, WRITTEN }
 
 class DroppedFrameJvmTest {
     /**
@@ -297,4 +309,15 @@ class DroppedFrameJvmTest {
     @Test
     fun `the logger goes on after a full heap ended a write of its worker without its finally`() =
         assertGoesOn(EndedAt.WRITE)
+
+    @Test
+    fun `a written line never counts as lost where a full heap ended the write before the logger had its answer`() =
+        assertGoesOn(
+            EndedAt.WRITTEN,
+            jvmArgs = DEEP_INLINING + listOf(
+                "-XX:CompileCommand=inline,com.fromwau.kern.logger.DroppedLoggerFrameProgram*::write",
+                "-XX:CompileCommand=inline,com.fromwau.kern.logger.SinkCalls::hand\$*",
+                "-XX:CompileCommand=dontinline,com.fromwau.kern.logger.SinkCalls::hand",
+            ),
+        )
 }
