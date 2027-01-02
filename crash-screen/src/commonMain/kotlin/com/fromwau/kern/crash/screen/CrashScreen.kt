@@ -28,7 +28,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -54,10 +53,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Instant
-
-/** Renders when the app crashed. A test gives its own, as the local time depends on the machine's zone. */
-internal val LocalTimeText = staticCompositionLocalOf<(Instant) -> String> { localTime }
 
 /**
  * Shows [report] to the user of the app that crashed: what happened, the whole report to scroll and select, and the
@@ -85,8 +80,7 @@ public fun CrashScreen(
     closeLabel: String = "Quit",
     onCopy: (suspend (String) -> Boolean)? = null,
 ) {
-    val timeText = LocalTimeText.current
-    val text = remember(report, timeText) { report.text(timeText) }
+    val text = remember(report) { report.text() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -211,8 +205,7 @@ private fun ScrollingReport(
 
 @Composable
 private fun Headline(report: CrashReport) {
-    val timeText = LocalTimeText.current
-    val time = remember(report, timeText) { report.timeOrNull(timeText) }
+    val time = remember(report) { report.timeOrNull(localTime) }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),

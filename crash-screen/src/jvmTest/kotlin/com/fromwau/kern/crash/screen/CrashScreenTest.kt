@@ -40,6 +40,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.fromwau.kern.logger.timeRenderer
 import java.awt.datatransfer.ClipboardOwner
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
@@ -48,6 +49,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 
 class CrashScreenTest {
     @Test
@@ -63,25 +65,24 @@ class CrashScreenTest {
     fun `it says when the app stopped below the frame and in the copied text`() = runComposeUiTest {
         var copied = ""
         setContent {
-            CompositionLocalProvider(LocalTimeText provides TIME_TEXT) {
-                CrashTheme {
-                    CrashScreen(
-                        REPORT,
-                        onCopy = { text ->
-                            copied = text
-                            true
-                        },
-                    )
-                }
+            CrashTheme {
+                CrashScreen(
+                    REPORT,
+                    onCopy = { text ->
+                        copied = text
+                        true
+                    },
+                )
             }
         }
 
-        val time = onNodeWithText("on 2027-01-01T23:10:04.512+01:00").assertIsDisplayed()
+        val line = "on ${timeRenderer()(assertNotNull(REPORT.crashedAt))}"
+        val time = onNodeWithText(line).assertIsDisplayed()
         val frame = onNodeWithText("at com.fromwau.echo.player.Queue.next(Queue.kt:42)")
         assertTrue(time.getUnclippedBoundsInRoot().top >= frame.getUnclippedBoundsInRoot().bottom)
         onNodeWithText("Copy report").performClick()
         waitForIdle()
-        assertContains(copied, "(Queue.kt:42)\non 2027-01-01T23:10:04.512+01:00\n")
+        assertContains(copied, "(Queue.kt:42)\n$line\n")
     }
 
     @Test
@@ -90,6 +91,7 @@ class CrashScreenTest {
 
         onNodeWithText("echo stopped because of a bug").assertIsDisplayed()
         onNodeWithText("on 2", substring = true).assertDoesNotExist()
+        onNodeWithText("on null", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -411,7 +413,8 @@ internal val REPORT = CrashReport(
     type = "java.lang.IllegalStateException",
     message = "no track selected",
     where = "com.fromwau.echo.player.Queue.next(Queue.kt:42)",
-    crashedAt = CRASHED_AT,
+    // Without a fraction, which an Instant's own text leaves out and a log line does not, in any zone.
+    crashedAt = Instant.parse("2027-01-01T22:10:04Z"),
     trace = """
         java.lang.IllegalStateException: no track selected
         	at com.fromwau.echo.player.Queue.next(Queue.kt:42)
