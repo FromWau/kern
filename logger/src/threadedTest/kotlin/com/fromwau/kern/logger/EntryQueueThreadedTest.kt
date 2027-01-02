@@ -1,11 +1,21 @@
 package com.fromwau.kern.logger
 
+import com.fromwau.kern.test.support.eventually
+import com.fromwau.kern.test.support.realDelay
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeSource
+import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 
 /** The queue's own answers to an offer, where a thread may wait. */
 class EntryQueueThreadedTest {
@@ -65,5 +75,27 @@ class EntryQueueThreadedTest {
         assertEquals(2L, queue.newlyDropped())
         assertEquals(Offered.Outcome.DroppedAtEnd, queue.offer(entry("late")))
         assertEquals(1L, queue.newlyDropped())
+    }
+
+    @Test
+    fun `a count under way does not look broken to another thread`() = runTest {
+        val queue = EntryQueue(capacity = 1, drop = DropPolicy.Newest)
+        repeat(2) { val _ = queue.offer(entry("$it")) }
+        val isCounting = atomic(false)
+        val gate = Gate()
+        val step = launch(Dispatchers.IO) {
+            queue.takeDropped {
+                isCounting.value = true
+                gate.await()
+            }
+        }
+        eventually { isCounting.value }
+
+        val isBroken = async(Dispatchers.IO) { queue.isCountBroken }
+        realDelay(100.milliseconds)
+        gate.open()
+        step.join()
+
+        assertFalse(isBroken.await())
     }
 }

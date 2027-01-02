@@ -12,7 +12,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.test.runTest
 
 /** What a sink says of log calls that had no room, and of a count that broke off. */
@@ -32,28 +34,22 @@ class NoRoomMarksTest {
 
     @Test
     fun `a log call without room is noted by each sink that takes its level for some tag`() {
-        val byLevel = logger.addOrFail(Recorder("by level"))
+        val byLevel = logger.addOrFail(Recorder("by level"), SinkConfig(LogLevel.INFO))
         val byTag = logger.addOrFail(
             Recorder("by tag"),
             SinkConfig(LogLevel.ERROR, tags = mapOf("net" to LogLevel.DEBUG)),
         )
         val tooSevere = logger.addOrFail(Recorder("too severe"), SinkConfig(LogLevel.WARN))
 
+        note(LogLevel.VERBOSE)
+        note(LogLevel.OFF)
+        assertEquals(List(3) { false }, listOf(byLevel, byTag, tooSevere).map { it.hadNoRoom })
+
         note(LogLevel.DEBUG)
         assertEquals(listOf(false, true, false), listOf(byLevel, byTag, tooSevere).map { it.hadNoRoom })
 
         note(LogLevel.INFO)
         assertEquals(listOf(true, true, false), listOf(byLevel, byTag, tooSevere).map { it.hadNoRoom })
-    }
-
-    @Test
-    fun `a log call without room at a level that no sink takes is noted by none`() {
-        val installed = logger.addOrFail(Recorder())
-
-        note(LogLevel.VERBOSE)
-        note(LogLevel.OFF)
-
-        assertEquals(SinkHealth(), installed.health.value)
     }
 
     @Test
@@ -204,6 +200,19 @@ class NoRoomMarksTest {
     private fun SinkBooks.assertUnknown() {
         assertEquals(SinkHealth(null, 0, hadNoRoom = true), healthNow.copy(failures = 0, failingSince = null))
         assertNull(healthNow.dropped)
+    }
+
+    // The log call that ends a config removes its sinks first, and says only then that it had no room.
+    @Test
+    fun `a log call without room is noted by a sink that was removed and is not done`() {
+        val marks = IntArray(Severity.OFF + 1)
+        val books = booksWith(NoRoomMarks(marks, IntArray(1), Severity.VERBOSE))
+        val _ = queue.offer(testEntry("1"))
+        books.remove(TimeSource.Monotonic.markNow() + 1.minutes)
+
+        raise(marks, Severity.INFO)
+
+        assertTrue(books.healthNow.hadNoRoom)
     }
 
     @Test
